@@ -68,7 +68,7 @@ problem.html をもとに、docs/problem.md のたたき台を作成してくだ
 - 問題文と矛盾しない
 - 不明な点は不明と書く
 
-出力は docs/problem.md にそのまま貼れる形式にしてください。
+出力はダウンロード形式にしてください。
 ```
 
 ---
@@ -77,7 +77,7 @@ problem.html をもとに、docs/problem.md のたたき台を作成してくだ
 
 ```text
 AGENTS.md に従って作業してください。
-あなたは Reviewer または Strategist として、docs/problem.md をレビューしてください。
+あなたは Reviewer として、docs/problem.md をレビューしてください。
 
 参照する生の問題文は problem.html です。
 
@@ -90,7 +90,7 @@ AGENTS.md に従って作業してください。
 - 用語の定義が曖昧でないか
 
 問題があれば修正案を出してください。
-修正案は docs/problem.md にそのまま貼れる形式にしてください。
+修正案はダウンロード形式にしてください。
 ```
 
 ---
@@ -118,7 +118,7 @@ docs/problem.md をもとに、docs/hypotheses.md の初期案を作成してく
 - 採用中の戦略は docs/strategy.md に移す前提で書く
 - TODOにする前に、人間が最終判断する
 
-出力は docs/hypotheses.md にそのまま貼れる形式にしてください。
+出力はダウンロード形式にしてください。
 ```
 
 ---
