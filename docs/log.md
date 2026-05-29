@@ -1,5 +1,21 @@
 # Log
 
+## 2026-05-30 TODO 2: simulator.py に50ケース換算スコアを追加
+
+### 変更内容
+
+- `simulator.py` の集計表示に `score_sum * SCORE_EQUIVALENT_CASES / trial` による換算スコアを追加。
+- `SCORE_EQUIVALENT_CASES = 50` を追加し、換算ケース数をファイル先頭で変更できるようにした。
+- `DAILY_TRIAL = 150`、`result.csv`、Solver本体、result JSON 形式は変更なし。
+
+### 確認予定
+
+- `cargo build --release` => OK
+- `python .\simulator.py` => OK
+- 150ケース実行されること => OK
+- `result.csv` が従来通り出力されること => OK
+- 標準出力に `score 50eq: ...` が表示されること => OK
+
 ## 2026-05-30 TODO 1: 種類順配送の最小合法解
 
 ### 変更内容

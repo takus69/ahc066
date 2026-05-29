@@ -15,6 +15,7 @@ RESULT_CSV = Path("result.csv")
 
 QUICK_TRIAL = 1
 DAILY_TRIAL = 150
+SCORE_EQUIVALENT_CASES = 50
 
 
 def parse_result(output_str: str) -> dict:
@@ -90,10 +91,12 @@ def run_simulate(trial: int = DAILY_TRIAL):
 
     score_mean = np.mean(df["score"])
     score_sum = np.sum(df["score"])
+    score_equivalent = score_sum * SCORE_EQUIVALENT_CASES / trial
     time_mean = np.mean(df["time"])
     time_max = np.max(df["time"])
 
     print(f"score: {format(int(score_sum), ',')}, score mean: {format(int(score_mean), ',')}")
+    print(f"score {SCORE_EQUIVALENT_CASES}eq: {format(int(score_equivalent), ',')}")
     print(f"time mean: {time_mean:.4f}s, time max: {time_max:.4f}s")
     print(f"wrote: {RESULT_CSV}")
     print(f"end elapsed time: {time.time() - start:.2f}s")
