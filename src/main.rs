@@ -202,18 +202,111 @@ impl Solver {
         print!("{}", out);
     }
 
-    fn score(&self) -> usize {
-        if self.answer.len() <= self.input.t {
+    fn simulate_basic_ops(&self) -> usize {
+        let n = self.input.n;
+        let mut pos = 0usize;
+        let mut dir = RIGHT;
+        let mut holding: Option<usize> = None;
+        let mut ball_on_cell = vec![None; n * n];
+
+        for k in 0..self.input.m {
+            ball_on_cell[self.input.tasks[k].ball] = Some(k);
+        }
+
+        for &op in self.answer.iter().take(self.input.t) {
+            match op {
+                'F' => {
+                    pos = self.next_pos_after_f(pos, dir);
+                }
+                'R' => {
+                    dir = (dir + 1) % 4;
+                }
+                'L' => {
+                    dir = (dir + 3) % 4;
+                }
+                'S' => {
+                    std::mem::swap(&mut holding, &mut ball_on_cell[pos]);
+                }
+                _ => {}
+            }
+        }
+
+        let mut completed = 0;
+        for k in 0..self.input.m {
+            if ball_on_cell[self.input.tasks[k].basket] == Some(k) {
+                completed += 1;
+            }
+        }
+        completed
+    }
+
+    fn next_pos_after_f(&self, pos: usize, dir: usize) -> usize {
+        let n = self.input.n;
+        let i = pos / n;
+        let j = pos % n;
+
+        match dir {
+            UP => {
+                if i > 0 && self.input.h[i - 1].as_bytes()[j] == b'0' {
+                    (i - 1) * n + j
+                } else {
+                    pos
+                }
+            }
+            RIGHT => {
+                if j + 1 < n && self.input.v[i].as_bytes()[j] == b'0' {
+                    i * n + (j + 1)
+                } else {
+                    pos
+                }
+            }
+            DOWN => {
+                if i + 1 < n && self.input.h[i].as_bytes()[j] == b'0' {
+                    (i + 1) * n + j
+                } else {
+                    pos
+                }
+            }
+            LEFT => {
+                if j > 0 && self.input.v[i].as_bytes()[j - 1] == b'0' {
+                    i * n + (j - 1)
+                } else {
+                    pos
+                }
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn score_from_completed(&self, completed: usize) -> usize {
+        if completed == self.input.m {
             self.answer.len()
         } else {
-            self.input.t * self.input.m
+            self.input.t * (self.input.m - completed)
         }
     }
 
     fn result(&self) {
         // stderrにはローカル評価用のresult JSONを出す。
-        // 基本は score のみ必須。
-        eprintln!("{{\"score\":{}}}", self.score());
+        // score は必須。補助指標は simulator.py が追加列として拾う。
+        let completed_count = self.simulate_basic_ops();
+        let answer_len = self.answer.len();
+        let expanded = answer_len.min(self.input.t);
+        let slack = self.input.t as isize - expanded as isize;
+        let completed = completed_count == self.input.m;
+        let score = self.score_from_completed(completed_count);
+
+        eprintln!(
+            "{{\"score\":{},\"V\":{},\"M\":{},\"A\":{},\"T\":{},\"expanded\":{},\"slack\":{},\"completed\":{}}}",
+            score,
+            completed_count,
+            self.input.m,
+            answer_len,
+            self.input.t,
+            expanded,
+            slack,
+            completed,
+        );
     }
 
     fn elapsed_ms(&self) -> u128 {
@@ -230,3 +323,4 @@ fn main() {
     solver.ans();
     solver.result();
 }
+

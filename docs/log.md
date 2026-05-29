@@ -1,5 +1,35 @@
 # Log
 
+## 2026-05-30 TODO 3: result JSON に補助指標を追加
+
+### 変更内容
+
+- `src/main.rs` の result JSON に `V`, `M`, `A`, `T`, `expanded`, `slack`, `completed` を追加。
+- `score` は従来通り必須項目として維持。
+- stdout は提出用操作列のみを維持し、simulator.py は変更なし。
+
+### 実装メモ
+
+- 現時点ではマクロ未使用のため、`expanded = min(A, T)` とした。
+- result JSON 出力前に、操作列を最大 `T` 手まで簡易シミュレーションして `V` を計算する。
+- `score` は `V == M` なら `A`、そうでなければ `T * (M - V)`。
+
+### 確認予定
+
+- `cargo build --release` => OK
+- quick seed で stderr JSON を確認 => OK
+- `python .\simulator.py` => OK
+- `result.csv` に補助列が追加されること => OK
+- daily 150ケースで `completed` 全 true、`A <= T` 全 true、`expanded <= T` 全 true => OK
+- `score 50eq` が引き続き表示されること => OK
+
+### 結果
+
+- daily 150ケースで `completed` は全て true。
+- `V == M`、`A <= T`、`expanded <= T` は全 seed で成立。
+- 最小 `slack` は seed 149 の 130。
+- daily 合計スコアは 100,370、50ケース換算は 33,456.67。
+
 ## 2026-05-30 TODO 2: simulator.py に50ケース換算スコアを追加
 
 ### 変更内容
