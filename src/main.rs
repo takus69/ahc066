@@ -104,6 +104,22 @@ struct MacroAnalysis {
     profitable_count: usize,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct MacroApplicationStats {
+    applied: bool,
+    actual_saving: usize,
+    output_len_before: usize,
+    output_len_after: usize,
+    expanded_len_after: usize,
+    apply_occ: usize,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SimulationResult {
+    completed_count: usize,
+    expanded: usize,
+}
+
 struct Solver {
     rng: StdRng,
     start: Instant,
@@ -113,6 +129,8 @@ struct Solver {
     answer: Vec<char>,
     local_search_stats: LocalSearchStats,
     simulated_annealing_stats: SimulatedAnnealingStats,
+    macro_analysis: MacroAnalysis,
+    macro_application_stats: MacroApplicationStats,
 }
 
 impl Solver {
@@ -128,6 +146,11 @@ impl Solver {
             answer: Vec::new(),
             local_search_stats: LocalSearchStats::default(),
             simulated_annealing_stats: SimulatedAnnealingStats::default(),
+            macro_analysis: MacroAnalysis {
+                best_start: -1,
+                ..MacroAnalysis::default()
+            },
+            macro_application_stats: MacroApplicationStats::default(),
         }
     }
 
@@ -163,6 +186,7 @@ impl Solver {
         }
 
         self.answer = self.build_answer_from_order(&order, &parents);
+        self.apply_best_macro_if_safe();
     }
 
     fn build_greedy_order(&self, parents: &[Vec<Option<usize>>]) -> Vec<usize> {
@@ -605,42 +629,116 @@ impl Solver {
         print!("{}", out);
     }
 
-    fn simulate_basic_ops(&self) -> usize {
+    fn simulate_ops(&self, ops: &[char]) -> SimulationResult {
         let n = self.input.n;
         let mut pos = 0usize;
         let mut dir = RIGHT;
         let mut holding: Option<usize> = None;
         let mut ball_on_cell = vec![None; n * n];
+        let mut expanded = 0usize;
+        let mut recording = false;
+        let mut current_macro: Vec<char> = Vec::new();
+        let mut registered_macro: Vec<char> = Vec::new();
 
         for k in 0..self.input.m {
             ball_on_cell[self.input.tasks[k].ball] = Some(k);
         }
 
-        for &op in self.answer.iter().take(self.input.t) {
+        let mut terminated = false;
+        for &op in ops {
+            if terminated {
+                break;
+            }
+
             match op {
-                'F' => {
-                    pos = self.next_pos_after_f(pos, dir);
+                'M' => {
+                    if recording {
+                        registered_macro = current_macro.clone();
+                        current_macro.clear();
+                        recording = false;
+                    } else {
+                        current_macro.clear();
+                        recording = true;
+                    }
                 }
-                'R' => {
-                    dir = (dir + 1) % 4;
+                'P' => {
+                    for &macro_op in &registered_macro {
+                        if expanded >= self.input.t {
+                            terminated = true;
+                            break;
+                        }
+                        Self::apply_basic_op(
+                            macro_op,
+                            &mut pos,
+                            &mut dir,
+                            &mut holding,
+                            &mut ball_on_cell,
+                            self,
+                        );
+                        expanded += 1;
+                        if recording {
+                            current_macro.push(macro_op);
+                        }
+                    }
                 }
-                'L' => {
-                    dir = (dir + 3) % 4;
-                }
-                'S' => {
-                    std::mem::swap(&mut holding, &mut ball_on_cell[pos]);
+                'F' | 'R' | 'L' | 'S' => {
+                    if expanded >= self.input.t {
+                        terminated = true;
+                        break;
+                    }
+                    Self::apply_basic_op(
+                        op,
+                        &mut pos,
+                        &mut dir,
+                        &mut holding,
+                        &mut ball_on_cell,
+                        self,
+                    );
+                    expanded += 1;
+                    if recording {
+                        current_macro.push(op);
+                    }
                 }
                 _ => {}
             }
         }
 
-        let mut completed = 0;
+        let mut completed_count = 0;
         for k in 0..self.input.m {
             if ball_on_cell[self.input.tasks[k].basket] == Some(k) {
-                completed += 1;
+                completed_count += 1;
             }
         }
-        completed
+
+        SimulationResult {
+            completed_count,
+            expanded,
+        }
+    }
+
+    fn apply_basic_op(
+        op: char,
+        pos: &mut usize,
+        dir: &mut usize,
+        holding: &mut Option<usize>,
+        ball_on_cell: &mut [Option<usize>],
+        solver: &Self,
+    ) {
+        match op {
+            'F' => {
+                *pos = solver.next_pos_after_f(*pos, *dir);
+            }
+            'R' => {
+                *dir = (*dir + 1) % 4;
+            }
+            'L' => {
+                *dir = (*dir + 3) % 4;
+            }
+            'S' => {
+                std::mem::swap(holding, &mut ball_on_cell[*pos]);
+            }
+            _ => {}
+        }
     }
 
     fn next_pos_after_f(&self, pos: usize, dir: usize) -> usize {
@@ -681,16 +779,16 @@ impl Solver {
         }
     }
 
-    fn score_from_completed(&self, completed: usize) -> usize {
+    fn score_from_values(&self, completed: usize, output_len: usize) -> usize {
         if completed == self.input.m {
-            self.answer.len()
+            output_len
         } else {
             self.input.t * (self.input.m - completed)
         }
     }
 
-    fn analyze_macro_candidates(&self) -> MacroAnalysis {
-        let a = self.answer.len();
+    fn analyze_macro_candidates(&self, ops: &[char]) -> MacroAnalysis {
+        let a = ops.len();
         let mut analysis = MacroAnalysis {
             best_start: -1,
             ..MacroAnalysis::default()
@@ -705,7 +803,7 @@ impl Solver {
             let mut positions_by_pattern: HashMap<String, Vec<usize>> = HashMap::new();
 
             for start in 0..=a - len {
-                let pattern: String = self.answer[start..start + len].iter().collect();
+                let pattern: String = ops[start..start + len].iter().collect();
                 positions_by_pattern.entry(pattern).or_default().push(start);
             }
 
@@ -760,22 +858,123 @@ impl Solver {
         analysis
     }
 
+    fn apply_best_macro_if_safe(&mut self) {
+        let original = self.answer.clone();
+        let analysis = self.analyze_macro_candidates(&original);
+        self.macro_analysis = analysis;
+
+        let before_sim = self.simulate_ops(&original);
+        self.macro_application_stats = MacroApplicationStats {
+            output_len_before: original.len(),
+            output_len_after: original.len(),
+            expanded_len_after: before_sim.expanded,
+            ..MacroApplicationStats::default()
+        };
+
+        if analysis.best_len == 0 || analysis.best_occ < 2 || analysis.best_saving == 0 {
+            return;
+        }
+
+        let start = analysis.best_start as usize;
+        let len = analysis.best_len;
+        let pattern = original[start..start + len].to_vec();
+        let compressed = self.build_one_macro_output(&original, &pattern);
+        let apply_occ = Self::count_macro_replacements(&compressed);
+
+        if apply_occ < 2 {
+            return;
+        }
+
+        let after_sim = self.simulate_ops(&compressed);
+        let before_score = self.score_from_values(before_sim.completed_count, original.len());
+        let after_score = self.score_from_values(after_sim.completed_count, compressed.len());
+
+        let is_safe = compressed.len() <= self.input.t
+            && after_sim.expanded <= self.input.t
+            && after_sim.expanded == before_sim.expanded
+            && after_sim.completed_count == self.input.m
+            && after_score < before_score;
+
+        if !is_safe {
+            return;
+        }
+
+        self.macro_application_stats = MacroApplicationStats {
+            applied: true,
+            actual_saving: original.len() - compressed.len(),
+            output_len_before: original.len(),
+            output_len_after: compressed.len(),
+            expanded_len_after: after_sim.expanded,
+            apply_occ,
+        };
+        self.answer = compressed;
+    }
+
+    fn build_one_macro_output(&self, original: &[char], pattern: &[char]) -> Vec<char> {
+        let mut compressed = Vec::new();
+        let mut i = 0usize;
+        let mut used_macro_definition = false;
+
+        while i < original.len() {
+            if i + pattern.len() <= original.len()
+                && original[i..i + pattern.len()] == *pattern
+            {
+                if !used_macro_definition {
+                    compressed.push('M');
+                    compressed.extend_from_slice(pattern);
+                    compressed.push('M');
+                    used_macro_definition = true;
+                } else {
+                    compressed.push('P');
+                }
+                i += pattern.len();
+            } else {
+                compressed.push(original[i]);
+                i += 1;
+            }
+        }
+
+        compressed
+    }
+
+    fn count_macro_replacements(ops: &[char]) -> usize {
+        let mut count = 0usize;
+        let mut recording = false;
+
+        for &op in ops {
+            if op == 'M' {
+                if !recording {
+                    count += 1;
+                    recording = true;
+                } else {
+                    recording = false;
+                }
+            } else if op == 'P' {
+                count += 1;
+            }
+        }
+
+        count
+    }
+
     fn result(&self) {
         // stderrにはローカル評価用のresult JSONを出す。
         // score は必須。補助指標は simulator.py が追加列として拾う。
-        let completed_count = self.simulate_basic_ops();
+        let simulation = self.simulate_ops(&self.answer);
+        let completed_count = simulation.completed_count;
         let answer_len = self.answer.len();
-        let expanded = answer_len.min(self.input.t);
+        let expanded = simulation.expanded;
         let slack = self.input.t as isize - expanded as isize;
         let completed = completed_count == self.input.m;
-        let score = self.score_from_completed(completed_count);
+        let score = self.score_from_values(completed_count, answer_len);
 
         let ls = self.local_search_stats;
         let sa = self.simulated_annealing_stats;
-        let macro_analysis = self.analyze_macro_candidates();
+        let macro_analysis = self.macro_analysis;
+        let macro_application = self.macro_application_stats;
 
         eprintln!(
-            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"ls_initial_score":{},"ls_final_score":{},"ls_gain":{},"ls_improve_count":{},"ls_swap_count":{},"ls_insert_count":{},"ls_passes_used":{},"sa_initial_score":{},"sa_final_score":{},"sa_gain":{},"sa_iter_count":{},"sa_accept_count":{},"sa_improve_count":{},"sa_best_update_count":{},"sa_swap_trial_count":{},"sa_insert_trial_count":{},"sa_swap_accept_count":{},"sa_insert_accept_count":{},"sa_swap_best_update_count":{},"sa_insert_best_update_count":{},"macro_best_len":{},"macro_best_occ":{},"macro_best_saving":{},"macro_best_start":{},"macro_candidate_count":{},"macro_profitable_count":{}}}"#,
+            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"ls_initial_score":{},"ls_final_score":{},"ls_gain":{},"ls_improve_count":{},"ls_swap_count":{},"ls_insert_count":{},"ls_passes_used":{},"sa_initial_score":{},"sa_final_score":{},"sa_gain":{},"sa_iter_count":{},"sa_accept_count":{},"sa_improve_count":{},"sa_best_update_count":{},"sa_swap_trial_count":{},"sa_insert_trial_count":{},"sa_swap_accept_count":{},"sa_insert_accept_count":{},"sa_swap_best_update_count":{},"sa_insert_best_update_count":{},"macro_best_len":{},"macro_best_occ":{},"macro_best_saving":{},"macro_best_start":{},"macro_candidate_count":{},"macro_profitable_count":{},"macro_applied":{},"macro_actual_saving":{},"macro_output_len_before":{},"macro_output_len_after":{},"macro_expanded_len_after":{},"macro_apply_occ":{}}}"#,
             score,
             completed_count,
             self.input.m,
@@ -810,6 +1009,12 @@ impl Solver {
             macro_analysis.best_start,
             macro_analysis.candidate_count,
             macro_analysis.profitable_count,
+            macro_application.applied,
+            macro_application.actual_saving,
+            macro_application.output_len_before,
+            macro_application.output_len_after,
+            macro_application.expanded_len_after,
+            macro_application.apply_occ,
         );
     }
 
