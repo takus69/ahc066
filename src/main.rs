@@ -11,7 +11,7 @@ const LEFT: usize = 3;
 const ENABLE_LOCAL_SEARCH: bool = true;
 const LOCAL_SEARCH_MAX_PASSES: usize = 32;
 const ENABLE_SIMULATED_ANNEALING: bool = true;
-const SA_ITERATIONS: usize = 2000;
+const SA_ITERATIONS: usize = 5000;
 const SA_START_TEMP: f64 = 20.0;
 const SA_END_TEMP: f64 = 1.0;
 
