@@ -1,5 +1,113 @@
 # Log
 
+## 2026-05-30 TODO: 1マクロ適用後の追加マクロ候補分析を行う
+
+### 変更内容
+
+* 1マクロ後処理圧縮後の最終出力列に対して、追加マクロ候補分析を追加。
+* 既存の `macro_best_*` と同じ非重複出現回数・saving式で `macro2_*` を計算。
+* 最良候補に `M` / `P` が含まれるかを `macro2_contains_macro_op` として出力。
+* 基本操作のみ候補の最良値として `macro2_basic_*` も追加。
+* stdout、score、A、expanded、completed、既存1マクロ圧縮処理は変更なし。
+
+### 追加 result JSON
+
+* `macro2_best_len`
+* `macro2_best_occ`
+* `macro2_best_saving`
+* `macro2_best_start`
+* `macro2_candidate_count`
+* `macro2_profitable_count`
+* `macro2_contains_macro_op`
+* `macro2_basic_best_len`
+* `macro2_basic_best_occ`
+* `macro2_basic_best_saving`
+* `macro2_basic_profitable_count`
+
+### 確認結果
+
+* `cargo build --release` => OK
+* quick seed で stderr JSON を確認 => OK
+* `python .\simulator.py` => OK
+* daily 150ケースで `completed` 全 true => OK
+* daily 150ケースで `V == M`, `A <= T`, `expanded <= T` 全 true => OK
+* daily 合計スコア: 47,069
+* 50ケース換算: 15,689.67
+* 平均スコア: 313.79
+* 中央値: 272.5
+* 最大スコア: 1,065
+* 最小 slack: 132
+* `macro2_best_saving` 合計/平均/最大: 5,434 / 36.23 / 132
+* `macro2_contains_macro_op = true` seed数: 58/150
+* `macro2_basic_best_saving` 合計/平均/最大: 4,993 / 33.29 / 132
+* `macro2_best_saving > 0`: 150/150
+* `macro2_basic_best_saving > 0`: 150/150
+
+### 実行時間
+
+* 平均 time: 0.9578s
+* 最大 time: 1.9657s
+* 95パーセンタイル time: 1.3432s
+
+### `macro2_best_len` 分布
+
+| len | seed数 |
+| --: | ----: |
+|   2 |    55 |
+|   3 |    72 |
+|   4 |    15 |
+|   5 |     5 |
+|   6 |     1 |
+|  13 |     1 |
+|  28 |     1 |
+
+### `macro2_basic_best_len` 分布
+
+| len | seed数 |
+| --: | ----: |
+|   2 |    67 |
+|   3 |    68 |
+|   4 |    13 |
+|   5 |     2 |
+
+### `macro2_best_saving` 分布
+
+| saving  | seed数 |
+| ------- | ----: |
+| 1〜10    |     7 |
+| 11〜20   |    36 |
+| 21〜50   |    73 |
+| 51〜100  |    31 |
+| 101〜200 |     3 |
+| 201以上   |     0 |
+
+### saving が大きい seed
+
+| seed | score | saving | len | occ | M/P含む | basic saving |
+| ---: | ----: | -----: | --: | --: | ----: | -----------: |
+|   63 |   998 |    132 |   3 |  68 | false |          132 |
+|   32 |  1035 |    122 |   3 |  63 |  true |          103 |
+|  130 |  1065 |    107 |   2 | 110 | false |          107 |
+|   14 |   792 |    100 |   3 |  52 |  true |           91 |
+|   82 |   872 |     98 |   3 |  51 | false |           98 |
+|  138 |   806 |     98 |   3 |  51 | false |           98 |
+|  136 |   712 |     96 |   3 |  50 | false |           96 |
+|   73 |   479 |     84 |   3 |  44 | false |           84 |
+|   71 |   747 |     78 |   3 |  41 |  true |           75 |
+|  103 |   663 |     78 |   3 |  41 |  true |           57 |
+
+### 考察
+
+* 1マクロ後処理圧縮後にも、追加マクロ候補は明確に残っている。
+* `macro2_best_saving` は全 seed で正であり、合計 5,434 と無視できない規模。
+* 基本操作のみ候補でも合計 4,993 残っており、`M` / `P` を含まない範囲にも十分な繰り返しがある。
+* 一方で、最良候補に `M` / `P` を含む seed が 58/150 あるため、出力列をさらに扱うにはマクロ仕様を意識した設計が必要。
+* 特にこの問題では `P` は最後に登録されたマクロだけを再生するため、2個目マクロを途中で登録すると既存の `P` の意味が変わる。
+* したがって、単純な2マクロ後処理圧縮をすぐ実装するのは危険。
+* 次は、2個目マクロ適用方式の設計、または基本操作のみ候補に限定した安全な追加圧縮可能性を検討するのがよい。
+* 今回の分析は score を変えないが実行時間は増えるため、提出直前には `macro2_*` 分析を無効化するか削除する選択肢もある。
+
+
 ## 2026-05-30 TODO: 1マクロ後処理圧縮を導入
 
 ### 変更内容

@@ -105,6 +105,13 @@ struct MacroAnalysis {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
+struct Macro2Analysis {
+    best: MacroAnalysis,
+    contains_macro_op: bool,
+    basic_best: MacroAnalysis,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
 struct MacroApplicationStats {
     applied: bool,
     actual_saving: usize,
@@ -131,6 +138,7 @@ struct Solver {
     simulated_annealing_stats: SimulatedAnnealingStats,
     macro_analysis: MacroAnalysis,
     macro_application_stats: MacroApplicationStats,
+    macro2_analysis: Macro2Analysis,
 }
 
 impl Solver {
@@ -151,6 +159,7 @@ impl Solver {
                 ..MacroAnalysis::default()
             },
             macro_application_stats: MacroApplicationStats::default(),
+            macro2_analysis: Macro2Analysis::default(),
         }
     }
 
@@ -187,6 +196,7 @@ impl Solver {
 
         self.answer = self.build_answer_from_order(&order, &parents);
         self.apply_best_macro_if_safe();
+        self.analyze_macro2_candidates();
     }
 
     fn build_greedy_order(&self, parents: &[Vec<Option<usize>>]) -> Vec<usize> {
@@ -788,6 +798,10 @@ impl Solver {
     }
 
     fn analyze_macro_candidates(&self, ops: &[char]) -> MacroAnalysis {
+        self.analyze_macro_candidates_filtered(ops, false)
+    }
+
+    fn analyze_macro_candidates_filtered(&self, ops: &[char], basic_only: bool) -> MacroAnalysis {
         let a = ops.len();
         let mut analysis = MacroAnalysis {
             best_start: -1,
@@ -803,6 +817,9 @@ impl Solver {
             let mut positions_by_pattern: HashMap<String, Vec<usize>> = HashMap::new();
 
             for start in 0..=a - len {
+                if basic_only && ops[start..start + len].iter().any(|&op| op == 'M' || op == 'P') {
+                    continue;
+                }
                 let pattern: String = ops[start..start + len].iter().collect();
                 positions_by_pattern.entry(pattern).or_default().push(start);
             }
@@ -856,6 +873,25 @@ impl Solver {
         }
 
         analysis
+    }
+
+    fn analyze_macro2_candidates(&mut self) {
+        let best = self.analyze_macro_candidates(&self.answer);
+        let contains_macro_op = if best.best_len > 0 && best.best_start >= 0 {
+            let start = best.best_start as usize;
+            self.answer[start..start + best.best_len]
+                .iter()
+                .any(|&op| op == 'M' || op == 'P')
+        } else {
+            false
+        };
+        let basic_best = self.analyze_macro_candidates_filtered(&self.answer, true);
+
+        self.macro2_analysis = Macro2Analysis {
+            best,
+            contains_macro_op,
+            basic_best,
+        };
     }
 
     fn apply_best_macro_if_safe(&mut self) {
@@ -972,9 +1008,10 @@ impl Solver {
         let sa = self.simulated_annealing_stats;
         let macro_analysis = self.macro_analysis;
         let macro_application = self.macro_application_stats;
+        let macro2 = self.macro2_analysis;
 
         eprintln!(
-            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"ls_initial_score":{},"ls_final_score":{},"ls_gain":{},"ls_improve_count":{},"ls_swap_count":{},"ls_insert_count":{},"ls_passes_used":{},"sa_initial_score":{},"sa_final_score":{},"sa_gain":{},"sa_iter_count":{},"sa_accept_count":{},"sa_improve_count":{},"sa_best_update_count":{},"sa_swap_trial_count":{},"sa_insert_trial_count":{},"sa_swap_accept_count":{},"sa_insert_accept_count":{},"sa_swap_best_update_count":{},"sa_insert_best_update_count":{},"macro_best_len":{},"macro_best_occ":{},"macro_best_saving":{},"macro_best_start":{},"macro_candidate_count":{},"macro_profitable_count":{},"macro_applied":{},"macro_actual_saving":{},"macro_output_len_before":{},"macro_output_len_after":{},"macro_expanded_len_after":{},"macro_apply_occ":{}}}"#,
+            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"ls_initial_score":{},"ls_final_score":{},"ls_gain":{},"ls_improve_count":{},"ls_swap_count":{},"ls_insert_count":{},"ls_passes_used":{},"sa_initial_score":{},"sa_final_score":{},"sa_gain":{},"sa_iter_count":{},"sa_accept_count":{},"sa_improve_count":{},"sa_best_update_count":{},"sa_swap_trial_count":{},"sa_insert_trial_count":{},"sa_swap_accept_count":{},"sa_insert_accept_count":{},"sa_swap_best_update_count":{},"sa_insert_best_update_count":{},"macro_best_len":{},"macro_best_occ":{},"macro_best_saving":{},"macro_best_start":{},"macro_candidate_count":{},"macro_profitable_count":{},"macro_applied":{},"macro_actual_saving":{},"macro_output_len_before":{},"macro_output_len_after":{},"macro_expanded_len_after":{},"macro_apply_occ":{},"macro2_best_len":{},"macro2_best_occ":{},"macro2_best_saving":{},"macro2_best_start":{},"macro2_candidate_count":{},"macro2_profitable_count":{},"macro2_contains_macro_op":{},"macro2_basic_best_len":{},"macro2_basic_best_occ":{},"macro2_basic_best_saving":{},"macro2_basic_profitable_count":{}}}"#,
             score,
             completed_count,
             self.input.m,
@@ -1015,6 +1052,17 @@ impl Solver {
             macro_application.output_len_after,
             macro_application.expanded_len_after,
             macro_application.apply_occ,
+            macro2.best.best_len,
+            macro2.best.best_occ,
+            macro2.best.best_saving,
+            macro2.best.best_start,
+            macro2.best.candidate_count,
+            macro2.best.profitable_count,
+            macro2.contains_macro_op,
+            macro2.basic_best.best_len,
+            macro2.basic_best.best_occ,
+            macro2.basic_best.best_saving,
+            macro2.basic_best.profitable_count,
         );
     }
 
