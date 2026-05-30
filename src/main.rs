@@ -8,6 +8,8 @@ const UP: usize = 0;
 const RIGHT: usize = 1;
 const DOWN: usize = 2;
 const LEFT: usize = 3;
+const ENABLE_LOCAL_SEARCH: bool = true;
+const LOCAL_SEARCH_MAX_PASSES: usize = 2;
 
 fn read_input() -> Input {
     input! {
@@ -72,7 +74,20 @@ impl Solver {
     fn solve(&mut self) {
         let graph = self.build_graph();
         let parents = self.build_all_parents(&graph);
+
+        let mut order = self.build_greedy_order(&parents);
+        if ENABLE_LOCAL_SEARCH {
+            order = self.improve_order(order, &parents);
+        }
+
+        self.answer = self.build_answer_from_order(&order, &parents);
+    }
+
+    fn build_greedy_order(&self, parents: &[Vec<Option<usize>>]) -> Vec<usize> {
+        let mut order = Vec::with_capacity(self.input.m);
         let mut done = vec![false; self.input.m];
+        let mut pos = 0usize;
+        let mut dir = RIGHT;
 
         for _ in 0..self.input.m {
             let mut best: Option<(usize, usize)> = None;
@@ -82,9 +97,9 @@ impl Solver {
                 }
                 let task = self.input.tasks[k];
                 let (pickup_cost, pickup_dir) =
-                    self.estimated_move_cost(self.pos, self.dir, task.ball, &parents);
+                    self.estimated_move_cost(pos, dir, task.ball, parents);
                 let (delivery_cost, _) =
-                    self.estimated_move_cost(task.ball, pickup_dir, task.basket, &parents);
+                    self.estimated_move_cost(task.ball, pickup_dir, task.basket, parents);
                 let cost = pickup_cost + delivery_cost;
                 if best.map_or(true, |(best_cost, best_k)| (cost, k) < (best_cost, best_k)) {
                     best = Some((cost, k));
@@ -93,13 +108,105 @@ impl Solver {
 
             let k = best.expect("there must be an unfinished task").1;
             done[k] = true;
+            order.push(k);
 
             let task = self.input.tasks[k];
-            self.append_move(task.ball, &parents);
-            self.answer.push('S');
-            self.append_move(task.basket, &parents);
-            self.answer.push('S');
+            let (_, pickup_dir) = self.estimated_move_cost(pos, dir, task.ball, parents);
+            let (_, delivery_dir) =
+                self.estimated_move_cost(task.ball, pickup_dir, task.basket, parents);
+            pos = task.basket;
+            dir = delivery_dir;
         }
+
+        order
+    }
+
+    fn improve_order(&self, mut order: Vec<usize>, parents: &[Vec<Option<usize>>]) -> Vec<usize> {
+        let mut current_cost = self.order_cost(&order, parents);
+
+        for _ in 0..LOCAL_SEARCH_MAX_PASSES {
+            let mut improved = false;
+
+            'swap_search: for i in 0..order.len() {
+                for j in (i + 1)..order.len() {
+                    let mut candidate = order.clone();
+                    candidate.swap(i, j);
+                    let candidate_cost = self.order_cost(&candidate, parents);
+                    if candidate_cost < current_cost {
+                        order = candidate;
+                        current_cost = candidate_cost;
+                        improved = true;
+                        break 'swap_search;
+                    }
+                }
+            }
+
+            if improved {
+                continue;
+            }
+
+            'insert_search: for i in 0..order.len() {
+                for j in 0..order.len() {
+                    if i == j {
+                        continue;
+                    }
+                    let mut candidate = order.clone();
+                    let task = candidate.remove(i);
+                    candidate.insert(j, task);
+                    let candidate_cost = self.order_cost(&candidate, parents);
+                    if candidate_cost < current_cost {
+                        order = candidate;
+                        current_cost = candidate_cost;
+                        improved = true;
+                        break 'insert_search;
+                    }
+                }
+            }
+
+            if !improved {
+                break;
+            }
+        }
+
+        order
+    }
+
+    fn order_cost(&self, order: &[usize], parents: &[Vec<Option<usize>>]) -> usize {
+        let mut pos = 0usize;
+        let mut dir = RIGHT;
+        let mut cost = 0usize;
+
+        for &k in order {
+            let task = self.input.tasks[k];
+            let (pickup_cost, pickup_dir) = self.estimated_move_cost(pos, dir, task.ball, parents);
+            let (delivery_cost, delivery_dir) =
+                self.estimated_move_cost(task.ball, pickup_dir, task.basket, parents);
+            cost += pickup_cost + delivery_cost + 2;
+            pos = task.basket;
+            dir = delivery_dir;
+        }
+
+        cost
+    }
+
+    fn build_answer_from_order(
+        &self,
+        order: &[usize],
+        parents: &[Vec<Option<usize>>],
+    ) -> Vec<char> {
+        let mut answer = Vec::new();
+        let mut pos = 0usize;
+        let mut dir = RIGHT;
+
+        for &k in order {
+            let task = self.input.tasks[k];
+            self.append_move_to(&mut answer, &mut pos, &mut dir, task.ball, parents);
+            answer.push('S');
+            self.append_move_to(&mut answer, &mut pos, &mut dir, task.basket, parents);
+            answer.push('S');
+        }
+
+        answer
     }
 
     fn build_graph(&self) -> Vec<Vec<usize>> {
@@ -214,6 +321,35 @@ impl Solver {
         }
     }
 
+    fn append_move_to(
+        &self,
+        answer: &mut Vec<char>,
+        pos: &mut usize,
+        dir: &mut usize,
+        target: usize,
+        parents: &[Vec<Option<usize>>],
+    ) {
+        if *pos == target {
+            return;
+        }
+
+        let src = *pos;
+        let mut rev_path = Vec::new();
+        let mut cur = target;
+        while cur != src {
+            rev_path.push(cur);
+            cur = parents[src][cur].expect("all cells must be connected");
+        }
+        rev_path.reverse();
+
+        for next in rev_path {
+            let next_dir = self.direction_between(*pos, next);
+            Self::append_turn_to(answer, dir, next_dir);
+            answer.push('F');
+            *pos = next;
+        }
+    }
+
     fn direction_between(&self, from: usize, to: usize) -> usize {
         let n = self.input.n;
         let fi = from / n;
@@ -249,6 +385,26 @@ impl Solver {
             3 => {
                 self.answer.push('L');
                 self.dir = (self.dir + 3) % 4;
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn append_turn_to(answer: &mut Vec<char>, dir: &mut usize, target_dir: usize) {
+        match (target_dir + 4 - *dir) % 4 {
+            0 => {}
+            1 => {
+                answer.push('R');
+                *dir = (*dir + 1) % 4;
+            }
+            2 => {
+                answer.push('R');
+                answer.push('R');
+                *dir = (*dir + 2) % 4;
+            }
+            3 => {
+                answer.push('L');
+                *dir = (*dir + 3) % 4;
             }
             _ => unreachable!(),
         }
