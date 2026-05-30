@@ -1,5 +1,79 @@
 # Log
 
+## 2026-05-30 TODO: pass=32 山登り後に焼きなましを適用
+
+### 変更内容
+
+- `LOCAL_SEARCH_MAX_PASSES = 32` の山登り後のタスク順序を初期解として、固定反復回数の焼きなましを適用。
+- 近傍は `swap(i, j)` / `insert(i, j)`。
+- 固定 seed の乱数を使用。
+- `SA_ITERATIONS = 2000`。
+- `sa_initial_score`, `sa_final_score`, `sa_gain`, `sa_iter_count`, `sa_accept_count`, `sa_improve_count`, `sa_best_update_count` を result JSON に追加。
+- stdout、既存 result JSON、simulator.py の仕様は維持。
+
+### 比較対象 baseline
+
+- `LOCAL_SEARCH_MAX_PASSES = 32`
+- daily 合計スコア: 71,097
+- 50ケース換算: 23,699.00
+- 平均スコア: 473.98
+- 最小 slack: 130
+- completed: 150/150
+- 提出スコア: 25,321
+- 提出実行時間: 130 ms
+
+### 確認結果
+
+- daily 150ケースで `completed` 全 true => OK
+- daily 150ケースで `V == M`, `A <= T`, `expanded <= T` 全 true => OK
+- 最小 slack: 132
+- `ls_final_score` 合計: 71,097
+- `sa_initial_score` 合計: 71,097
+- `sa_final_score` 合計: 70,892
+
+### 結果
+
+| 指標 | pass=32 | pass=32 + SA | 差分 |
+|---|---:|---:|---:|
+| daily 合計 | 71,097 | 70,892 | -205 |
+| 50ケース換算 | 23,699.00 | 23,630.67 | -68.33 |
+| 平均スコア | 473.98 | 472.61 | -1.37 |
+| 中央値 | 392.0 | 388.0 | -4.0 |
+| 最大スコア | 1,659 | 1,659 | 0 |
+
+### seed別差分
+
+- 改善 seed: 37
+- 悪化 seed: 0
+- 同値 seed: 113
+- 最大改善: seed 30, 291 -> 264, -27
+
+### 焼きなましログ
+
+| 指標 | 値 |
+|---|---:|
+| `sa_gain` 合計 | 205 |
+| `sa_iter_count` 合計 | 300,000 |
+| `sa_accept_count` 合計 | 114,313 |
+| `sa_improve_count` 合計 | 64,259 |
+| `sa_best_update_count` 合計 | 69 |
+| 受理率 | 38.10% |
+| best更新があった seed | 37 |
+
+### 実行時間
+
+- 平均 time: 0.8201s
+- 最大 time: 1.5982s
+- 95パーセンタイル time: 1.0948s
+
+### 考察
+
+- 焼きなましは pass=32 山登り後からさらに daily 合計 -205 改善した。
+- 悪化 seed はなく、best_order を保持する設計は機能している。
+- ただし改善幅は小さく、`sa_accept_count` に対して `sa_best_update_count` は少ない。
+- 受理率は約 38% で、やや高めの可能性がある。
+- 次は温度を同時に変えず、まず `SA_ITERATIONS` を 2000 から 5000 に増やして追加改善と実行時間を見るのがよい。
+
 ## 2026-05-30 TODO: タスク順序に焼きなましを導入
 
 ### 変更内容
