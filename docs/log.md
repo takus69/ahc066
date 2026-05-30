@@ -1,5 +1,86 @@
 # Log
 
+## 2026-05-30 TODO: 焼きなましの近傍選択比率を swap 寄りに調整
+
+### 変更内容
+
+- 焼きなましの近傍選択を定数化。
+  - `SA_SWAP_PROB_NUM = 7`
+  - `SA_SWAP_PROB_DEN = 10`
+- 近傍比率を `swap:insert = 7:3` に変更。
+- 温度、反復回数、山登り pass 数、Solver seed は変更なし。
+  - `LOCAL_SEARCH_MAX_PASSES = 32`
+  - `SA_ITERATIONS = 5000`
+  - `SA_START_TEMP = 10.0`
+  - `SA_END_TEMP = 0.5`
+- result JSON に swap / insert 別の SA ログを追加。
+  - `sa_swap_trial_count`
+  - `sa_insert_trial_count`
+  - `sa_swap_accept_count`
+  - `sa_insert_accept_count`
+  - `sa_swap_best_update_count`
+  - `sa_insert_best_update_count`
+
+### 比較対象 baseline
+
+- pass=32 + SA 5000 温度下げ版
+- daily 合計スコア: 70,568
+- 50ケース換算: 23,522.67
+- 平均スコア: 470.45
+- 最小 slack: 132
+- completed: 150/150
+
+### 確認結果
+
+- `cargo build --release` => OK
+- quick seed で stderr JSON を確認 => OK
+- `python .\simulator.py` => OK
+- daily 150ケースで `completed` 全 true => OK
+- daily 150ケースで `V == M`, `A <= T`, `expanded <= T` 全 true => OK
+- 最小 slack: 132
+
+### 結果
+
+| 指標 | baseline | swap 7:3 | 差分 |
+|---|---:|---:|---:|
+| daily 合計 | 70,568 | 70,612 | +44 |
+| 50ケース換算 | 23,522.67 | 23,537.33 | +14.67 |
+| 平均スコア | 470.45 | 470.75 | +0.29 |
+| 中央値 | 385.5 | 385.5 | 0 |
+| 最大スコア | 1,659 | 1,659 | 0 |
+| 最小 slack | 132 | 132 | 0 |
+
+### 焼きなましログ
+
+| 指標 | baseline | swap 7:3 |
+|---|---:|---:|
+| `sa_gain` 合計 | 529 | 485 |
+| `sa_iter_count` 合計 | 750,000 | 750,000 |
+| `sa_accept_count` 合計 | 149,103 | 145,850 |
+| `sa_improve_count` 合計 | 87,423 | 85,384 |
+| `sa_best_update_count` 合計 | 187 | 155 |
+| best更新あり seed | 80 | 74 |
+| `sa_gain = 0` seed | 70 | 76 |
+
+### swap / insert 別ログ
+
+| 指標 | swap | insert |
+|---|---:|---:|
+| trial count | 527,221 | 222,779 |
+| trial比率 | 70.3% | 29.7% |
+| accept count | 97,080 | 48,770 |
+| trialあたりaccept率 | 18.4% | 21.9% |
+| best update count | 97 | 58 |
+| trialあたりbest更新率 | 0.0184% | 0.0260% |
+
+### 考察
+
+- swap寄りの `7:3` は、daily 合計で +44 悪化したため採用しない。
+- ただし、近傍比率の定数化と swap / insert 別ログの追加は有用。
+- insert は試行回数が少ないにもかかわらず、trialあたりのbest更新率が swap より高い。
+- SAでは insert も重要であり、swapを増やしすぎると探索性能が落ちる可能性がある。
+- 次は近傍比率を `5:5` に戻す、または insert 寄りの `4:6` を試す候補がある。
+
 ## 2026-05-30 TODO: 焼きなまし温度を下げる
 
 ### 変更内容

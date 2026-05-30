@@ -14,6 +14,8 @@ const ENABLE_SIMULATED_ANNEALING: bool = true;
 const SA_ITERATIONS: usize = 5000;
 const SA_START_TEMP: f64 = 10.0;
 const SA_END_TEMP: f64 = 0.5;
+const SA_SWAP_PROB_NUM: usize = 7;
+const SA_SWAP_PROB_DEN: usize = 10;
 
 fn read_input() -> Input {
     input! {
@@ -76,6 +78,12 @@ struct SimulatedAnnealingStats {
     accept_count: usize,
     improve_count: usize,
     best_update_count: usize,
+    swap_trial_count: usize,
+    insert_trial_count: usize,
+    swap_accept_count: usize,
+    insert_accept_count: usize,
+    swap_best_update_count: usize,
+    insert_best_update_count: usize,
 }
 
 impl SimulatedAnnealingStats {
@@ -285,12 +293,15 @@ impl Solver {
                 j = self.rng.gen_range(0..candidate.len());
             }
 
-            if self.rng.gen_range(0..2) == 0 {
+            let is_swap = self.rng.gen_range(0..SA_SWAP_PROB_DEN) < SA_SWAP_PROB_NUM;
+            if is_swap {
+                stats.swap_trial_count += 1;
                 if i > j {
                     std::mem::swap(&mut i, &mut j);
                 }
                 candidate.swap(i, j);
             } else {
+                stats.insert_trial_count += 1;
                 let task = candidate.remove(i);
                 candidate.insert(j, task);
             }
@@ -308,6 +319,11 @@ impl Solver {
                 current_order = candidate;
                 current_cost = candidate_cost;
                 stats.accept_count += 1;
+                if is_swap {
+                    stats.swap_accept_count += 1;
+                } else {
+                    stats.insert_accept_count += 1;
+                }
                 if delta <= 0 {
                     stats.improve_count += 1;
                 }
@@ -317,6 +333,11 @@ impl Solver {
                     best_cost = current_cost;
                     stats.final_score = best_cost;
                     stats.best_update_count += 1;
+                    if is_swap {
+                        stats.swap_best_update_count += 1;
+                    } else {
+                        stats.insert_best_update_count += 1;
+                    }
                 }
             }
         }
@@ -670,7 +691,7 @@ impl Solver {
         let sa = self.simulated_annealing_stats;
 
         eprintln!(
-            "{{\"score\":{},\"V\":{},\"M\":{},\"A\":{},\"T\":{},\"expanded\":{},\"slack\":{},\"completed\":{},\"ls_initial_score\":{},\"ls_final_score\":{},\"ls_gain\":{},\"ls_improve_count\":{},\"ls_swap_count\":{},\"ls_insert_count\":{},\"ls_passes_used\":{},\"sa_initial_score\":{},\"sa_final_score\":{},\"sa_gain\":{},\"sa_iter_count\":{},\"sa_accept_count\":{},\"sa_improve_count\":{},\"sa_best_update_count\":{}}}",
+            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"ls_initial_score":{},"ls_final_score":{},"ls_gain":{},"ls_improve_count":{},"ls_swap_count":{},"ls_insert_count":{},"ls_passes_used":{},"sa_initial_score":{},"sa_final_score":{},"sa_gain":{},"sa_iter_count":{},"sa_accept_count":{},"sa_improve_count":{},"sa_best_update_count":{},"sa_swap_trial_count":{},"sa_insert_trial_count":{},"sa_swap_accept_count":{},"sa_insert_accept_count":{},"sa_swap_best_update_count":{},"sa_insert_best_update_count":{}}}"#,
             score,
             completed_count,
             self.input.m,
@@ -693,6 +714,12 @@ impl Solver {
             sa.accept_count,
             sa.improve_count,
             sa.best_update_count,
+            sa.swap_trial_count,
+            sa.insert_trial_count,
+            sa.swap_accept_count,
+            sa.insert_accept_count,
+            sa.swap_best_update_count,
+            sa.insert_best_update_count,
         );
     }
 
