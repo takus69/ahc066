@@ -1,5 +1,91 @@
 # Log
 
+## 2026-05-30 TODO: 局所探索の効果ログを result JSON に追加
+
+### 変更内容
+
+- result JSON に局所探索ログ項目を追加。
+  - `ls_initial_score`
+  - `ls_final_score`
+  - `ls_gain`
+  - `ls_improve_count`
+  - `ls_swap_count`
+  - `ls_insert_count`
+  - `ls_passes_used`
+- 局所探索の挙動、stdout、simulator.py は変更なし。
+- 既存 result JSON 項目 `score`, `V`, `M`, `A`, `T`, `expanded`, `slack`, `completed` は維持。
+
+### 比較対象 baseline
+
+- タスク順序 swap / insert 山登り
+- daily 合計スコア: 76,241
+- 50ケース換算: 25,413.67
+- 平均スコア: 508.27
+- 最小 slack: 130
+- completed: 150/150
+- 提出スコア: 27,369
+- 実行時間: 8 ms
+
+### 確認結果
+
+- `cargo build --release` => OK
+- quick seed で stderr JSON を確認 => OK
+- `python .\simulator.py` => OK
+- `result.csv` に局所探索ログ列が追加されること => OK
+- daily 150ケースで既存スコアと一致すること => OK
+- daily 合計スコア: 76,241
+- 50ケース換算: 25,413.67
+- 平均スコア: 508.27
+- daily 150ケースで `completed` 全 true => OK
+- daily 150ケースで `V == M`, `A <= T`, `expanded <= T` 全 true => OK
+- 最小 slack: 130
+
+### 局所探索ログの整合性
+
+| 指標 | 値 |
+|---|---:|
+| `ls_initial_score` 合計 | 78,181 |
+| `ls_final_score` 合計 | 76,241 |
+| `ls_gain` 合計 | 1,940 |
+| `ls_improve_count` 合計 | 281 |
+| `ls_swap_count` 合計 | 270 |
+| `ls_insert_count` 合計 | 11 |
+
+- `score == ls_final_score` は全 seed で成立。
+- `ls_gain == ls_initial_score - ls_final_score` は全 seed で成立。
+- `ls_improve_count == ls_swap_count + ls_insert_count` は全 seed で成立。
+
+### pass 使用状況
+
+| `ls_passes_used` | seed数 |
+|---:|---:|
+| 1 | 6 |
+| 2 | 144 |
+
+### 改善回数分布
+
+| `ls_improve_count` | seed数 |
+|---:|---:|
+| 0 | 6 |
+| 1 | 7 |
+| 2 | 137 |
+
+### 近傍別の改善採用回数
+
+| 近傍 | 合計採用回数 | 備考 |
+|---|---:|---|
+| swap | 270 | 改善の大半を占める |
+| insert | 11 | 現状では少ない。ただし swap 優先探索の影響もある |
+
+### 考察
+
+- 計測追加によってスコアは変わっておらず、純粋なログ追加として成功。
+- `ls_gain` 合計 1,940 は、局所探索前後の daily 合計差分 `78,181 -> 76,241` と一致している。
+- `LOCAL_SEARCH_MAX_PASSES = 2` に対して、144/150 seed が pass 2 まで使っている。
+- 137/150 seed で改善回数が 2 回に達しており、pass 上限で止まっている可能性が高い。
+- 改善の大半は swap によるもの。insert は採用回数が少ないが、swap 優先探索の影響もあるため、弱いとは断定しない。
+- 次は `LOCAL_SEARCH_MAX_PASSES` を 2 から 4 程度に増やし、追加改善と実行時間を確認するのが有望。
+
 ## 2026-05-30 TODO: タスク順序 swap / insert 山登り
 
 ### 変更内容

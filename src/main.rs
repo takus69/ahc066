@@ -48,6 +48,22 @@ struct Task {
     basket: usize,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct LocalSearchStats {
+    initial_score: usize,
+    final_score: usize,
+    improve_count: usize,
+    swap_count: usize,
+    insert_count: usize,
+    passes_used: usize,
+}
+
+impl LocalSearchStats {
+    fn gain(&self) -> usize {
+        self.initial_score.saturating_sub(self.final_score)
+    }
+}
+
 struct Solver {
     rng: StdRng,
     start: Instant,
@@ -55,6 +71,7 @@ struct Solver {
     pos: usize,
     dir: usize,
     answer: Vec<char>,
+    local_search_stats: LocalSearchStats,
 }
 
 impl Solver {
@@ -68,6 +85,7 @@ impl Solver {
             pos: 0,
             dir: RIGHT,
             answer: Vec::new(),
+            local_search_stats: LocalSearchStats::default(),
         }
     }
 
@@ -76,8 +94,17 @@ impl Solver {
         let parents = self.build_all_parents(&graph);
 
         let mut order = self.build_greedy_order(&parents);
+        let initial_cost = self.order_cost(&order, &parents);
+        self.local_search_stats = LocalSearchStats {
+            initial_score: initial_cost,
+            final_score: initial_cost,
+            ..LocalSearchStats::default()
+        };
+
         if ENABLE_LOCAL_SEARCH {
-            order = self.improve_order(order, &parents);
+            let (improved_order, stats) = self.improve_order(order, &parents, initial_cost);
+            order = improved_order;
+            self.local_search_stats = stats;
         }
 
         self.answer = self.build_answer_from_order(&order, &parents);
@@ -121,10 +148,21 @@ impl Solver {
         order
     }
 
-    fn improve_order(&self, mut order: Vec<usize>, parents: &[Vec<Option<usize>>]) -> Vec<usize> {
-        let mut current_cost = self.order_cost(&order, parents);
+    fn improve_order(
+        &self,
+        mut order: Vec<usize>,
+        parents: &[Vec<Option<usize>>],
+        initial_cost: usize,
+    ) -> (Vec<usize>, LocalSearchStats) {
+        let mut current_cost = initial_cost;
+        let mut stats = LocalSearchStats {
+            initial_score: initial_cost,
+            final_score: initial_cost,
+            ..LocalSearchStats::default()
+        };
 
         for _ in 0..LOCAL_SEARCH_MAX_PASSES {
+            stats.passes_used += 1;
             let mut improved = false;
 
             'swap_search: for i in 0..order.len() {
@@ -135,6 +173,9 @@ impl Solver {
                     if candidate_cost < current_cost {
                         order = candidate;
                         current_cost = candidate_cost;
+                        stats.final_score = current_cost;
+                        stats.improve_count += 1;
+                        stats.swap_count += 1;
                         improved = true;
                         break 'swap_search;
                     }
@@ -157,6 +198,9 @@ impl Solver {
                     if candidate_cost < current_cost {
                         order = candidate;
                         current_cost = candidate_cost;
+                        stats.final_score = current_cost;
+                        stats.improve_count += 1;
+                        stats.insert_count += 1;
                         improved = true;
                         break 'insert_search;
                     }
@@ -168,7 +212,7 @@ impl Solver {
             }
         }
 
-        order
+        (order, stats)
     }
 
     fn order_cost(&self, order: &[usize], parents: &[Vec<Option<usize>>]) -> usize {
@@ -513,8 +557,10 @@ impl Solver {
         let completed = completed_count == self.input.m;
         let score = self.score_from_completed(completed_count);
 
+        let ls = self.local_search_stats;
+
         eprintln!(
-            "{{\"score\":{},\"V\":{},\"M\":{},\"A\":{},\"T\":{},\"expanded\":{},\"slack\":{},\"completed\":{}}}",
+            "{{\"score\":{},\"V\":{},\"M\":{},\"A\":{},\"T\":{},\"expanded\":{},\"slack\":{},\"completed\":{},\"ls_initial_score\":{},\"ls_final_score\":{},\"ls_gain\":{},\"ls_improve_count\":{},\"ls_swap_count\":{},\"ls_insert_count\":{},\"ls_passes_used\":{}}}",
             score,
             completed_count,
             self.input.m,
@@ -523,6 +569,13 @@ impl Solver {
             expanded,
             slack,
             completed,
+            ls.initial_score,
+            ls.final_score,
+            ls.gain(),
+            ls.improve_count,
+            ls.swap_count,
+            ls.insert_count,
+            ls.passes_used,
         );
     }
 

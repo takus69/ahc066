@@ -15,38 +15,26 @@
 
 ## 未完了TODO
 
-### 局所探索の効果ログを result JSON に追加する
+### LOCAL_SEARCH_MAX_PASSES を増やして追加改善を確認する
 
 目的:
-- swap / insert 山登りがどの程度効いているかを daily で分析できるようにする。
-- pass 数を増やすべきか、近傍を追加すべきか、差分評価へ進むべきかを判断する。
-- スコア改善そのものではなく、次の探索強化方針を決めるための計測基盤を作る。
+- 局所探索ログにより、144/150 seed が pass 2 まで到達し、137/150 seed で改善回数が上限に達していることが分かった。
+- `LOCAL_SEARCH_MAX_PASSES` を増やすことで、追加改善が得られるか確認する。
 
 実装内容:
-- result JSON に、局所探索の効果を表す補助指標を追加する。
-- 追加候補:
-  - `ls_initial_score`
-  - `ls_final_score`
-  - `ls_gain`
-  - `ls_improve_count`
-  - `ls_swap_count`
-  - `ls_insert_count`
-  - `ls_passes_used`
-- `score`, `V`, `M`, `A`, `T`, `expanded`, `slack`, `completed` は維持する。
-- stdout は提出用操作列のみを維持する。
-- simulator.py は変更しない。
+- `LOCAL_SEARCH_MAX_PASSES` を 2 から 4 に変更する。
+- 局所探索のアルゴリズム自体は変更しない。
+- stdout / result JSON / simulator.py の仕様は維持する。
 - Solver内部seedは変更しない。
-- 局所探索の挙動自体は変えない。
-- スコアが変わらない計測追加に留める。
+- 既存の局所探索ログ項目を維持する。
 
 確認観点:
-- `result.csv` に局所探索ログ列が追加される。
 - daily 150ケースで `completed` が全て true。
 - `A <= T`, `expanded <= T` が全て true。
-- daily 合計スコアが現在ベスト `76,241` と変わらないこと。
-- `ls_gain` の合計が、局所探索前後の改善量と整合すること。
-- `ls_swap_count` と `ls_insert_count` から、どちらの近傍が効いているか確認できること。
-- `ls_passes_used` から、`LOCAL_SEARCH_MAX_PASSES = 2` で打ち切られている seed がどれくらいあるか確認できること。
+- 現在ベスト daily 合計 `76,241`、50ケース換算 `25,413.67`、提出スコア `27,369` より改善するか。
+- `ls_gain` 合計が増えるか。
+- `ls_passes_used` が 4 に張り付く seed が多いか。
+- 実行時間が安全か。
 
 ### 操作列のマクロ候補分析を追加する
 
@@ -174,6 +162,38 @@
 
 ## 完了TODO
 
+### 局所探索の効果ログを result JSON に追加する
+
+目的:
+- swap / insert 山登りがどの程度効いているかを daily で分析できるようにする。
+- pass 数を増やすべきか、近傍を追加すべきか、差分評価へ進むべきかを判断する。
+- スコア改善そのものではなく、次の探索強化方針を決めるための計測基盤を作る。
+
+実装内容:
+- result JSON に、局所探索の効果を表す補助指標を追加する。
+- 追加候補:
+  - `ls_initial_score`
+  - `ls_final_score`
+  - `ls_gain`
+  - `ls_improve_count`
+  - `ls_swap_count`
+  - `ls_insert_count`
+  - `ls_passes_used`
+- `score`, `V`, `M`, `A`, `T`, `expanded`, `slack`, `completed` は維持する。
+- stdout は提出用操作列のみを維持する。
+- simulator.py は変更しない。
+- Solver内部seedは変更しない。
+- 局所探索の挙動自体は変えない。
+- スコアが変わらない計測追加に留める。
+
+確認観点:
+- `result.csv` に局所探索ログ列が追加される。
+- daily 150ケースで `completed` が全て true。
+- `A <= T`, `expanded <= T` が全て true。
+- daily 合計スコアが現在ベスト `76,241` と変わらないこと。
+- `ls_gain` の合計が、局所探索前後の改善量と整合すること。
+- `ls_swap_count` と `ls_insert_count` から、どちらの近傍が効いているか確認できること。
+- `ls_passes_used` から、`LOCAL_SEARCH_MAX_PASSES = 2` で打ち切られている seed がどれくらいあるか確認できること。
 
 ### タスク順序の swap / insert 局所探索を導入する
 
