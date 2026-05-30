@@ -15,39 +15,6 @@
 
 ## 未完了TODO
 
-### タスク順序に焼きなましを導入する
-
-目的:
-- swap / insert 山登りで到達した局所最適から抜け、さらに短いタスク順序を探索する。
-- 山登り後の順序を初期解として、悪化遷移も確率的に許すことで探索範囲を広げる。
-
-実装内容:
-- まず既存の向き込み貪欲 + swap / insert 山登りを実行する。
-- その結果のタスク順序を焼きなましの初期解とする。
-- 近傍は `swap(i, j)` と `insert(i, j)` を使う。
-- 近傍は固定seedの乱数で選ぶ。
-- 新しい順序をフル評価し、改善なら採用する。
-- 悪化でも温度に応じて確率採用する。
-- 探索中は最良順序 `best_order` を保持し、最後は最良順序を出力する。
-- Solver内部seedは固定する。
-- stdout / result JSON / simulator.py の仕様は維持する。
-
-確認観点:
-- daily 150ケースで `completed` が全て true。
-- `A <= T`, `expanded <= T` が全て true。
-- 現在ベスト daily 合計 `71,097`、50ケース換算 `23,699.00`、提出スコア `25,321` より改善するか。
-- 実行時間が安全か。
-- 焼きなましの改善量を result JSON で確認できるか。
-
-追加ログ候補:
-- `sa_initial_score`
-- `sa_final_score`
-- `sa_gain`
-- `sa_iter_count`
-- `sa_accept_count`
-- `sa_improve_count`
-- `sa_best_update_count`
-
 ### 操作列のマクロ候補分析を追加する
 
 目的:
@@ -173,6 +140,39 @@
 ---
 
 ## 完了TODO
+
+### タスク順序に焼きなましを導入する
+
+目的:
+- swap / insert 山登りで到達した局所最適から抜け、さらに短いタスク順序を探索する。
+- 山登り後の順序を初期解として、悪化遷移も確率的に許すことで探索範囲を広げる。
+
+実装内容:
+- まず既存の向き込み貪欲 + swap / insert 山登りを実行する。
+- その結果のタスク順序を焼きなましの初期解とする。
+- 近傍は `swap(i, j)` と `insert(i, j)` を使う。
+- 近傍は固定seedの乱数で選ぶ。
+- 新しい順序をフル評価し、改善なら採用する。
+- 悪化でも温度に応じて確率採用する。
+- 探索中は最良順序 `best_order` を保持し、最後は最良順序を出力する。
+- Solver内部seedは固定する。
+- stdout / result JSON / simulator.py の仕様は維持する。
+
+確認観点:
+- daily 150ケースで `completed` が全て true。
+- `A <= T`, `expanded <= T` が全て true。
+- 現在ベスト daily 合計 `71,097`、50ケース換算 `23,699.00`、提出スコア `25,321` より改善するか。
+- 実行時間が安全か。
+- 焼きなましの改善量を result JSON で確認できるか。
+
+追加ログ候補:
+- `sa_initial_score`
+- `sa_final_score`
+- `sa_gain`
+- `sa_iter_count`
+- `sa_accept_count`
+- `sa_improve_count`
+- `sa_best_update_count`
 
 ### LOCAL_SEARCH_MAX_PASSES を増やして追加改善を確認する
 
