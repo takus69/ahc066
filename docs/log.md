@@ -1,5 +1,102 @@
 # Log
 
+## 2026-05-30 TODO: 操作列のマクロ候補分析を追加
+
+### 変更内容
+
+- 最終操作列に対して、1マクロ化した場合の候補分析を追加。
+- 対象部分列長は `MACRO_MIN_LEN = 2` から `MACRO_MAX_LEN = 30`。
+- 非重複出現回数 `occ` を数え、`saving = (occ - 1) * (len - 1) - 2` を計算。
+- 出力操作列、score、探索挙動、simulator.py は変更なし。
+- result JSON に以下を追加。
+  - `macro_best_len`
+  - `macro_best_occ`
+  - `macro_best_saving`
+  - `macro_best_start`
+  - `macro_candidate_count`
+  - `macro_profitable_count`
+
+### 比較対象 baseline
+
+- pass=32 + SA 5000 温度下げ 4:6
+- daily 合計スコア: 70,563
+- 50ケース換算: 23,521.00
+- 平均スコア: 470.42
+- 最小 slack: 132
+- completed: 150/150
+- 提出スコア: 25,035
+- 提出実行時間: 201 ms
+
+### 確認結果
+
+- `cargo build --release` => OK
+- quick seed で stderr JSON を確認 => OK
+- `python .\simulator.py` => OK
+- `result.csv` に `macro_*` 列が追加されること => OK
+- daily 150ケースで既存スコアと一致すること => OK
+- daily 合計スコア: 70,563
+- 50ケース換算: 23,521.00
+- 平均スコア: 470.42
+- daily 150ケースで `completed` 全 true => OK
+- daily 150ケースで `V == M`, `A <= T`, `expanded <= T` 全 true => OK
+- 最小 slack: 132
+
+### マクロ候補分析結果
+
+| 指標 | 値 |
+|---|---:|
+| `macro_best_saving` 合計 | 23,494 |
+| `macro_best_saving` 平均 | 156.63 |
+| `macro_best_saving` 最小 | 14 |
+| `macro_best_saving` 最大 | 628 |
+| `macro_best_saving > 0` seed | 150/150 |
+| `macro_best_len` 平均 | 3.11 |
+| `macro_best_occ` 平均 | 77.19 |
+| `macro_profitable_count` 合計 | 125,178 |
+
+### `macro_best_len` 分布
+
+| len | seed数 |
+|---:|---:|
+| 2 | 18 |
+| 3 | 101 |
+| 4 | 27 |
+| 5 | 4 |
+
+### `macro_best_saving` 分布
+
+| saving | seed数 |
+|---|---:|
+| 1〜50 | 17 |
+| 51〜100 | 39 |
+| 101〜200 | 56 |
+| 201〜400 | 29 |
+| 401以上 | 9 |
+
+### saving が大きい seed
+
+| seed | score | len | occ | saving |
+|---:|---:|---:|---:|---:|
+| 82 | 1500 | 4 | 211 | 628 |
+| 32 | 1657 | 3 | 313 | 622 |
+| 130 | 1623 | 3 | 281 | 558 |
+| 60 | 1228 | 4 | 184 | 547 |
+| 63 | 1452 | 4 | 153 | 454 |
+| 136 | 1160 | 4 | 151 | 448 |
+| 75 | 1138 | 3 | 221 | 438 |
+| 71 | 1181 | 3 | 219 | 434 |
+| 138 | 1216 | 3 | 207 | 410 |
+| 103 | 1063 | 3 | 202 | 400 |
+
+### 考察
+
+- マクロ候補分析は非常に有望。
+- 全 seed で `macro_best_saving > 0` の候補が見つかった。
+- 推定削減量合計は 23,494 と大きく、1マクロ後処理圧縮に進む価値が高い。
+- 最良候補の長さは 3 を中心に短いものが多く、出現回数が多い。
+- 特に重い seed で大きな saving が出ており、マクロはスコア改善の主軸になり得る。
+- 次は、推定ではなく実際に `M...M` / `P` を使って1マクロ圧縮を行い、圧縮後の `A`, `expanded`, `completed`, `score` を再計算する。
+
 ## 2026-05-30 TODO: 焼きなまし近傍比率を 4:6 に変更
 
 ### 変更内容

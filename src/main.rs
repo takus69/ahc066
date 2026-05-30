@@ -1,6 +1,6 @@
 use proconio::input;
 use rand::{rngs::StdRng, Rng, SeedableRng};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
 
 const SOLVER_SEED: u64 = 0;
@@ -16,6 +16,8 @@ const SA_START_TEMP: f64 = 10.0;
 const SA_END_TEMP: f64 = 0.5;
 const SA_SWAP_PROB_NUM: usize = 4;
 const SA_SWAP_PROB_DEN: usize = 10;
+const MACRO_MIN_LEN: usize = 2;
+const MACRO_MAX_LEN: usize = 30;
 
 fn read_input() -> Input {
     input! {
@@ -90,6 +92,16 @@ impl SimulatedAnnealingStats {
     fn gain(&self) -> usize {
         self.initial_score.saturating_sub(self.final_score)
     }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct MacroAnalysis {
+    best_len: usize,
+    best_occ: usize,
+    best_saving: usize,
+    best_start: isize,
+    candidate_count: usize,
+    profitable_count: usize,
 }
 
 struct Solver {
@@ -677,6 +689,77 @@ impl Solver {
         }
     }
 
+    fn analyze_macro_candidates(&self) -> MacroAnalysis {
+        let a = self.answer.len();
+        let mut analysis = MacroAnalysis {
+            best_start: -1,
+            ..MacroAnalysis::default()
+        };
+
+        if a < MACRO_MIN_LEN {
+            return analysis;
+        }
+
+        let max_len = MACRO_MAX_LEN.min(a);
+        for len in MACRO_MIN_LEN..=max_len {
+            let mut positions_by_pattern: HashMap<String, Vec<usize>> = HashMap::new();
+
+            for start in 0..=a - len {
+                let pattern: String = self.answer[start..start + len].iter().collect();
+                positions_by_pattern.entry(pattern).or_default().push(start);
+            }
+
+            analysis.candidate_count += positions_by_pattern.len();
+
+            for positions in positions_by_pattern.values() {
+                let mut occ = 0usize;
+                let mut first_start: Option<usize> = None;
+                let mut next_allowed_start = 0usize;
+
+                for &start in positions {
+                    if start >= next_allowed_start {
+                        if first_start.is_none() {
+                            first_start = Some(start);
+                        }
+                        occ += 1;
+                        next_allowed_start = start + len;
+                    }
+                }
+
+                if occ < 2 {
+                    continue;
+                }
+
+                let x = occ - 1;
+                let saving = x * (len - 1);
+                if saving <= 2 {
+                    continue;
+                }
+                let saving = saving - 2;
+                analysis.profitable_count += 1;
+
+                let start = first_start.expect("occ >= 1");
+                let is_better = saving > analysis.best_saving
+                    || (saving == analysis.best_saving
+                        && (len > analysis.best_len
+                            || (len == analysis.best_len
+                                && (occ > analysis.best_occ
+                                    || (occ == analysis.best_occ
+                                        && (analysis.best_start < 0
+                                            || (start as isize) < analysis.best_start))))));
+
+                if is_better {
+                    analysis.best_len = len;
+                    analysis.best_occ = occ;
+                    analysis.best_saving = saving;
+                    analysis.best_start = start as isize;
+                }
+            }
+        }
+
+        analysis
+    }
+
     fn result(&self) {
         // stderrにはローカル評価用のresult JSONを出す。
         // score は必須。補助指標は simulator.py が追加列として拾う。
@@ -689,9 +772,10 @@ impl Solver {
 
         let ls = self.local_search_stats;
         let sa = self.simulated_annealing_stats;
+        let macro_analysis = self.analyze_macro_candidates();
 
         eprintln!(
-            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"ls_initial_score":{},"ls_final_score":{},"ls_gain":{},"ls_improve_count":{},"ls_swap_count":{},"ls_insert_count":{},"ls_passes_used":{},"sa_initial_score":{},"sa_final_score":{},"sa_gain":{},"sa_iter_count":{},"sa_accept_count":{},"sa_improve_count":{},"sa_best_update_count":{},"sa_swap_trial_count":{},"sa_insert_trial_count":{},"sa_swap_accept_count":{},"sa_insert_accept_count":{},"sa_swap_best_update_count":{},"sa_insert_best_update_count":{}}}"#,
+            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"ls_initial_score":{},"ls_final_score":{},"ls_gain":{},"ls_improve_count":{},"ls_swap_count":{},"ls_insert_count":{},"ls_passes_used":{},"sa_initial_score":{},"sa_final_score":{},"sa_gain":{},"sa_iter_count":{},"sa_accept_count":{},"sa_improve_count":{},"sa_best_update_count":{},"sa_swap_trial_count":{},"sa_insert_trial_count":{},"sa_swap_accept_count":{},"sa_insert_accept_count":{},"sa_swap_best_update_count":{},"sa_insert_best_update_count":{},"macro_best_len":{},"macro_best_occ":{},"macro_best_saving":{},"macro_best_start":{},"macro_candidate_count":{},"macro_profitable_count":{}}}"#,
             score,
             completed_count,
             self.input.m,
@@ -720,6 +804,12 @@ impl Solver {
             sa.insert_accept_count,
             sa.swap_best_update_count,
             sa.insert_best_update_count,
+            macro_analysis.best_len,
+            macro_analysis.best_occ,
+            macro_analysis.best_saving,
+            macro_analysis.best_start,
+            macro_analysis.candidate_count,
+            macro_analysis.profitable_count,
         );
     }
 
