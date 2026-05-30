@@ -15,54 +15,67 @@
 
 ## 未完了TODO
 
-### 区間分割型の複数マクロ候補分析を行う
+### 安全区間に限定した2個目マクロ候補を分析する
 
 目的:
-- 既存の1マクロを固定せず、基本操作列から複数マクロ候補を同時に選ぶ方針を検証する。
-- マクロを「有効区間を持つ圧縮候補」として扱い、区間が重ならない候補の組合せでどの程度 saving が見込めるか確認する。
-- 2個目だけでなく、3個目・4個目にも拡張できる圧縮設計にする。
+
+* 1マクロ後処理圧縮後の出力列に残っている追加マクロ候補を、安全に回収できるか確認する。
+* 既存の1マクロ `P` の参照先を壊さない範囲に限定した場合、2個目マクロでどの程度 saving が見込めるか分析する。
+* いきなり2個目マクロを適用せず、まず安全区間制約を入れた分析ログだけを追加する。
 
 背景:
-- 1マクロ後処理圧縮により、daily 合計は `70,563 -> 47,069` と大幅改善した。
-- 1マクロ適用後にも、`macro2_best_saving` 合計 `5,434`、`macro2_basic_best_saving` 合計 `4,993` の余地が残っている。
-- ただし `P` は最後に登録されたマクロを再生するため、単純に2個目マクロを挿入すると既存 `P` の参照先を壊す。
-- そのため、マクロごとの有効区間を分け、区間内でのみそのマクロを使う方式を検討する。
+
+* 1マクロ適用後の追加分析では、`macro2_best_saving` 合計が `5,434`、`macro2_basic_best_saving` 合計が `4,993` 残っていた。
+* 一方で、圧縮前の基本操作列に対する区間分割型の複数マクロ候補分析では、既存1マクロ候補からの追加 gain は daily 合計で最大 `+16` 程度に留まった。
+* そのため、次は圧縮前の基本操作列ではなく、1マクロ適用後の `M` / `P` を含む最終出力列を対象にする。
+* ただし `P` は最後に登録されたマクロを再生するため、2個目マクロ登録後に既存 `P` が残ると参照先が変わり、出力の意味が壊れる可能性がある。
 
 実装内容:
-- 圧縮前の基本操作列を対象に、マクロ候補を列挙する。
-- 各候補を `[start_pos, end_pos)` の有効区間、pattern、非重複出現位置、推定 saving を持つものとして扱う。
-- 同じ pattern について、全出現を使う候補だけでなく、出現列の prefix / suffix / 一部区間を使う候補も生成する。
-- 候補数が増えすぎないように、saving が正の候補、または上位 K 個に絞る。
-- 候補同士の区間重複を避ける組合せ最適化を行い、`MAX_MACRO_PHASES = 2, 3, 4` それぞれで最大推定 saving を分析する。
-- 最初は重み付き区間スケジューリングまたはそれに準じる DP でよい。
-- 今回は分析のみで、stdout は変更しない。
-- score、A、expanded、completed、既存1マクロ圧縮処理は変更しない。
+
+* 1マクロ後処理圧縮後の最終出力列を解析する。
+* 既存の1マクロ登録区間 `M ... M` と、その後の `P` の位置を把握する。
+* 新しい2個目マクロを登録しても、既存 `P` の参照先を壊さない安全区間を定義する。
+* 初回は、安全性重視で候補部分列を `F`, `R`, `L`, `S` の基本操作のみで構成されるものに限定する。
+* 安全区間内だけを対象に、既存の `macro_best_*` と同じ非重複出現回数・saving式で2個目マクロ候補を分析する。
+* 今回は分析のみで、stdout は変更しない。
+* score、A、expanded、completed、既存1マクロ圧縮処理は変更しない。
+* result JSON に安全候補用の項目を追加する。
+
+安全区間の考え方:
+
+* 2個目マクロを登録した後に、既存1マクロを再生するための `P` が残っていない区間を安全とみなす。
+* つまり、2個目マクロ登録後に既存 `P` の意味が変わっても、それを使わないなら安全とする。
+* 最初はこの強い制約で分析し、削減余地が十分あるかを見る。
+* 必要なら次段階で、既存 `P` を壊しても出力列全体を再構成する方式を検討する。
 
 追加 result JSON 候補:
-- `multi_macro_candidate_count`
-- `multi_macro_profitable_count`
-- `multi_macro_best_saving_2`
-- `multi_macro_best_saving_3`
-- `multi_macro_best_saving_4`
-- `multi_macro_best_phase_count_2`
-- `multi_macro_best_phase_count_3`
-- `multi_macro_best_phase_count_4`
-- `multi_macro_best_uses_split_interval`
-- `multi_macro_best_max_phase_len`
+
+* `macro2_safe_best_len`
+* `macro2_safe_best_occ`
+* `macro2_safe_best_saving`
+* `macro2_safe_best_start`
+* `macro2_safe_candidate_count`
+* `macro2_safe_profitable_count`
+* `macro2_safe_region_count`
+* `macro2_safe_region_len`
+* `macro2_safe_basic_only`
 
 確認観点:
-- daily 合計スコアが現在ベスト `47,069` から変わらないこと。
-- daily 150ケースで `completed` 全 true。
-- daily 150ケースで `V == M`, `A <= T`, `expanded <= T` 全 true。
-- `multi_macro_best_saving_2/3/4` がどの程度出るか。
-- 現在の1マクロ実適用 saving 合計 `23,494` と比べ、複数マクロ同時選択で追加余地がどの程度あるか。
-- `macro2_best_saving` 合計 `5,434` と比べて、区間分割型の見積もりがどの程度改善するか。
-- 実行時間が許容範囲か。
+
+* daily 合計スコアが現在ベスト `47,069` から変わらないこと。
+* daily 150ケースで `completed` 全 true。
+* daily 150ケースで `V == M`, `A <= T`, `expanded <= T` 全 true。
+* `macro2_safe_best_saving` がどの程度あるか。
+* `macro2_best_saving` 合計 `5,434`、`macro2_basic_best_saving` 合計 `4,993` と比べて、安全区間制約でどの程度削減余地が残るか。
+* 安全区間が短すぎて候補がほぼ出ない seed が多いか。
+* 実行時間が大きく悪化しないか。
 
 次の判断:
-- `MAX_MACRO_PHASES = 2` で十分大きな saving が出るなら、区間分割型2マクロ圧縮の実適用へ進む。
-- `MAX_MACRO_PHASES = 3, 4` でさらに大きく伸びるなら、一般化した複数フェーズ圧縮を実装する。
-- 推定 saving が小さい場合は、後処理複数マクロよりも、マクロを意識した経路・タスク順序設計へ進む。
+
+* `macro2_safe_best_saving` が十分大きければ、次TODOで安全区間限定の2個目マクロ圧縮を実適用する。
+* `macro2_safe_best_saving` が小さい場合は、安全区間限定では不十分と判断し、既存1マクロの使用区間を打ち切って2個目マクロへ切り替える再構成方式を検討する。
+* `M` / `P` を含む候補の方が明らかに強い場合は、再帰的・多層マクロ構築の分析へ進む。
+
 
 ### 区間分割型2マクロ圧縮を実適用する
 
@@ -196,6 +209,55 @@
 ---
 
 ## 完了TODO
+
+### 区間分割型の複数マクロ候補分析を行う
+
+目的:
+- 既存の1マクロを固定せず、基本操作列から複数マクロ候補を同時に選ぶ方針を検証する。
+- マクロを「有効区間を持つ圧縮候補」として扱い、区間が重ならない候補の組合せでどの程度 saving が見込めるか確認する。
+- 2個目だけでなく、3個目・4個目にも拡張できる圧縮設計にする。
+
+背景:
+- 1マクロ後処理圧縮により、daily 合計は `70,563 -> 47,069` と大幅改善した。
+- 1マクロ適用後にも、`macro2_best_saving` 合計 `5,434`、`macro2_basic_best_saving` 合計 `4,993` の余地が残っている。
+- ただし `P` は最後に登録されたマクロを再生するため、単純に2個目マクロを挿入すると既存 `P` の参照先を壊す。
+- そのため、マクロごとの有効区間を分け、区間内でのみそのマクロを使う方式を検討する。
+
+実装内容:
+- 圧縮前の基本操作列を対象に、マクロ候補を列挙する。
+- 各候補を `[start_pos, end_pos)` の有効区間、pattern、非重複出現位置、推定 saving を持つものとして扱う。
+- 同じ pattern について、全出現を使う候補だけでなく、出現列の prefix / suffix / 一部区間を使う候補も生成する。
+- 候補数が増えすぎないように、saving が正の候補、または上位 K 個に絞る。
+- 候補同士の区間重複を避ける組合せ最適化を行い、`MAX_MACRO_PHASES = 2, 3, 4` それぞれで最大推定 saving を分析する。
+- 最初は重み付き区間スケジューリングまたはそれに準じる DP でよい。
+- 今回は分析のみで、stdout は変更しない。
+- score、A、expanded、completed、既存1マクロ圧縮処理は変更しない。
+
+追加 result JSON 候補:
+- `multi_macro_candidate_count`
+- `multi_macro_profitable_count`
+- `multi_macro_best_saving_2`
+- `multi_macro_best_saving_3`
+- `multi_macro_best_saving_4`
+- `multi_macro_best_phase_count_2`
+- `multi_macro_best_phase_count_3`
+- `multi_macro_best_phase_count_4`
+- `multi_macro_best_uses_split_interval`
+- `multi_macro_best_max_phase_len`
+
+確認観点:
+- daily 合計スコアが現在ベスト `47,069` から変わらないこと。
+- daily 150ケースで `completed` 全 true。
+- daily 150ケースで `V == M`, `A <= T`, `expanded <= T` 全 true。
+- `multi_macro_best_saving_2/3/4` がどの程度出るか。
+- 現在の1マクロ実適用 saving 合計 `23,494` と比べ、複数マクロ同時選択で追加余地がどの程度あるか。
+- `macro2_best_saving` 合計 `5,434` と比べて、区間分割型の見積もりがどの程度改善するか。
+- 実行時間が許容範囲か。
+
+次の判断:
+- `MAX_MACRO_PHASES = 2` で十分大きな saving が出るなら、区間分割型2マクロ圧縮の実適用へ進む。
+- `MAX_MACRO_PHASES = 3, 4` でさらに大きく伸びるなら、一般化した複数フェーズ圧縮を実装する。
+- 推定 saving が小さい場合は、後処理複数マクロよりも、マクロを意識した経路・タスク順序設計へ進む。
 
 ### 1マクロ適用後の追加マクロ候補分析を行う
 
