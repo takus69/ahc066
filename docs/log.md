@@ -1,5 +1,67 @@
 # Log
 
+## 2026-05-30 TODO: 安全区間に限定した2個目マクロ候補を分析する
+
+### 変更内容
+
+* 1マクロ後処理圧縮後の最終出力列に対して、安全区間限定の2個目マクロ候補分析を追加。
+* 安全区間は、最終出力列における最後の既存 `P` より後ろの区間とした。
+* 候補部分列は `F/R/L/S` の基本操作のみ。
+* 既存 `macro_best_*` と同じ非重複出現回数・saving式で分析。
+* stdout、score、A、expanded、completed、既存1マクロ圧縮処理は変更なし。
+
+### 追加 result JSON
+
+* `macro2_safe_best_len`
+* `macro2_safe_best_occ`
+* `macro2_safe_best_saving`
+* `macro2_safe_best_start`
+* `macro2_safe_candidate_count`
+* `macro2_safe_profitable_count`
+* `macro2_safe_region_count`
+* `macro2_safe_region_len`
+* `macro2_safe_basic_only`
+
+### 確認結果
+
+* `cargo build --release` => OK
+* quick seed で stderr JSON を確認 => OK
+* `python .\simulator.py` => OK
+* daily 合計スコア: 47,069
+* 50ケース換算: 15,689.67
+* 平均スコア: 313.79
+* 中央値: 272.5
+* 最大スコア: 1,065
+* 最小 slack: 132
+* completed: 150/150
+* `V == M`, `A <= T`, `expanded <= T`: 150/150
+* `macro2_safe_best_saving` 合計/平均/最大: 9 / 0.06 / 4
+* `macro2_safe_best_saving > 0` seed数: 4/150
+* `macro2_safe_region_len` 平均/最小/最大: 3.49 / 1 / 27
+* `macro2_safe_candidate_count` 合計/平均/最大: 1,605 / 10.70 / 310
+* `macro2_safe_profitable_count` 合計/平均/最大: 29 / 0.19 / 12
+* 実行時間 平均/最大/95パーセンタイル: 1.0056s / 1.8441s / 1.4695s
+
+### saving が出た seed
+
+| seed | score | safe saving | len | occ | safe region len | basic saving | 全体 macro2 saving |
+| ---: | ----: | ----------: | --: | --: | --------------: | -----------: | ---------------: |
+|   19 |   548 |           4 |   3 |   4 |              27 |           55 |               55 |
+|   18 |   164 |           2 |   3 |   3 |              13 |           22 |               22 |
+|   87 |   229 |           2 |   5 |   2 |              25 |           23 |               23 |
+|  144 |   223 |           1 |   4 |   2 |              15 |           34 |               34 |
+
+### 考察
+
+* 最後の既存 `P` より後ろだけを安全区間にする制約では、2個目マクロ候補はほぼ残らなかった。
+* `macro2_safe_best_saving` 合計は 9 に留まり、前回の `macro2_basic_best_saving` 合計 4,993 と比べて極めて小さい。
+* 安全区間の平均長は 3.49 と短く、登録コスト `M ... M` を回収できるだけの繰り返しがほぼ存在しない。
+* したがって、「既存Pを完全に使い切った末尾だけで2個目マクロを使う」方式は撤退と判断する。
+* 一方で、1マクロ適用後の出力列全体には `macro2_best_saving` 合計 5,434、基本操作のみでも 4,993 の余地が残っている。
+* 次は、既存1マクロの使用区間を途中で打ち切り、後半を2個目マクロで再圧縮する2フェーズ再構成を分析するのがよい。
+* 具体的には、ある切替位置までは既存1マクロを使い、以降の既存 `P` は展開済みの基本操作に戻した上で、新しい2個目マクロ候補を探す方式を検討する。
+
+
 ## 2026-05-30 TODO: 区間分割型の複数マクロ候補分析を行う
 
 ### 変更内容

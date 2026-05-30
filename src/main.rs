@@ -118,6 +118,14 @@ struct Macro2Analysis {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
+struct Macro2SafeAnalysis {
+    best: MacroAnalysis,
+    region_count: usize,
+    region_len: usize,
+    basic_only: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
 struct MultiMacroAnalysis {
     candidate_count: usize,
     profitable_count: usize,
@@ -173,6 +181,7 @@ struct Solver {
     macro_analysis: MacroAnalysis,
     macro_application_stats: MacroApplicationStats,
     macro2_analysis: Macro2Analysis,
+    macro2_safe_analysis: Macro2SafeAnalysis,
     multi_macro_analysis: MultiMacroAnalysis,
 }
 
@@ -195,6 +204,7 @@ impl Solver {
             },
             macro_application_stats: MacroApplicationStats::default(),
             macro2_analysis: Macro2Analysis::default(),
+            macro2_safe_analysis: Macro2SafeAnalysis::default(),
             multi_macro_analysis: MultiMacroAnalysis::default(),
         }
     }
@@ -235,6 +245,7 @@ impl Solver {
         self.analyze_multi_macro_candidates(&basic_answer);
         self.apply_best_macro_if_safe();
         self.analyze_macro2_candidates();
+        self.analyze_macro2_safe_candidates();
     }
 
     fn build_greedy_order(&self, parents: &[Vec<Option<usize>>]) -> Vec<usize> {
@@ -1159,6 +1170,28 @@ impl Solver {
         };
     }
 
+    fn analyze_macro2_safe_candidates(&mut self) {
+        let region_start = self
+            .answer
+            .iter()
+            .rposition(|&op| op == 'P')
+            .map_or(0usize, |pos| pos + 1);
+        let region_len = self.answer.len().saturating_sub(region_start);
+        let region_count = if region_len > 0 { 1 } else { 0 };
+
+        let mut best = self.analyze_macro_candidates_filtered(&self.answer[region_start..], true);
+        if best.best_start >= 0 {
+            best.best_start += region_start as isize;
+        }
+
+        self.macro2_safe_analysis = Macro2SafeAnalysis {
+            best,
+            region_count,
+            region_len,
+            basic_only: true,
+        };
+    }
+
     fn apply_best_macro_if_safe(&mut self) {
         let original = self.answer.clone();
         let analysis = self.analyze_macro_candidates(&original);
@@ -1274,10 +1307,11 @@ impl Solver {
         let macro_analysis = self.macro_analysis;
         let macro_application = self.macro_application_stats;
         let macro2 = self.macro2_analysis;
+        let macro2_safe = self.macro2_safe_analysis;
         let multi_macro = self.multi_macro_analysis;
 
         eprintln!(
-            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"ls_initial_score":{},"ls_final_score":{},"ls_gain":{},"ls_improve_count":{},"ls_swap_count":{},"ls_insert_count":{},"ls_passes_used":{},"sa_initial_score":{},"sa_final_score":{},"sa_gain":{},"sa_iter_count":{},"sa_accept_count":{},"sa_improve_count":{},"sa_best_update_count":{},"sa_swap_trial_count":{},"sa_insert_trial_count":{},"sa_swap_accept_count":{},"sa_insert_accept_count":{},"sa_swap_best_update_count":{},"sa_insert_best_update_count":{},"macro_best_len":{},"macro_best_occ":{},"macro_best_saving":{},"macro_best_start":{},"macro_candidate_count":{},"macro_profitable_count":{},"macro_applied":{},"macro_actual_saving":{},"macro_output_len_before":{},"macro_output_len_after":{},"macro_expanded_len_after":{},"macro_apply_occ":{},"macro2_best_len":{},"macro2_best_occ":{},"macro2_best_saving":{},"macro2_best_start":{},"macro2_candidate_count":{},"macro2_profitable_count":{},"macro2_contains_macro_op":{},"macro2_basic_best_len":{},"macro2_basic_best_occ":{},"macro2_basic_best_saving":{},"macro2_basic_profitable_count":{},"multi_macro_candidate_count":{},"multi_macro_profitable_count":{},"multi_macro_best_saving_2":{},"multi_macro_best_saving_3":{},"multi_macro_best_saving_4":{},"multi_macro_best_phase_count_2":{},"multi_macro_best_phase_count_3":{},"multi_macro_best_phase_count_4":{},"multi_macro_best_uses_split_interval":{},"multi_macro_best_max_phase_len":{},"multi_macro_top_candidate_saving":{}}}"#,
+            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"ls_initial_score":{},"ls_final_score":{},"ls_gain":{},"ls_improve_count":{},"ls_swap_count":{},"ls_insert_count":{},"ls_passes_used":{},"sa_initial_score":{},"sa_final_score":{},"sa_gain":{},"sa_iter_count":{},"sa_accept_count":{},"sa_improve_count":{},"sa_best_update_count":{},"sa_swap_trial_count":{},"sa_insert_trial_count":{},"sa_swap_accept_count":{},"sa_insert_accept_count":{},"sa_swap_best_update_count":{},"sa_insert_best_update_count":{},"macro_best_len":{},"macro_best_occ":{},"macro_best_saving":{},"macro_best_start":{},"macro_candidate_count":{},"macro_profitable_count":{},"macro_applied":{},"macro_actual_saving":{},"macro_output_len_before":{},"macro_output_len_after":{},"macro_expanded_len_after":{},"macro_apply_occ":{},"macro2_best_len":{},"macro2_best_occ":{},"macro2_best_saving":{},"macro2_best_start":{},"macro2_candidate_count":{},"macro2_profitable_count":{},"macro2_contains_macro_op":{},"macro2_basic_best_len":{},"macro2_basic_best_occ":{},"macro2_basic_best_saving":{},"macro2_basic_profitable_count":{},"multi_macro_candidate_count":{},"multi_macro_profitable_count":{},"multi_macro_best_saving_2":{},"multi_macro_best_saving_3":{},"multi_macro_best_saving_4":{},"multi_macro_best_phase_count_2":{},"multi_macro_best_phase_count_3":{},"multi_macro_best_phase_count_4":{},"multi_macro_best_uses_split_interval":{},"multi_macro_best_max_phase_len":{},"multi_macro_top_candidate_saving":{},"macro2_safe_best_len":{},"macro2_safe_best_occ":{},"macro2_safe_best_saving":{},"macro2_safe_best_start":{},"macro2_safe_candidate_count":{},"macro2_safe_profitable_count":{},"macro2_safe_region_count":{},"macro2_safe_region_len":{},"macro2_safe_basic_only":{}}}"#,
             score,
             completed_count,
             self.input.m,
@@ -1340,6 +1374,15 @@ impl Solver {
             multi_macro.best_uses_split_interval,
             multi_macro.best_max_phase_len,
             multi_macro.top_candidate_saving,
+            macro2_safe.best.best_len,
+            macro2_safe.best.best_occ,
+            macro2_safe.best.best_saving,
+            macro2_safe.best.best_start,
+            macro2_safe.best.candidate_count,
+            macro2_safe.best.profitable_count,
+            macro2_safe.region_count,
+            macro2_safe.region_len,
+            macro2_safe.basic_only,
         );
     }
 
