@@ -72,8 +72,25 @@ impl Solver {
     fn solve(&mut self) {
         let graph = self.build_graph();
         let parents = self.build_all_parents(&graph);
+        let mut done = vec![false; self.input.m];
 
-        for k in 0..self.input.m {
+        for _ in 0..self.input.m {
+            let mut best: Option<(usize, usize)> = None;
+            for k in 0..self.input.m {
+                if done[k] {
+                    continue;
+                }
+                let task = self.input.tasks[k];
+                let cost = self.distance(self.pos, task.ball, &parents)
+                    + self.distance(task.ball, task.basket, &parents);
+                if best.map_or(true, |(best_cost, best_k)| (cost, k) < (best_cost, best_k)) {
+                    best = Some((cost, k));
+                }
+            }
+
+            let k = best.expect("there must be an unfinished task").1;
+            done[k] = true;
+
             let task = self.input.tasks[k];
             self.append_move(task.ball, &parents);
             self.answer.push('S');
@@ -129,6 +146,20 @@ impl Solver {
         }
 
         all_parents
+    }
+
+    fn distance(&self, src: usize, target: usize, parents: &[Vec<Option<usize>>]) -> usize {
+        if src == target {
+            return 0;
+        }
+
+        let mut dist = 0;
+        let mut cur = target;
+        while cur != src {
+            cur = parents[src][cur].expect("all cells must be connected");
+            dist += 1;
+        }
+        dist
     }
 
     fn append_move(&mut self, target: usize, parents: &[Vec<Option<usize>>]) {
@@ -323,4 +354,3 @@ fn main() {
     solver.ans();
     solver.result();
 }
-
