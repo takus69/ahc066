@@ -14,7 +14,7 @@ const ENABLE_SIMULATED_ANNEALING: bool = true;
 const SA_ITERATIONS: usize = 5000;
 const SA_START_TEMP: f64 = 10.0;
 const SA_END_TEMP: f64 = 0.5;
-const SA_SWAP_PROB_NUM: usize = 7;
+const SA_SWAP_PROB_NUM: usize = 5;
 const SA_SWAP_PROB_DEN: usize = 10;
 
 fn read_input() -> Input {
