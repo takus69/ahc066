@@ -81,8 +81,11 @@ impl Solver {
                     continue;
                 }
                 let task = self.input.tasks[k];
-                let cost = self.distance(self.pos, task.ball, &parents)
-                    + self.distance(task.ball, task.basket, &parents);
+                let (pickup_cost, pickup_dir) =
+                    self.estimated_move_cost(self.pos, self.dir, task.ball, &parents);
+                let (delivery_cost, _) =
+                    self.estimated_move_cost(task.ball, pickup_dir, task.basket, &parents);
+                let cost = pickup_cost + delivery_cost;
                 if best.map_or(true, |(best_cost, best_k)| (cost, k) < (best_cost, best_k)) {
                     best = Some((cost, k));
                 }
@@ -148,18 +151,45 @@ impl Solver {
         all_parents
     }
 
-    fn distance(&self, src: usize, target: usize, parents: &[Vec<Option<usize>>]) -> usize {
+    fn estimated_move_cost(
+        &self,
+        src: usize,
+        start_dir: usize,
+        target: usize,
+        parents: &[Vec<Option<usize>>],
+    ) -> (usize, usize) {
         if src == target {
-            return 0;
+            return (0, start_dir);
         }
 
-        let mut dist = 0;
+        let mut rev_path = Vec::new();
         let mut cur = target;
         while cur != src {
+            rev_path.push(cur);
             cur = parents[src][cur].expect("all cells must be connected");
-            dist += 1;
         }
-        dist
+        rev_path.reverse();
+
+        let mut pos = src;
+        let mut dir = start_dir;
+        let mut cost = 0;
+
+        for next in rev_path {
+            let next_dir = self.direction_between(pos, next);
+            let turn = (next_dir + 4 - dir) % 4;
+            cost += match turn {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                3 => 1,
+                _ => unreachable!(),
+            };
+            cost += 1;
+            pos = next;
+            dir = next_dir;
+        }
+
+        (cost, dir)
     }
 
     fn append_move(&mut self, target: usize, parents: &[Vec<Option<usize>>]) {
