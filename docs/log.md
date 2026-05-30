@@ -1,5 +1,73 @@
 # Log
 
+## 2026-05-30 TODO: LOCAL_SEARCH_MAX_PASSES を 8 から 16 に変更
+
+### 変更内容
+
+- `LOCAL_SEARCH_MAX_PASSES` を `8` から `16` に変更。
+- 局所探索アルゴリズム、stdout、result JSON、simulator.py の仕様は変更なし。
+
+### 比較対象 baseline
+
+- `LOCAL_SEARCH_MAX_PASSES = 8`
+- daily 合計スコア: 73,160
+- 50ケース換算: 24,386.67
+- 平均スコア: 487.73
+- 最小 slack: 130
+- completed: 150/150
+
+### 確認結果
+
+- daily 150ケースで `completed` 全 true => OK
+- daily 150ケースで `V == M`, `A <= T`, `expanded <= T` 全 true => OK
+- 最小 slack: 130
+
+### 結果
+
+| 指標 | pass=8 | pass=16 | 差分 |
+|---|---:|---:|---:|
+| daily 合計 | 73,160 | 71,613 | -1,547 |
+| 50ケース換算 | 24,386.67 | 23,871.00 | -515.67 |
+| 平均スコア | 487.73 | 477.42 | -10.31 |
+| 中央値 | 398.0 | 392.0 | -6.0 |
+| 最大スコア | 1,722 | 1,694 | -28 |
+| 最小 slack | 130 | 130 | 0 |
+
+### seed別差分
+
+- 改善 seed: 66
+- 悪化 seed: 0
+- 同値 seed: 84
+- 最大改善: seed 71, 1356 -> 1255, -101
+
+### 局所探索ログ
+
+| 指標 | pass=8 | pass=16 |
+|---|---:|---:|
+| `ls_gain` 合計 | 5,021 | 6,568 |
+| `ls_improve_count` 合計 | 885 | 1,201 |
+| `ls_swap_count` 合計 | 765 | 987 |
+| `ls_insert_count` 合計 | 120 | 214 |
+
+### pass 使用状況
+
+- `ls_passes_used = 16`: 29 seed
+- `ls_improve_count = 16`: 25 seed
+
+### 実行時間
+
+- 平均 time: 0.7922s
+- 最大 time: 1.3610s
+- 95パーセンタイル time: 1.0776s
+
+### 考察
+
+- `LOCAL_SEARCH_MAX_PASSES = 16` は有効。
+- pass=8 から daily 合計でさらに -1,547 改善し、66/150 seed で改善、悪化 seed は 0。
+- pass=16 でも 29 seed が上限に到達しており、まだ追加改善余地がある。
+- ただし上限到達 seed は pass=8 の 86 seed から大きく減っており、改善幅は今後鈍化しそう。
+- 実行時間はまだ安全そうなので、次は `LOCAL_SEARCH_MAX_PASSES = 32` を試す価値がある。
+
 ## 2026-05-30 TODO: LOCAL_SEARCH_MAX_PASSES を 4 から 8 に変更
 
 ### 変更内容

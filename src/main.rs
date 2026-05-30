@@ -9,7 +9,7 @@ const RIGHT: usize = 1;
 const DOWN: usize = 2;
 const LEFT: usize = 3;
 const ENABLE_LOCAL_SEARCH: bool = true;
-const LOCAL_SEARCH_MAX_PASSES: usize = 8;
+const LOCAL_SEARCH_MAX_PASSES: usize = 16;
 
 fn read_input() -> Input {
     input! {
