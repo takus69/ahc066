@@ -1,5 +1,76 @@
 # Log
 
+## 2026-05-30 TODO: 区間分割型の複数マクロ候補分析を行う
+
+### 変更内容
+
+* 圧縮前の基本操作列に対して、区間分割型の複数マクロ候補分析を追加。
+* 候補を `[start_pos, end_pos)` の有効区間つき候補として扱い、非重複区間DPで最大4フェーズまでの推定 saving を計算。
+* 全出現候補に加え、prefix / suffix / 小さめの連続ブロック候補も生成。
+* stdout、score、A、expanded、completed、既存1マクロ圧縮処理は変更なし。
+
+### 追加 result JSON
+
+* `multi_macro_candidate_count`
+* `multi_macro_profitable_count`
+* `multi_macro_best_saving_2`
+* `multi_macro_best_saving_3`
+* `multi_macro_best_saving_4`
+* `multi_macro_best_phase_count_2`
+* `multi_macro_best_phase_count_3`
+* `multi_macro_best_phase_count_4`
+* `multi_macro_best_uses_split_interval`
+* `multi_macro_best_max_phase_len`
+* `multi_macro_top_candidate_saving`
+
+### 確認結果
+
+* `cargo build --release` => OK
+* quick seed で stderr JSON を確認 => OK
+* `python .\simulator.py` => OK
+* daily 合計スコア: 47,069
+* 50ケース換算: 15,689.67
+* 平均スコア: 313.79
+* 中央値: 272.5
+* 最大スコア: 1,065
+* 最小 slack: 132
+* completed: 150/150
+* `V == M`, `A <= T`, `expanded <= T`: 150/150
+* `multi_macro_best_saving_2` 合計/平均/最大: 23,505 / 156.70 / 628
+* `multi_macro_best_saving_3` 合計/平均/最大: 23,509 / 156.73 / 628
+* `multi_macro_best_saving_4` 合計/平均/最大: 23,510 / 156.73 / 628
+* `multi_macro_top_candidate_saving` 合計/平均/最大: 23,494 / 156.63 / 628
+* 実行時間 平均/最大/95パーセンタイル: 1.0082s / 1.8050s / 1.4230s
+
+### フェーズ数分布
+
+| 指標                               | 分布                                                              |
+| -------------------------------- | --------------------------------------------------------------- |
+| `multi_macro_best_phase_count_2` | 1フェーズ: 145 seed / 2フェーズ: 5 seed                                 |
+| `multi_macro_best_phase_count_3` | 1フェーズ: 142 seed / 2フェーズ: 2 seed / 3フェーズ: 6 seed                 |
+| `multi_macro_best_phase_count_4` | 1フェーズ: 142 seed / 2フェーズ: 2 seed / 3フェーズ: 4 seed / 4フェーズ: 2 seed |
+
+### 1候補との差分
+
+| 比較           | 追加 gain 合計 | 改善 seed数 | 最大追加 gain |
+| ------------ | ---------: | -------: | --------: |
+| 2フェーズ vs 1候補 |        +11 |    5/150 |        +6 |
+| 3フェーズ vs 1候補 |        +15 |    7/150 |        +6 |
+| 4フェーズ vs 1候補 |        +16 |    7/150 |        +6 |
+
+### 考察
+
+* 今回の区間分割型候補分析では、複数フェーズにしても既存の1マクロ候補からほとんど伸びなかった。
+* `multi_macro_top_candidate_saving` 合計は 23,494 で、既存の `macro_best_saving` 合計と一致する。
+* `multi_macro_best_saving_4` 合計は 23,510 であり、1候補との差分は daily 合計 +16 に留まる。
+* ほとんどの seed で最適なフェーズ数は 1 であり、非重複区間DPは実質的に既存1マクロを再発見している。
+* 圧縮前の基本操作列を非重複区間に分ける方式では、最強の1マクロ候補が広い区間を覆ってしまい、追加候補が入りにくい。
+* 前回の `macro2_best_saving` 合計 5,434 は、1マクロ適用後の `M` / `P` を含む出力列に対する追加圧縮余地であり、今回の基本操作列ベースの区間DPとは異なる構造を見ている。
+* したがって、現時点では区間分割型2マクロ実適用へ進む優先度は低い。
+* 次は、1マクロ適用後の出力列を対象に、既存 `P` を壊さない、または壊しても再構成する形で2個目マクロを扱う方針が有望。
+* 特に、安全区間限定の2個目マクロ適用、または既存マクロを材料にする再帰的・多層マクロ構築を検討する価値が高い。
+
+
 ## 2026-05-30 TODO: 1マクロ適用後の追加マクロ候補分析を行う
 
 ### 変更内容

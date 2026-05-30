@@ -18,6 +18,12 @@ const SA_SWAP_PROB_NUM: usize = 4;
 const SA_SWAP_PROB_DEN: usize = 10;
 const MACRO_MIN_LEN: usize = 2;
 const MACRO_MAX_LEN: usize = 30;
+const ENABLE_MULTI_MACRO_ANALYSIS: bool = true;
+const MULTI_MACRO_MAX_PHASES: usize = 4;
+const MULTI_MACRO_TOP_CANDIDATES: usize = 400;
+const MULTI_MACRO_SPLIT_EDGE_LIMIT: usize = 8;
+const MULTI_MACRO_BLOCK_OCC_LIMIT: usize = 6;
+const MULTI_MACRO_MAX_BLOCKS_PER_PATTERN: usize = 32;
 
 fn read_input() -> Input {
     input! {
@@ -112,6 +118,34 @@ struct Macro2Analysis {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
+struct MultiMacroAnalysis {
+    candidate_count: usize,
+    profitable_count: usize,
+    best_saving: [usize; MULTI_MACRO_MAX_PHASES + 1],
+    best_phase_count: [usize; MULTI_MACRO_MAX_PHASES + 1],
+    best_uses_split_interval: bool,
+    best_max_phase_len: usize,
+    top_candidate_saving: usize,
+}
+
+#[derive(Clone, Debug)]
+struct MacroPhaseCandidate {
+    start_pos: usize,
+    end_pos: usize,
+    pattern_len: usize,
+    saving: usize,
+    uses_split_interval: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct MultiMacroDpState {
+    saving: usize,
+    phase_count: usize,
+    uses_split_interval: bool,
+    max_phase_len: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
 struct MacroApplicationStats {
     applied: bool,
     actual_saving: usize,
@@ -139,6 +173,7 @@ struct Solver {
     macro_analysis: MacroAnalysis,
     macro_application_stats: MacroApplicationStats,
     macro2_analysis: Macro2Analysis,
+    multi_macro_analysis: MultiMacroAnalysis,
 }
 
 impl Solver {
@@ -160,6 +195,7 @@ impl Solver {
             },
             macro_application_stats: MacroApplicationStats::default(),
             macro2_analysis: Macro2Analysis::default(),
+            multi_macro_analysis: MultiMacroAnalysis::default(),
         }
     }
 
@@ -195,6 +231,8 @@ impl Solver {
         }
 
         self.answer = self.build_answer_from_order(&order, &parents);
+        let basic_answer = self.answer.clone();
+        self.analyze_multi_macro_candidates(&basic_answer);
         self.apply_best_macro_if_safe();
         self.analyze_macro2_candidates();
     }
@@ -875,6 +913,233 @@ impl Solver {
         analysis
     }
 
+    fn make_macro_phase_candidate(
+        positions: &[usize],
+        pattern_len: usize,
+        l: usize,
+        r: usize,
+        uses_split_interval: bool,
+    ) -> Option<MacroPhaseCandidate> {
+        if r <= l || r - l < 2 {
+            return None;
+        }
+        let occ = r - l;
+        let raw_saving = (occ - 1) * (pattern_len - 1);
+        if raw_saving <= 2 {
+            return None;
+        }
+        Some(MacroPhaseCandidate {
+            start_pos: positions[l],
+            end_pos: positions[r - 1] + pattern_len,
+            pattern_len,
+            saving: raw_saving - 2,
+            uses_split_interval,
+        })
+    }
+
+    fn push_macro_phase_candidate(
+        candidates: &mut Vec<MacroPhaseCandidate>,
+        positions: &[usize],
+        pattern_len: usize,
+        l: usize,
+        r: usize,
+        uses_split_interval: bool,
+    ) {
+        if let Some(candidate) = Self::make_macro_phase_candidate(
+            positions,
+            pattern_len,
+            l,
+            r,
+            uses_split_interval,
+        ) {
+            candidates.push(candidate);
+        }
+    }
+
+    fn enumerate_multi_macro_candidates(&self, ops: &[char]) -> (usize, Vec<MacroPhaseCandidate>) {
+        let a = ops.len();
+        let mut candidate_count = 0usize;
+        let mut candidates = Vec::new();
+
+        if a < MACRO_MIN_LEN {
+            return (0, candidates);
+        }
+
+        let max_len = MACRO_MAX_LEN.min(a);
+        for len in MACRO_MIN_LEN..=max_len {
+            let mut positions_by_pattern: HashMap<String, Vec<usize>> = HashMap::new();
+
+            for start in 0..=a - len {
+                let pattern: String = ops[start..start + len].iter().collect();
+                positions_by_pattern.entry(pattern).or_default().push(start);
+            }
+
+            for positions in positions_by_pattern.values() {
+                let mut non_overlapping = Vec::new();
+                let mut next_allowed_start = 0usize;
+                for &start in positions {
+                    if start >= next_allowed_start {
+                        non_overlapping.push(start);
+                        next_allowed_start = start + len;
+                    }
+                }
+
+                let occ = non_overlapping.len();
+                if occ < 2 {
+                    continue;
+                }
+
+                candidate_count += 1;
+                Self::push_macro_phase_candidate(&mut candidates, &non_overlapping, len, 0, occ, false);
+
+                let edge_limit = MULTI_MACRO_SPLIT_EDGE_LIMIT.min(occ.saturating_sub(1));
+                for used_occ in 2..=edge_limit {
+                    Self::push_macro_phase_candidate(
+                        &mut candidates,
+                        &non_overlapping,
+                        len,
+                        0,
+                        used_occ,
+                        true,
+                    );
+                    Self::push_macro_phase_candidate(
+                        &mut candidates,
+                        &non_overlapping,
+                        len,
+                        occ - used_occ,
+                        occ,
+                        true,
+                    );
+                }
+
+                let block_occ_limit = MULTI_MACRO_BLOCK_OCC_LIMIT.min(occ);
+                let mut block_count = 0usize;
+                'blocks: for used_occ in 2..=block_occ_limit {
+                    for l in 0..=occ - used_occ {
+                        if l == 0 && used_occ == occ {
+                            continue;
+                        }
+                        Self::push_macro_phase_candidate(
+                            &mut candidates,
+                            &non_overlapping,
+                            len,
+                            l,
+                            l + used_occ,
+                            true,
+                        );
+                        block_count += 1;
+                        if block_count >= MULTI_MACRO_MAX_BLOCKS_PER_PATTERN {
+                            break 'blocks;
+                        }
+                    }
+                }
+            }
+        }
+
+        candidates.sort_by(|a, b| {
+            b.saving
+                .cmp(&a.saving)
+                .then_with(|| a.start_pos.cmp(&b.start_pos))
+                .then_with(|| a.end_pos.cmp(&b.end_pos))
+                .then_with(|| b.pattern_len.cmp(&a.pattern_len))
+        });
+        candidates.dedup_by(|a, b| {
+            a.start_pos == b.start_pos
+                && a.end_pos == b.end_pos
+                && a.pattern_len == b.pattern_len
+                && a.saving == b.saving
+                && a.uses_split_interval == b.uses_split_interval
+        });
+        if candidates.len() > MULTI_MACRO_TOP_CANDIDATES {
+            candidates.truncate(MULTI_MACRO_TOP_CANDIDATES);
+        }
+
+        (candidate_count, candidates)
+    }
+
+    fn better_multi_macro_state(
+        a: MultiMacroDpState,
+        b: MultiMacroDpState,
+    ) -> MultiMacroDpState {
+        if b.saving > a.saving
+            || (b.saving == a.saving
+                && (b.phase_count > a.phase_count
+                    || (b.phase_count == a.phase_count && b.max_phase_len > a.max_phase_len)))
+        {
+            b
+        } else {
+            a
+        }
+    }
+
+    fn analyze_multi_macro_candidates(&mut self, ops: &[char]) {
+        if !ENABLE_MULTI_MACRO_ANALYSIS {
+            self.multi_macro_analysis = MultiMacroAnalysis::default();
+            return;
+        }
+
+        let (candidate_count, mut candidates) = self.enumerate_multi_macro_candidates(ops);
+        let profitable_count = candidates.len();
+        let top_candidate_saving = candidates.first().map_or(0, |candidate| candidate.saving);
+
+        candidates.sort_by(|a, b| {
+            a.end_pos
+                .cmp(&b.end_pos)
+                .then_with(|| a.start_pos.cmp(&b.start_pos))
+                .then_with(|| b.saving.cmp(&a.saving))
+        });
+
+        let n = candidates.len();
+        let mut prev = vec![0usize; n];
+        for i in 0..n {
+            let mut ok = 0usize;
+            let mut ng = i + 1;
+            while ng - ok > 1 {
+                let mid = (ok + ng) / 2;
+                if candidates[mid - 1].end_pos <= candidates[i].start_pos {
+                    ok = mid;
+                } else {
+                    ng = mid;
+                }
+            }
+            prev[i] = ok;
+        }
+
+        let mut dp = vec![vec![MultiMacroDpState::default(); n + 1]; MULTI_MACRO_MAX_PHASES + 1];
+        for k in 1..=MULTI_MACRO_MAX_PHASES {
+            for i in 1..=n {
+                let skip = dp[k][i - 1];
+                let candidate = &candidates[i - 1];
+                let base = dp[k - 1][prev[i - 1]];
+                let take = MultiMacroDpState {
+                    saving: base.saving + candidate.saving,
+                    phase_count: base.phase_count + 1,
+                    uses_split_interval: base.uses_split_interval || candidate.uses_split_interval,
+                    max_phase_len: base.max_phase_len.max(candidate.pattern_len),
+                };
+                dp[k][i] = Self::better_multi_macro_state(skip, take);
+            }
+        }
+
+        let mut analysis = MultiMacroAnalysis {
+            candidate_count,
+            profitable_count,
+            top_candidate_saving,
+            ..MultiMacroAnalysis::default()
+        };
+        for k in 1..=MULTI_MACRO_MAX_PHASES {
+            let state = dp[k][n];
+            analysis.best_saving[k] = state.saving;
+            analysis.best_phase_count[k] = state.phase_count;
+            if k == MULTI_MACRO_MAX_PHASES {
+                analysis.best_uses_split_interval = state.uses_split_interval;
+                analysis.best_max_phase_len = state.max_phase_len;
+            }
+        }
+
+        self.multi_macro_analysis = analysis;
+    }
+
     fn analyze_macro2_candidates(&mut self) {
         let best = self.analyze_macro_candidates(&self.answer);
         let contains_macro_op = if best.best_len > 0 && best.best_start >= 0 {
@@ -1009,9 +1274,10 @@ impl Solver {
         let macro_analysis = self.macro_analysis;
         let macro_application = self.macro_application_stats;
         let macro2 = self.macro2_analysis;
+        let multi_macro = self.multi_macro_analysis;
 
         eprintln!(
-            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"ls_initial_score":{},"ls_final_score":{},"ls_gain":{},"ls_improve_count":{},"ls_swap_count":{},"ls_insert_count":{},"ls_passes_used":{},"sa_initial_score":{},"sa_final_score":{},"sa_gain":{},"sa_iter_count":{},"sa_accept_count":{},"sa_improve_count":{},"sa_best_update_count":{},"sa_swap_trial_count":{},"sa_insert_trial_count":{},"sa_swap_accept_count":{},"sa_insert_accept_count":{},"sa_swap_best_update_count":{},"sa_insert_best_update_count":{},"macro_best_len":{},"macro_best_occ":{},"macro_best_saving":{},"macro_best_start":{},"macro_candidate_count":{},"macro_profitable_count":{},"macro_applied":{},"macro_actual_saving":{},"macro_output_len_before":{},"macro_output_len_after":{},"macro_expanded_len_after":{},"macro_apply_occ":{},"macro2_best_len":{},"macro2_best_occ":{},"macro2_best_saving":{},"macro2_best_start":{},"macro2_candidate_count":{},"macro2_profitable_count":{},"macro2_contains_macro_op":{},"macro2_basic_best_len":{},"macro2_basic_best_occ":{},"macro2_basic_best_saving":{},"macro2_basic_profitable_count":{}}}"#,
+            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"ls_initial_score":{},"ls_final_score":{},"ls_gain":{},"ls_improve_count":{},"ls_swap_count":{},"ls_insert_count":{},"ls_passes_used":{},"sa_initial_score":{},"sa_final_score":{},"sa_gain":{},"sa_iter_count":{},"sa_accept_count":{},"sa_improve_count":{},"sa_best_update_count":{},"sa_swap_trial_count":{},"sa_insert_trial_count":{},"sa_swap_accept_count":{},"sa_insert_accept_count":{},"sa_swap_best_update_count":{},"sa_insert_best_update_count":{},"macro_best_len":{},"macro_best_occ":{},"macro_best_saving":{},"macro_best_start":{},"macro_candidate_count":{},"macro_profitable_count":{},"macro_applied":{},"macro_actual_saving":{},"macro_output_len_before":{},"macro_output_len_after":{},"macro_expanded_len_after":{},"macro_apply_occ":{},"macro2_best_len":{},"macro2_best_occ":{},"macro2_best_saving":{},"macro2_best_start":{},"macro2_candidate_count":{},"macro2_profitable_count":{},"macro2_contains_macro_op":{},"macro2_basic_best_len":{},"macro2_basic_best_occ":{},"macro2_basic_best_saving":{},"macro2_basic_profitable_count":{},"multi_macro_candidate_count":{},"multi_macro_profitable_count":{},"multi_macro_best_saving_2":{},"multi_macro_best_saving_3":{},"multi_macro_best_saving_4":{},"multi_macro_best_phase_count_2":{},"multi_macro_best_phase_count_3":{},"multi_macro_best_phase_count_4":{},"multi_macro_best_uses_split_interval":{},"multi_macro_best_max_phase_len":{},"multi_macro_top_candidate_saving":{}}}"#,
             score,
             completed_count,
             self.input.m,
@@ -1063,6 +1329,17 @@ impl Solver {
             macro2.basic_best.best_occ,
             macro2.basic_best.best_saving,
             macro2.basic_best.profitable_count,
+            multi_macro.candidate_count,
+            multi_macro.profitable_count,
+            multi_macro.best_saving[2],
+            multi_macro.best_saving[3],
+            multi_macro.best_saving[4],
+            multi_macro.best_phase_count[2],
+            multi_macro.best_phase_count[3],
+            multi_macro.best_phase_count[4],
+            multi_macro.best_uses_split_interval,
+            multi_macro.best_max_phase_len,
+            multi_macro.top_candidate_saving,
         );
     }
 
