@@ -1,5 +1,5 @@
 use proconio::input;
-use rand::{rngs::StdRng, SeedableRng};
+use rand::{rngs::StdRng, Rng, SeedableRng};
 use std::collections::VecDeque;
 use std::time::Instant;
 
@@ -9,7 +9,11 @@ const RIGHT: usize = 1;
 const DOWN: usize = 2;
 const LEFT: usize = 3;
 const ENABLE_LOCAL_SEARCH: bool = true;
-const LOCAL_SEARCH_MAX_PASSES: usize = 32;
+const LOCAL_SEARCH_MAX_PASSES: usize = 2;
+const ENABLE_SIMULATED_ANNEALING: bool = true;
+const SA_ITERATIONS: usize = 2000;
+const SA_START_TEMP: f64 = 20.0;
+const SA_END_TEMP: f64 = 1.0;
 
 fn read_input() -> Input {
     input! {
@@ -64,6 +68,22 @@ impl LocalSearchStats {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct SimulatedAnnealingStats {
+    initial_score: usize,
+    final_score: usize,
+    iter_count: usize,
+    accept_count: usize,
+    improve_count: usize,
+    best_update_count: usize,
+}
+
+impl SimulatedAnnealingStats {
+    fn gain(&self) -> usize {
+        self.initial_score.saturating_sub(self.final_score)
+    }
+}
+
 struct Solver {
     rng: StdRng,
     start: Instant,
@@ -72,6 +92,7 @@ struct Solver {
     dir: usize,
     answer: Vec<char>,
     local_search_stats: LocalSearchStats,
+    simulated_annealing_stats: SimulatedAnnealingStats,
 }
 
 impl Solver {
@@ -86,6 +107,7 @@ impl Solver {
             dir: RIGHT,
             answer: Vec::new(),
             local_search_stats: LocalSearchStats::default(),
+            simulated_annealing_stats: SimulatedAnnealingStats::default(),
         }
     }
 
@@ -105,6 +127,19 @@ impl Solver {
             let (improved_order, stats) = self.improve_order(order, &parents, initial_cost);
             order = improved_order;
             self.local_search_stats = stats;
+        }
+
+        let sa_initial_cost = self.order_cost(&order, &parents);
+        self.simulated_annealing_stats = SimulatedAnnealingStats {
+            initial_score: sa_initial_cost,
+            final_score: sa_initial_cost,
+            ..SimulatedAnnealingStats::default()
+        };
+
+        if ENABLE_SIMULATED_ANNEALING {
+            let (annealed_order, stats) = self.anneal_order(order, &parents, sa_initial_cost);
+            order = annealed_order;
+            self.simulated_annealing_stats = stats;
         }
 
         self.answer = self.build_answer_from_order(&order, &parents);
@@ -213,6 +248,80 @@ impl Solver {
         }
 
         (order, stats)
+    }
+
+    fn anneal_order(
+        &mut self,
+        mut current_order: Vec<usize>,
+        parents: &[Vec<Option<usize>>],
+        initial_cost: usize,
+    ) -> (Vec<usize>, SimulatedAnnealingStats) {
+        let mut current_cost = initial_cost;
+        let mut best_order = current_order.clone();
+        let mut best_cost = initial_cost;
+        let mut stats = SimulatedAnnealingStats {
+            initial_score: initial_cost,
+            final_score: initial_cost,
+            iter_count: SA_ITERATIONS,
+            ..SimulatedAnnealingStats::default()
+        };
+
+        if current_order.len() < 2 || SA_ITERATIONS == 0 {
+            return (best_order, stats);
+        }
+
+        for iter in 0..SA_ITERATIONS {
+            let temp = if SA_ITERATIONS <= 1 {
+                SA_END_TEMP
+            } else {
+                let progress = iter as f64 / (SA_ITERATIONS - 1) as f64;
+                SA_START_TEMP + (SA_END_TEMP - SA_START_TEMP) * progress
+            };
+
+            let mut candidate = current_order.clone();
+            let mut i = self.rng.gen_range(0..candidate.len());
+            let mut j = self.rng.gen_range(0..candidate.len());
+            while i == j {
+                j = self.rng.gen_range(0..candidate.len());
+            }
+
+            if self.rng.gen_range(0..2) == 0 {
+                if i > j {
+                    std::mem::swap(&mut i, &mut j);
+                }
+                candidate.swap(i, j);
+            } else {
+                let task = candidate.remove(i);
+                candidate.insert(j, task);
+            }
+
+            let candidate_cost = self.order_cost(&candidate, parents);
+            let delta = candidate_cost as isize - current_cost as isize;
+            let accept = if delta <= 0 {
+                true
+            } else {
+                let probability = (-(delta as f64) / temp).exp();
+                self.rng.gen_range(0.0..1.0) < probability
+            };
+
+            if accept {
+                current_order = candidate;
+                current_cost = candidate_cost;
+                stats.accept_count += 1;
+                if delta <= 0 {
+                    stats.improve_count += 1;
+                }
+
+                if current_cost < best_cost {
+                    best_order = current_order.clone();
+                    best_cost = current_cost;
+                    stats.final_score = best_cost;
+                    stats.best_update_count += 1;
+                }
+            }
+        }
+
+        (best_order, stats)
     }
 
     fn order_cost(&self, order: &[usize], parents: &[Vec<Option<usize>>]) -> usize {
@@ -558,9 +667,10 @@ impl Solver {
         let score = self.score_from_completed(completed_count);
 
         let ls = self.local_search_stats;
+        let sa = self.simulated_annealing_stats;
 
         eprintln!(
-            "{{\"score\":{},\"V\":{},\"M\":{},\"A\":{},\"T\":{},\"expanded\":{},\"slack\":{},\"completed\":{},\"ls_initial_score\":{},\"ls_final_score\":{},\"ls_gain\":{},\"ls_improve_count\":{},\"ls_swap_count\":{},\"ls_insert_count\":{},\"ls_passes_used\":{}}}",
+            "{{\"score\":{},\"V\":{},\"M\":{},\"A\":{},\"T\":{},\"expanded\":{},\"slack\":{},\"completed\":{},\"ls_initial_score\":{},\"ls_final_score\":{},\"ls_gain\":{},\"ls_improve_count\":{},\"ls_swap_count\":{},\"ls_insert_count\":{},\"ls_passes_used\":{},\"sa_initial_score\":{},\"sa_final_score\":{},\"sa_gain\":{},\"sa_iter_count\":{},\"sa_accept_count\":{},\"sa_improve_count\":{},\"sa_best_update_count\":{}}}",
             score,
             completed_count,
             self.input.m,
@@ -576,6 +686,13 @@ impl Solver {
             ls.swap_count,
             ls.insert_count,
             ls.passes_used,
+            sa.initial_score,
+            sa.final_score,
+            sa.gain(),
+            sa.iter_count,
+            sa.accept_count,
+            sa.improve_count,
+            sa.best_update_count,
         );
     }
 

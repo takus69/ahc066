@@ -1,5 +1,71 @@
 # Log
 
+## 2026-05-30 TODO: タスク順序に焼きなましを導入
+
+### 変更内容
+
+- 山登り後のタスク順序を初期解として、固定反復回数の焼きなましを追加。
+- 近傍は `swap(i, j)` / `insert(i, j)`。
+- 固定 seed の乱数を使用。
+- `SA_ITERATIONS = 2000`。
+- `sa_initial_score`, `sa_final_score`, `sa_gain`, `sa_iter_count`, `sa_accept_count`, `sa_improve_count`, `sa_best_update_count` を result JSON に追加。
+- stdout、既存 result JSON、simulator.py の仕様は維持。
+
+### 比較対象 baseline
+
+- 現在ベスト: `LOCAL_SEARCH_MAX_PASSES = 32`
+- daily 合計スコア: 71,097
+- 50ケース換算: 23,699.00
+- 平均スコア: 473.98
+- 最小 slack: 130
+- completed: 150/150
+- 提出スコア: 25,321
+- 提出実行時間: 130 ms
+
+### 確認結果
+
+- daily 150ケースで `completed` 全 true => OK
+- daily 150ケースで `V == M`, `A <= T`, `expanded <= T` 全 true => OK
+- 最小 slack: 132
+
+### 結果
+
+| 指標 | pass=32 baseline | 今回 SA | 差分 |
+|---|---:|---:|---:|
+| daily 合計 | 71,097 | 72,420 | +1,323 |
+| 50ケース換算 | 23,699.00 | 24,140.00 | +441.00 |
+| 平均スコア | 473.98 | 482.80 | +8.82 |
+| 中央値 | 392.0 | 397.0 | +5.0 |
+| 最大スコア | 1,659 | 1,680 | +21 |
+
+### 焼きなましログ
+
+| 指標 | 値 |
+|---|---:|
+| `sa_initial_score` 合計 | 76,241 |
+| `sa_final_score` 合計 | 72,420 |
+| `sa_gain` 合計 | 3,821 |
+| `sa_iter_count` 合計 | 300,000 |
+| `sa_accept_count` 合計 | 113,705 |
+| `sa_improve_count` 合計 | 64,200 |
+| `sa_best_update_count` 合計 | 698 |
+
+### 局所探索ログ
+
+| 指標 | 値 |
+|---|---:|
+| `ls_initial_score` 合計 | 78,181 |
+| `ls_final_score` 合計 | 76,241 |
+| `ls_gain` 合計 | 1,940 |
+| `ls_passes_used = 2` | 144 seed |
+
+### 考察
+
+- 焼きなまし自体は `76,241 -> 72,420` と大きく改善しており、有望。
+- ただし、今回の局所探索ログは `LOCAL_SEARCH_MAX_PASSES = 2` 相当であり、現在ベストの pass=32 山登り後から SA が始まっていない可能性が高い。
+- そのため、現在ベストの pass=32 山登り `71,097` には届いていない。
+- 次は `LOCAL_SEARCH_MAX_PASSES = 32` が維持されていること、および `sa_initial_score` が pass=32 山登り後のスコアになっていることを確認した上で、SA を再評価する。
+
 ## 2026-05-30 TODO: LOCAL_SEARCH_MAX_PASSES を 16 から 32 に変更
 
 ### 変更内容
