@@ -1,5 +1,96 @@
 # Log
 
+## 2026-05-30 TODO: route_bias 採用版を baseline として探索強化する
+
+### 変更内容
+
+* route_bias 採用版 baseline のまま、SA反復回数を `5000 -> 8000` と `5000 -> 10000` で比較。
+* 温度、swap/insert比率、LOCAL_SEARCH_MAX_PASSES、Solver内部seedは変更なし。
+* 現行候補生成、route_bias候補生成、両候補への1マクロ後処理圧縮、候補比較採用ロジックは維持。
+* result JSON に `sa_iter_limit`, `local_search_pass_limit` を追加。
+* stdout は採用候補の操作列のみを維持。
+
+### 追加 result JSON
+
+* `sa_iter_limit`
+* `local_search_pass_limit`
+
+### 確認結果: SA 8000
+
+* `cargo build --release` => OK
+* quick seed で stderr JSON を確認 => OK
+* `python .\simulator.py` => OK
+* daily 合計スコア: 43,871
+* 50ケース換算: 14,623.67
+* 平均スコア: 292.47
+* 中央値: 250.5
+* 最大スコア: 989
+* 最小スコア: 62
+* completed: 150/150
+* `V == M`, `A <= T`, `expanded <= T`: 150/150
+* 最小 slack: 139
+* `route_bias_selected = true` seed数: 139/150
+* `route_bias_selected_gain` 合計/平均/最大: 3,027 / 20.18 / 91
+* `candidate_current_score` 合計: 46,919
+* `candidate_route_bias_score` 合計: 43,892
+* `sa_gain` 合計: 657
+* `sa_best_update_count` 合計: 242
+* `sa_accept_count` 合計: 242,999
+* `sa_improve_count` 合計: 143,111
+* 実行時間 平均/最大/95パーセンタイル: 1.0752s / 2.4300s / 1.7577s
+
+### 確認結果: SA 10000
+
+* `cargo build --release` => OK
+* quick seed で stderr JSON を確認 => OK
+* `python .\simulator.py` => OK
+* daily 合計スコア: 43,933
+* 50ケース換算: 14,644.33
+* 平均スコア: 292.89
+* 中央値: 248.0
+* 最大スコア: 975
+* 最小スコア: 62
+* completed: 150/150
+* `V == M`, `A <= T`, `expanded <= T`: 150/150
+* 最小 slack: 139
+* `route_bias_selected = true` seed数: 141/150
+* `route_bias_selected_gain` 合計/平均/最大: 2,961 / 19.74 / 92
+* `candidate_current_score` 合計: 46,911
+* `candidate_route_bias_score` 合計: 43,950
+* `sa_gain` 合計: 765
+* `sa_best_update_count` 合計: 267
+* `sa_accept_count` 合計: 300,777
+* `sa_improve_count` 合計: 176,497
+* 実行時間 平均/最大/95パーセンタイル: 1.0842s / 2.4455s / 1.8323s
+
+### 比較
+
+| 指標            |  baseline |   SA 8000 |  SA 10000 |
+| ------------- | --------: | --------: | --------: |
+| daily 合計      |    44,046 |    43,871 |    43,933 |
+| baseline差分    |         - |      -175 |      -113 |
+| 50ケース換算       | 14,682.00 | 14,623.67 | 14,644.33 |
+| 平均            |    293.64 |    292.47 |    292.89 |
+| 最大            |       989 |       989 |       975 |
+| route_bias採用数 |       139 |       139 |       141 |
+| time平均        |   1.0247s |   1.0752s |   1.0842s |
+| time最大        |   2.1567s |   2.4300s |   2.4455s |
+
+### 8000 vs 10000 seed差分
+
+* 10000 が改善: 35 seed
+* 8000 が改善: 44 seed
+* 同値: 71 seed
+* 10000 - 8000 の差分合計: +62
+
+### 考察
+
+* SA 反復回数増加は有効で、8000 は新 baseline 44,046 から 43,871 へ改善した。
+* 10000 は `sa_gain` や `sa_best_update_count` は増えるが、最終的な候補比較後スコアでは 8000 より悪い。
+* 現時点では `SA_ITER = 8000` を採用候補とするのがよい。
+* ただし、実行時間最大が 2.43s とローカルでは危険域である。
+* 次は提出用に重い分析ログを無効化し、スコアを維持したまま実行時間を安全側に戻すのがよい。
+
 ## 2026-05-30 TODO: 右回り・直進継続寄せ候補を採用する
 
 ### 変更内容
