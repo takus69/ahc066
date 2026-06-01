@@ -15,63 +15,40 @@
 
 ## 未完了TODO
 
-### 既存1マクロの使用区間を打ち切る2フェーズ再構成を分析する
+### R縛り操作列のマクロ圧縮効果を分析する
 
 目的:
-
-* 1マクロ適用後の出力列全体には追加マクロ候補が残っているが、最後の既存 `P` より後ろだけでは安全区間が短すぎて効果がなかった。
-* そこで、既存1マクロの使用を途中で打ち切り、それ以降の区間を2個目マクロで再圧縮する方式を分析する。
-* いきなり2個目マクロを適用せず、切替位置ごとの推定 saving をログで確認する。
-
-背景:
-
-* 1マクロ適用後の追加分析では、`macro2_best_saving` 合計が `5,434`、`macro2_basic_best_saving` 合計が `4,993` 残っていた。
-* しかし、最後の既存 `P` より後ろだけを安全区間にした分析では、`macro2_safe_best_saving` 合計は `9` に留まった。
-* つまり、2個目マクロ候補は主に既存 `P` が残っている途中区間にある。
-* 既存 `P` を壊さず末尾だけを使う方式では不十分であり、既存1マクロの使用区間を途中で終了して2個目マクロへ切り替える必要がある。
+- 現在の基本操作列では `R` / `L` が混在しているため、曲がりを含むマクロ候補が分散している可能性がある。
+- `L` を `RRR` に置換して右回りに統一することで、`FFR`, `FFFR`, `FFFFR` などのマクロ一致率が上がるか確認する。
+- 基本操作列は長くなるが、マクロ圧縮後の出力長が短くなる可能性を検証する。
 
 実装内容:
-
-* 1マクロ後処理圧縮後の出力列を対象にする。
-* ある切替位置 `cut` を決める。
-* `cut` より前では既存1マクロ圧縮後の出力列をそのまま使う。
-* `cut` 以降では、既存 `P` をそのまま使わず、対応する基本操作列に展開して扱う。
-* その後半区間に対して、`F/R/L/S` の基本操作のみを候補として2個目マクロ候補分析を行う。
-* 各 `cut` について、以下を見積もる。
-
-  * `cut` 以降の既存 `P` を展開に戻すことで失う saving
-  * 後半区間で2個目マクロにより得られる saving
-  * 差し引きの net saving
-* 今回は分析のみで、stdout は変更しない。
-* score、A、expanded、completed、既存1マクロ圧縮処理は変更しない。
+- 現在の最終基本操作列を生成する。
+- その列に対して `L -> RRR` の変換を行い、R縛り基本操作列を作る。
+- R縛り基本操作列に対して、既存の `macro_best_*` 分析を行う。
+- 可能なら、既存の1マクロ後処理圧縮も適用し、出力長を比較する。
+- 今回はまず分析または候補評価のみで、現行出力を置き換えるかは安全確認後に判断する。
+- stdout、既存の現行解、既存 result JSON は壊さない。
 
 追加 result JSON 候補:
-
-* `macro2_switch_best_net_saving`
-* `macro2_switch_best_cut`
-* `macro2_switch_second_saving`
-* `macro2_switch_lost_p_saving`
-* `macro2_switch_best_len`
-* `macro2_switch_best_occ`
-* `macro2_switch_candidate_count`
-* `macro2_switch_profitable_count`
-* `macro2_switch_eval_count`
+- `r_only_base_len`
+- `r_only_len_increase`
+- `r_only_macro_best_len`
+- `r_only_macro_best_occ`
+- `r_only_macro_best_saving`
+- `r_only_output_len_after_macro`
+- `r_only_gain_vs_current`
+- `r_only_completed`
+- `r_only_expanded`
+- `r_only_slack`
 
 確認観点:
-
-* daily 合計スコアが現在ベスト `47,069` から変わらないこと。
-* daily 150ケースで `completed` 全 true。
-* daily 150ケースで `V == M`, `A <= T`, `expanded <= T` 全 true。
-* `macro2_switch_best_net_saving` がどの程度あるか。
-* `macro2_switch_best_net_saving > 0` の seed がどれくらいあるか。
-* 既存 `P` を捨てる損失より、2個目マクロで得られる saving が上回るケースがあるか。
-* net saving が十分大きければ、次に2フェーズ再構成を実適用する。
-* net saving が小さい場合は、再帰的・多層マクロ構築またはマクロを意識した経路設計へ進む。
-
-次の判断:
-
-* `macro2_switch_best_net_saving` が十分大きければ、2フェーズ再構成の実適用へ進む。
-* 小さい場合は、2個目マクロの単純切替では不十分と判断し、再帰的・多層マクロ構築候補を分析する。
+- `L -> RRR` による基本操作列の増加量がどの程度か。
+- `r_only_macro_best_saving` が現行の `macro_best_saving` よりどれだけ増えるか。
+- `r_only_output_len_after_macro` が現在の1マクロ圧縮後スコアより改善する seed があるか。
+- daily 合計で改善するか。
+- `expanded <= T` を満たすか。
+- R縛りで `FFFFR` 系・`FFFR` 系の候補が強くなるか。
 
 ### 区間分割型2マクロ圧縮を実適用する
 
@@ -205,6 +182,64 @@
 ---
 
 ## 完了TODO
+
+### 既存1マクロの使用区間を打ち切る2フェーズ再構成を分析する
+
+目的:
+
+* 1マクロ適用後の出力列全体には追加マクロ候補が残っているが、最後の既存 `P` より後ろだけでは安全区間が短すぎて効果がなかった。
+* そこで、既存1マクロの使用を途中で打ち切り、それ以降の区間を2個目マクロで再圧縮する方式を分析する。
+* いきなり2個目マクロを適用せず、切替位置ごとの推定 saving をログで確認する。
+
+背景:
+
+* 1マクロ適用後の追加分析では、`macro2_best_saving` 合計が `5,434`、`macro2_basic_best_saving` 合計が `4,993` 残っていた。
+* しかし、最後の既存 `P` より後ろだけを安全区間にした分析では、`macro2_safe_best_saving` 合計は `9` に留まった。
+* つまり、2個目マクロ候補は主に既存 `P` が残っている途中区間にある。
+* 既存 `P` を壊さず末尾だけを使う方式では不十分であり、既存1マクロの使用区間を途中で終了して2個目マクロへ切り替える必要がある。
+
+実装内容:
+
+* 1マクロ後処理圧縮後の出力列を対象にする。
+* ある切替位置 `cut` を決める。
+* `cut` より前では既存1マクロ圧縮後の出力列をそのまま使う。
+* `cut` 以降では、既存 `P` をそのまま使わず、対応する基本操作列に展開して扱う。
+* その後半区間に対して、`F/R/L/S` の基本操作のみを候補として2個目マクロ候補分析を行う。
+* 各 `cut` について、以下を見積もる。
+
+  * `cut` 以降の既存 `P` を展開に戻すことで失う saving
+  * 後半区間で2個目マクロにより得られる saving
+  * 差し引きの net saving
+* 今回は分析のみで、stdout は変更しない。
+* score、A、expanded、completed、既存1マクロ圧縮処理は変更しない。
+
+追加 result JSON 候補:
+
+* `macro2_switch_best_net_saving`
+* `macro2_switch_best_cut`
+* `macro2_switch_second_saving`
+* `macro2_switch_lost_p_saving`
+* `macro2_switch_best_len`
+* `macro2_switch_best_occ`
+* `macro2_switch_candidate_count`
+* `macro2_switch_profitable_count`
+* `macro2_switch_eval_count`
+
+確認観点:
+
+* daily 合計スコアが現在ベスト `47,069` から変わらないこと。
+* daily 150ケースで `completed` 全 true。
+* daily 150ケースで `V == M`, `A <= T`, `expanded <= T` 全 true。
+* `macro2_switch_best_net_saving` がどの程度あるか。
+* `macro2_switch_best_net_saving > 0` の seed がどれくらいあるか。
+* 既存 `P` を捨てる損失より、2個目マクロで得られる saving が上回るケースがあるか。
+* net saving が十分大きければ、次に2フェーズ再構成を実適用する。
+* net saving が小さい場合は、再帰的・多層マクロ構築またはマクロを意識した経路設計へ進む。
+
+次の判断:
+
+* `macro2_switch_best_net_saving` が十分大きければ、2フェーズ再構成の実適用へ進む。
+* 小さい場合は、2個目マクロの単純切替では不十分と判断し、再帰的・多層マクロ構築候補を分析する。
 
 ### 安全区間に限定した2個目マクロ候補を分析する
 

@@ -1,5 +1,84 @@
 # Log
 
+## 2026-05-30 TODO: 既存1マクロの使用区間を打ち切る2フェーズ再構成を分析する
+
+### 変更内容
+
+* 1マクロ後処理圧縮後の最終出力列に対して、2フェーズ切替分析を追加。
+* 既存出力列上の `P` 直後を `cut` 候補とし、`cut` 以降の既存 `P` を展開に戻して後半区間を分析。
+* `lost_p_saving = cut以降のP個数 * (macro1_len - 1)` とし、2個目マクロ候補の saving との差分を `macro2_switch_best_net_saving` として出力。
+* 後半の2個目マクロ候補は `F/R/L/S` の基本操作のみ。
+* stdout、score、A、expanded、completed、既存1マクロ圧縮処理は変更なし。
+
+### 追加 result JSON
+
+* `macro2_switch_best_net_saving`
+* `macro2_switch_best_cut`
+* `macro2_switch_second_saving`
+* `macro2_switch_lost_p_saving`
+* `macro2_switch_best_len`
+* `macro2_switch_best_occ`
+* `macro2_switch_candidate_count`
+* `macro2_switch_profitable_count`
+* `macro2_switch_eval_count`
+
+### 確認結果
+
+* `cargo build --release` => OK
+* quick seed で stderr JSON を確認 => OK
+* `python .\simulator.py` => OK
+* daily 合計スコア: 47,069
+* 50ケース換算: 15,689.67
+* 平均スコア: 313.79
+* 中央値: 272.5
+* 最大スコア: 1,065
+* 最小 slack: 132
+* completed: 150/150
+* `V == M`, `A <= T`, `expanded <= T`: 150/150
+* `macro2_switch_best_net_saving` 合計/平均/最大: 165 / 1.10 / 13
+* `macro2_switch_best_net_saving > 0` seed数: 49/150
+* `macro2_switch_second_saving` 合計/平均/最大: 3,998 / 26.65 / 481
+* `macro2_switch_lost_p_saving` 合計/平均/最大: 3,833 / 25.55 / 474
+* `macro2_switch_eval_count` 平均/最大: 57.23 / 80
+* 実行時間 平均/最大/95パーセンタイル: 1.1714s / 2.5617s / 1.8573s
+
+### net saving 分布
+
+| net saving | seed数 |
+| ---------: | ----: |
+|          0 |   101 |
+|          1 |    13 |
+|          2 |    15 |
+|        3〜5 |    10 |
+|       6〜10 |    10 |
+|      11〜20 |     1 |
+|       21以上 |     0 |
+
+### net saving が大きい seed
+
+| seed | score | net | second | lost | len | occ | cut |
+| ---: | ----: | --: | -----: | ---: | --: | --: | --: |
+|  136 |   712 |  13 |    208 |  195 |   3 | 106 | 348 |
+|  135 |   598 |   9 |    175 |  166 |   4 |  60 | 347 |
+|  120 |   567 |   8 |     52 |   44 |   4 |  19 | 504 |
+|   14 |   792 |   8 |     94 |   86 |   4 |  33 | 591 |
+|   32 |  1035 |   7 |    481 |  474 |   4 | 162 | 226 |
+|   60 |   681 |   7 |    166 |  159 |   7 |  29 | 522 |
+|  142 |   228 |   7 |     42 |   35 |   5 |  12 | 115 |
+|  111 |   390 |   7 |     34 |   27 |   3 |  19 | 304 |
+|  103 |   663 |   7 |    277 |  270 |   4 |  94 | 224 |
+|  137 |   490 |   6 |    160 |  154 |   4 |  55 | 208 |
+
+### 考察
+
+* 2フェーズ切替は positive ではあるが、改善幅は小さい。
+* `macro2_switch_second_saving` 合計は 3,998 あるが、既存 `P` を展開に戻す損失 `macro2_switch_lost_p_saving` が 3,833 あり、差し引き net は 165 に留まる。
+* `macro2_switch_best_net_saving > 0` は 49/150 seed だが、ほとんどが小さい改善であり、最大でも 13。
+* 単純に既存1マクロを途中で打ち切って2個目マクロに切り替えるだけでは、実装コストに対して改善が小さい。
+* 既存1マクロの `P` がすでに効率よく使われているため、それを捨てる損失が大きい。
+* 次は、既存1マクロを捨てるのではなく、記録中 `P` を利用して既存マクロを材料に新しい長いマクロを構築する再帰的・多層マクロ構築を分析するのが有望。
+* 分析処理が重くなっており最大 time が 2.56s のため、提出前には分析ログを無効化するフラグ追加または分析コード削除が必要。
+
 ## 2026-05-30 TODO: 安全区間に限定した2個目マクロ候補を分析する
 
 ### 変更内容
