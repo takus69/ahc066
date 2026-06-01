@@ -15,41 +15,7 @@
 
 ## 未完了TODO
 
-### 右回り・直進継続寄せ候補を採用する
 
-目的:
-
-* 右回り・直進継続寄せ経路候補が、現行候補より daily 合計で 3,001 相当改善することが分かった。
-* ただし少数 seed では悪化するため、現行候補と右回り寄せ候補を比較し、良い方を採用する。
-* 安全性を保ちながら、経路生成時点でマクロ化しやすい操作列を使う。
-
-実装内容:
-
-* 現行候補と右回り・直進継続寄せ候補を両方生成する。
-* それぞれに既存の1マクロ後処理圧縮を適用する。
-* 各候補について `score`, `A`, `expanded`, `completed`, `slack` を計算する。
-* `completed` を優先し、両方 completed なら `score` が小さい方を採用する。
-* 同点なら現行候補を採用する。
-* stdout には採用した候補の操作列を出力する。
-* result JSON に、どちらを採用したかを出す。
-
-追加 result JSON 候補:
-
-* `route_bias_selected`
-* `route_bias_selected_gain`
-* `candidate_current_score`
-* `candidate_route_bias_score`
-* `candidate_current_completed`
-* `candidate_route_bias_completed`
-
-確認観点:
-
-* daily 150ケースで `completed` 全 true。
-* daily 150ケースで `V == M`, `A <= T`, `expanded <= T` 全 true。
-* daily 合計が現行 `47,069` より改善すること。
-* 目安として、daily 合計 `44,046` 付近になること。
-* 実行時間が安全であること。
-* stdout が採用候補の操作列のみになっていること。
 
 ### 区間分割型2マクロ圧縮を実適用する
 
@@ -183,6 +149,42 @@
 ---
 
 ## 完了TODO
+
+### 右回り・直進継続寄せ候補を採用する
+
+目的:
+
+* 右回り・直進継続寄せ経路候補が、現行候補より daily 合計で 3,001 相当改善することが分かった。
+* ただし少数 seed では悪化するため、現行候補と右回り寄せ候補を比較し、良い方を採用する。
+* 安全性を保ちながら、経路生成時点でマクロ化しやすい操作列を使う。
+
+実装内容:
+
+* 現行候補と右回り・直進継続寄せ候補を両方生成する。
+* それぞれに既存の1マクロ後処理圧縮を適用する。
+* 各候補について `score`, `A`, `expanded`, `completed`, `slack` を計算する。
+* `completed` を優先し、両方 completed なら `score` が小さい方を採用する。
+* 同点なら現行候補を採用する。
+* stdout には採用した候補の操作列を出力する。
+* result JSON に、どちらを採用したかを出す。
+
+追加 result JSON 候補:
+
+* `route_bias_selected`
+* `route_bias_selected_gain`
+* `candidate_current_score`
+* `candidate_route_bias_score`
+* `candidate_current_completed`
+* `candidate_route_bias_completed`
+
+確認観点:
+
+* daily 150ケースで `completed` 全 true。
+* daily 150ケースで `V == M`, `A <= T`, `expanded <= T` 全 true。
+* daily 合計が現行 `47,069` より改善すること。
+* 目安として、daily 合計 `44,046` 付近になること。
+* 実行時間が安全であること。
+* stdout が採用候補の操作列のみになっていること。
 
 ### 経路生成時点で右回り・直進継続に寄せる
 

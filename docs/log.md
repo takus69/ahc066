@@ -1,5 +1,139 @@
 # Log
 
+## 2026-05-30 TODO: 右回り・直進継続寄せ候補を採用する
+
+### 変更内容
+
+* 現行1マクロ圧縮候補と route_bias 1マクロ圧縮候補を両方生成。
+* 各候補について `score`, `A`, `expanded`, `completed`, `slack` を評価。
+* `completed`, `A <= T`, `expanded <= T` を満たす safe 候補を優先し、両方 safe なら score が小さい方を採用。
+* 同点なら現行候補を採用。
+* stdout は採用候補の操作列のみを出力。
+* result JSON の `score`, `A`, `expanded`, `completed`, `slack` は採用候補に対する値に変更。
+
+### 追加 result JSON
+
+* `route_bias_selected`
+* `route_bias_selected_gain`
+* `candidate_current_score`
+* `candidate_route_bias_score`
+* `candidate_current_completed`
+* `candidate_route_bias_completed`
+* `candidate_current_A`
+* `candidate_route_bias_A`
+* `candidate_current_expanded`
+* `candidate_route_bias_expanded`
+* `candidate_current_slack`
+* `candidate_route_bias_slack`
+
+### 確認結果
+
+* `cargo build --release` => OK
+* quick seed で stderr JSON を確認 => OK
+* `python .\simulator.py` => OK
+* daily 合計スコア: 44,046
+* 50ケース換算: 14,682.00
+* 平均スコア: 293.64
+* 中央値: 248.0
+* 最大スコア: 989
+* 最小 slack: 139
+* completed: 150/150
+* `V == M`, `A <= T`, `expanded <= T`: 150/150
+* `route_bias_selected = true` seed数: 139/150
+* `route_bias_selected_gain` 合計/平均/最大: 3,001 / 20.01 / 89
+* `candidate_current_score` 合計: 47,069
+* `candidate_route_bias_score` 合計: 44,068
+* 良い方採用後 score 合計: 44,046
+* 実行時間 平均/最大/95パーセンタイル: 1.0247s / 2.1567s / 1.5850s
+
+### 比較
+
+| 指標       |      現行候補 | route_bias候補 |     良い方採用 |
+| -------- | --------: | -----------: | --------: |
+| daily 合計 |    47,069 |       44,068 |    44,046 |
+| 50ケース換算  | 15,689.67 |    14,689.33 | 14,682.00 |
+| 平均       |    313.79 |       293.79 |    293.64 |
+| 最大       |     1,065 |          989 |       989 |
+| 最小 slack |       132 |          139 |       139 |
+
+### route_bias 採用状況
+
+* route_bias 採用: 139 seed
+* 現行候補採用: 11 seed
+* 改善 seed: 139
+* 同値 seed: 5
+* route_bias 悪化 seed: 6
+
+### 改善分布
+
+|  gain | seed数 |
+| ----: | ----: |
+|  51以上 |    14 |
+| 21〜50 |    35 |
+| 11〜20 |    40 |
+|  1〜10 |    50 |
+|     0 |     5 |
+|     負 |     6 |
+
+### 改善が大きい seed
+
+| seed | 採用score |    現行 | route_bias | gain |
+| ---: | ------: | ----: | ---------: | ---: |
+|  138 |     717 |   806 |        717 |   89 |
+|   32 |     955 | 1,035 |        955 |   80 |
+|  136 |     632 |   712 |        632 |   80 |
+|   34 |     570 |   646 |        570 |   76 |
+|  130 |     989 | 1,065 |        989 |   76 |
+|   58 |     246 |   315 |        246 |   69 |
+|   55 |     657 |   723 |        657 |   66 |
+|   63 |     936 |   998 |        936 |   62 |
+
+### 現行候補が採用された seed
+
+| seed | 採用score |  現行 | route_bias | gain |
+| ---: | ------: | --: | ---------: | ---: |
+|   33 |     346 | 346 |        350 |   -4 |
+|   56 |     273 | 273 |        275 |   -2 |
+|   65 |     127 | 127 |        132 |   -5 |
+|   77 |     149 | 149 |        149 |    0 |
+|   84 |     149 | 149 |        149 |    0 |
+|   87 |     229 | 229 |        232 |   -3 |
+|   93 |     126 | 126 |        126 |    0 |
+|   98 |     122 | 122 |        128 |   -6 |
+|  112 |     120 | 120 |        122 |   -2 |
+|  115 |     261 | 261 |        261 |    0 |
+|  141 |      96 |  96 |         96 |    0 |
+
+### 考察
+
+* 右回り・直進継続寄せ候補の採用は大きく有効。
+* daily 合計は 47,069 から 44,046 へ改善し、50ケース換算では 15,689.67 から 14,682.00 へ改善した。
+* route_bias候補単体でも 44,068 と強く、現行候補との良い方採用でさらに 22 改善した。
+* route_bias候補は 139/150 seed で採用され、重い seed にも大きく効いている。
+* completed, `A <= T`, `expanded <= T` は全 seed で成立しており、安全性も問題ない。
+* 一方で実行時間最大が 2.1567s と少し危険域に入っている。
+* 次は提出前に、不要な分析ログや重い分析処理を無効化するフラグを追加し、実行時間を安全側に戻すのがよい。
+
+### 提出結果
+
+- submit score: 15,454
+- submit time: 421 ms
+- rank: 509
+- relative score: 31,976,588,941
+- 前回提出 score: 16,406
+- submit score 差分: -952
+- 前回順位: 564
+- 順位差分: 564 -> 509
+- 前回 relative score: 31,014,393,476
+- relative score 差分: +962,195,465
+
+### 提出後考察
+
+- 右回り・直進継続寄せ候補の採用は、提出でも明確に改善した。
+- local 50ケース換算 14,682.00 に対し、提出 score は 15,454 でやや高めだが、前回提出 16,406 から十分改善。
+- 実行時間は 421 ms で提出上は安全圏。
+- route_bias 方針は有効と判断し、今後はこの版を新 baseline とする。
+
 ## 2026-05-30 TODO: 経路生成時点で右回り・直進継続に寄せる
 
 ### 変更内容
