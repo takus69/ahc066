@@ -1,5 +1,105 @@
 # Log
 
+## 2026-05-30 TODO: 経路生成時点で右回り・直進継続に寄せる
+
+### 変更内容
+
+* 現行のタスク順序・局所探索・SAは変更せず、同じタスク順序から右回り・直進継続寄せの候補操作列を別生成。
+* 全点間最短距離を使い、最短距離を保てる次マスの中から、直進、右折、Uターン、左折の順で優先する移動生成を追加。
+* 右回り寄せ候補に対して、既存の1マクロ候補分析と1マクロ試験圧縮を実施。
+* 右回り寄せ候補の `completed`, `expanded`, `slack` を確認。
+* `FFR`, `FFFR`, `FFFFR`, `FFFFRF` の非重複出現回数を出力。
+* stdout、score、A、expanded、completed、既存1マクロ圧縮処理は変更なし。
+
+### 追加 result JSON
+
+* `route_bias_enabled`
+* `route_bias_base_len`
+* `route_bias_macro_best_len`
+* `route_bias_macro_best_occ`
+* `route_bias_macro_best_saving`
+* `route_bias_output_len_before_macro`
+* `route_bias_output_len_after_macro`
+* `route_bias_actual_saving`
+* `route_bias_gain_vs_current`
+* `route_bias_completed`
+* `route_bias_expanded`
+* `route_bias_slack`
+* `route_bias_pattern_ffr_occ`
+* `route_bias_pattern_fffr_occ`
+* `route_bias_pattern_ffffr_occ`
+* `route_bias_pattern_ffffrf_occ`
+
+### 確認結果
+
+* `cargo build --release` => OK
+* quick seed で stderr JSON を確認 => OK
+* `python .\simulator.py` => OK
+* daily 合計スコア: 47,069
+* 50ケース換算: 15,689.67
+* completed: 150/150
+* `V == M`, `A <= T`, `expanded <= T`: 150/150
+* `route_bias_completed` true seed数: 150/150
+* `route_bias_base_len` 合計/平均/最大: 68,644 / 457.63 / 1,619
+* 現行 `macro_output_len_before` 合計/平均/最大: 70,563 / 470.42 / 1,657
+* `route_bias_macro_best_saving` 合計/平均/最大: 24,576 / 163.84 / 664
+* 現行 `macro_best_saving` 合計/平均/最大: 23,494 / 156.63 / 628
+* `route_bias_actual_saving` 合計/平均/最大: 24,576 / 163.84 / 664
+* `route_bias_output_len_after_macro` 合計/平均/最大: 44,068 / 293.79 / 989
+* `route_bias_gain_vs_current` 合計/平均/最大: 3,001 / 20.01 / 89
+* `route_bias_gain_vs_current > 0` seed数: 139/150
+* `route_bias_gain_vs_current = 0` seed数: 5/150
+* `route_bias_gain_vs_current < 0` seed数: 6/150
+* `route_bias_slack` 最小: 139
+* `route_bias_pattern_ffr_occ` 合計/平均/最大: 3,579 / 23.86 / 86
+* `route_bias_pattern_fffr_occ` 合計/平均/最大: 2,755 / 18.37 / 72
+* `route_bias_pattern_ffffr_occ` 合計/平均/最大: 2,104 / 14.03 / 58
+* `route_bias_pattern_ffffrf_occ` 合計/平均/最大: 2,034 / 13.56 / 54
+* 実行時間 平均/最大/95パーセンタイル: 1.0268s / 2.1378s / 1.5769s
+
+### 改善内訳
+
+| 指標             |     現行 | route_bias |     差分 |
+| -------------- | -----: | ---------: | -----: |
+| 圧縮前基本操作列合計     | 70,563 |     68,644 | -1,919 |
+| 1マクロ saving 合計 | 23,494 |     24,576 | +1,082 |
+| 圧縮後出力長合計       | 47,069 |     44,068 | -3,001 |
+
+### seed別差分
+
+* 改善 seed: 139
+* 同値 seed: 5
+* 悪化 seed: 6
+* 最大改善: seed 138, 806 -> 717, -89
+* 最大悪化: seed 98, 122 -> 128, +6
+
+### 改善が大きい seed
+
+| seed | 現行score | route_bias後 | gain |
+| ---: | ------: | ----------: | ---: |
+|  138 |     806 |         717 |   89 |
+|   32 |   1,035 |         955 |   80 |
+|  136 |     712 |         632 |   80 |
+|   34 |     646 |         570 |   76 |
+|  130 |   1,065 |         989 |   76 |
+|   58 |     315 |         246 |   69 |
+|   55 |     723 |         657 |   66 |
+|   63 |     998 |         936 |   62 |
+
+### 考察
+
+* 右回り・直進継続寄せは非常に有望。
+* 後処理の `L -> RRR` 変換は daily 合計で大きく悪化したが、経路生成時点で寄せる方式では daily 合計で 3,001 相当改善した。
+* 改善は、基本操作列長の短縮 `70,563 -> 68,644` と、1マクロ saving 増加 `23,494 -> 24,576` の両方から来ている。
+* 右回り・直進継続寄せは、単にマクロ一致率を上げるだけでなく、移動経路自体も短くしている。
+* `route_bias_completed` は 150/150、`expanded <= T` も全 seed で成立しており、安全性も高い。
+* 悪化 seed は 6/150 のみで、最大悪化も +6 と小さい。
+* 次は、現行候補と右回り寄せ候補を比較し、score が小さい方を採用するアンサンブル実装へ進むのがよい。
+* route_bias 候補を全採用した場合の推定 daily 合計は 44,068。
+* 現行候補と route_bias 候補の良い方を採用した場合の推定 daily 合計は 44,046。
+* 分析処理が重くなっているため、提出前には不要な分析ログを無効化する方針も検討する。
+
+
 ## 2026-05-30 TODO: R縛り操作列のマクロ圧縮効果を分析する
 
 ### 変更内容

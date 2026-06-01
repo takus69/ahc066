@@ -15,53 +15,41 @@
 
 ## 未完了TODO
 
-### 経路生成時点で右回り・直進継続に寄せる
+### 右回り・直進継続寄せ候補を採用する
 
 目的:
-- 後処理で `L -> RRR` に変換するR縛りは悪化したが、`FFR`, `FFFR`, `FFFFR`, `FFFFRF` 系のパターンは多く出現していた。
-- そこで、既存経路を後から変換するのではなく、経路生成時点で直進継続・右回りに寄せ、マクロ化しやすい操作列を作れるか確認する。
-- 基本操作列長を大きく悪化させず、マクロ候補の一致率を上げることを狙う。
+
+* 右回り・直進継続寄せ経路候補が、現行候補より daily 合計で 3,001 相当改善することが分かった。
+* ただし少数 seed では悪化するため、現行候補と右回り寄せ候補を比較し、良い方を採用する。
+* 安全性を保ちながら、経路生成時点でマクロ化しやすい操作列を使う。
 
 実装内容:
-- まずはタスク順序・探索ロジックは変更しない。
-- 各移動の経路生成または経路復元の tie-break を変更する。
-- 同じ距離または同程度の操作数の経路が複数ある場合に、以下を優先する。
-  - 直進が長く続く経路
-  - `L` より `R` を使う経路
-  - `FFR`, `FFFR`, `FFFFR` 系が増えやすい経路
-- 既存の `append_move()` や BFS 復元部分を最小差分で変更する。
-- stdout は変更後の候補解を出してよいが、必ず既存版との比較ログを出す。
-- 不安がある場合は、まず現行解と右回り寄せ解の両方を生成し、score が良い方を採用する候補比較方式にする。
+
+* 現行候補と右回り・直進継続寄せ候補を両方生成する。
+* それぞれに既存の1マクロ後処理圧縮を適用する。
+* 各候補について `score`, `A`, `expanded`, `completed`, `slack` を計算する。
+* `completed` を優先し、両方 completed なら `score` が小さい方を採用する。
+* 同点なら現行候補を採用する。
+* stdout には採用した候補の操作列を出力する。
+* result JSON に、どちらを採用したかを出す。
 
 追加 result JSON 候補:
-- `route_bias_enabled`
-- `route_bias_base_len`
-- `route_bias_output_len_after_macro`
-- `route_bias_macro_best_len`
-- `route_bias_macro_best_occ`
-- `route_bias_macro_best_saving`
-- `route_bias_gain_vs_current`
-- `route_bias_pattern_ffr_occ`
-- `route_bias_pattern_fffr_occ`
-- `route_bias_pattern_ffffr_occ`
-- `route_bias_pattern_ffffrf_occ`
-- `route_bias_completed`
-- `route_bias_expanded`
-- `route_bias_slack`
+
+* `route_bias_selected`
+* `route_bias_selected_gain`
+* `candidate_current_score`
+* `candidate_route_bias_score`
+* `candidate_current_completed`
+* `candidate_route_bias_completed`
 
 確認観点:
-- daily 150ケースで `completed` 全 true。
-- `V == M`, `A <= T`, `expanded <= T` が全 seed で成立すること。
-- 現行の daily 合計 `47,069` より改善するか。
-- 悪化する seed が多すぎないか。
-- `macro_best_saving` や `FFFFR` 系出現回数が増えるか。
-- 基本操作列長が大きく悪化していないか。
-- 実行時間が安全か。
 
-次の判断:
-- 改善するなら、右回り・直進継続寄せを採用する。
-- 一部 seed のみ改善するなら、現行経路と右回り寄せ経路の良い方を採用するアンサンブルを検討する。
-- ほぼ効果がない場合は、固定マクロプリミティブ経路生成へ進む。
+* daily 150ケースで `completed` 全 true。
+* daily 150ケースで `V == M`, `A <= T`, `expanded <= T` 全 true。
+* daily 合計が現行 `47,069` より改善すること。
+* 目安として、daily 合計 `44,046` 付近になること。
+* 実行時間が安全であること。
+* stdout が採用候補の操作列のみになっていること。
 
 ### 区間分割型2マクロ圧縮を実適用する
 
@@ -195,6 +183,54 @@
 ---
 
 ## 完了TODO
+
+### 経路生成時点で右回り・直進継続に寄せる
+
+目的:
+- 後処理で `L -> RRR` に変換するR縛りは悪化したが、`FFR`, `FFFR`, `FFFFR`, `FFFFRF` 系のパターンは多く出現していた。
+- そこで、既存経路を後から変換するのではなく、経路生成時点で直進継続・右回りに寄せ、マクロ化しやすい操作列を作れるか確認する。
+- 基本操作列長を大きく悪化させず、マクロ候補の一致率を上げることを狙う。
+
+実装内容:
+- まずはタスク順序・探索ロジックは変更しない。
+- 各移動の経路生成または経路復元の tie-break を変更する。
+- 同じ距離または同程度の操作数の経路が複数ある場合に、以下を優先する。
+  - 直進が長く続く経路
+  - `L` より `R` を使う経路
+  - `FFR`, `FFFR`, `FFFFR` 系が増えやすい経路
+- 既存の `append_move()` や BFS 復元部分を最小差分で変更する。
+- stdout は変更後の候補解を出してよいが、必ず既存版との比較ログを出す。
+- 不安がある場合は、まず現行解と右回り寄せ解の両方を生成し、score が良い方を採用する候補比較方式にする。
+
+追加 result JSON 候補:
+- `route_bias_enabled`
+- `route_bias_base_len`
+- `route_bias_output_len_after_macro`
+- `route_bias_macro_best_len`
+- `route_bias_macro_best_occ`
+- `route_bias_macro_best_saving`
+- `route_bias_gain_vs_current`
+- `route_bias_pattern_ffr_occ`
+- `route_bias_pattern_fffr_occ`
+- `route_bias_pattern_ffffr_occ`
+- `route_bias_pattern_ffffrf_occ`
+- `route_bias_completed`
+- `route_bias_expanded`
+- `route_bias_slack`
+
+確認観点:
+- daily 150ケースで `completed` 全 true。
+- `V == M`, `A <= T`, `expanded <= T` が全 seed で成立すること。
+- 現行の daily 合計 `47,069` より改善するか。
+- 悪化する seed が多すぎないか。
+- `macro_best_saving` や `FFFFR` 系出現回数が増えるか。
+- 基本操作列長が大きく悪化していないか。
+- 実行時間が安全か。
+
+次の判断:
+- 改善するなら、右回り・直進継続寄せを採用する。
+- 一部 seed のみ改善するなら、現行経路と右回り寄せ経路の良い方を採用するアンサンブルを検討する。
+- ほぼ効果がない場合は、固定マクロプリミティブ経路生成へ進む。
 
 ### R縛り操作列のマクロ圧縮効果を分析する
 
