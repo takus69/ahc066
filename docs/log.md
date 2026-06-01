@@ -1,5 +1,88 @@
 # Log
 
+## 2026-05-30 TODO: R縛り操作列のマクロ圧縮効果を分析する
+
+### 変更内容
+
+* 圧縮前の基本操作列に対して、`L -> RRR` 変換した R縛り候補列を生成。
+* R縛り候補列に対して、既存の `macro_best_*` と同じ非重複出現回数・saving式でマクロ候補分析を実施。
+* R縛り候補列に対して、1マクロ後処理圧縮を試験適用し、出力長・actual saving・現行出力との差分を出力。
+* R縛り候補について、`expanded`, `slack`, `completed` を軽く確認。
+* `FFR`, `FFFR`, `FFFFR`, `FFFFRF` の非重複出現回数も出力。
+* stdout、score、A、expanded、completed、既存1マクロ圧縮処理は変更なし。
+
+### 追加 result JSON
+
+* `r_only_l_count`
+* `r_only_base_len`
+* `r_only_len_increase`
+* `r_only_macro_best_len`
+* `r_only_macro_best_occ`
+* `r_only_macro_best_saving`
+* `r_only_output_len_before_macro`
+* `r_only_output_len_after_macro`
+* `r_only_actual_saving`
+* `r_only_gain_vs_current`
+* `r_only_expanded`
+* `r_only_slack`
+* `r_only_completed`
+* `r_only_pattern_ffr_occ`
+* `r_only_pattern_fffr_occ`
+* `r_only_pattern_ffffr_occ`
+* `r_only_pattern_ffffrf_occ`
+
+### 確認結果
+
+* `cargo build --release` => OK
+* quick seed で stderr JSON を確認 => OK
+* `python .\simulator.py` => OK
+* daily 合計スコア: 47,069
+* 50ケース換算: 15,689.67
+* completed: 150/150
+* `V == M`, `A <= T`, `expanded <= T`: 150/150
+* `r_only_completed` true seed数: 150/150
+* `r_only_slack` 最小: 110
+* `r_only_len_increase` 合計/平均/最大: 9,566 / 63.77 / 258
+* `r_only_macro_best_saving` 合計/平均/最大: 24,252 / 161.68 / 628
+* `r_only_actual_saving` 合計/平均/最大: 24,252 / 161.68 / 628
+* `r_only_gain_vs_current` 合計/平均/最大: -8,808 / -58.72 / -6
+* `r_only_gain_vs_current > 0` seed数: 0/150
+* `r_only_pattern_ffr_occ` 合計/平均/最大: 6,641 / 44.27 / 169
+* `r_only_pattern_fffr_occ` 合計/平均/最大: 4,880 / 32.53 / 133
+* `r_only_pattern_ffffr_occ` 合計/平均/最大: 3,671 / 24.47 / 113
+* `r_only_pattern_ffffrf_occ` 合計/平均/最大: 2,171 / 14.47 / 59
+* 実行時間 平均/最大/95パーセンタイル: 1.1962s / 2.3857s / 1.8689s
+
+### `r_only_macro_best_len` 分布
+
+| len | seed数 |
+| --: | ----: |
+|   2 |     2 |
+|   3 |    86 |
+|   4 |    48 |
+|   5 |    11 |
+|   6 |     2 |
+|   7 |     1 |
+
+### 現行 `macro_best_len` 分布
+
+| len | seed数 |
+| --: | ----: |
+|   2 |    18 |
+|   3 |   101 |
+|   4 |    27 |
+|   5 |     4 |
+
+### 考察
+
+* 単純な `L -> RRR` によるR縛り後処理は明確に悪化した。
+* R縛りにより `macro_best_saving` は合計 23,494 から 24,252 へ増えたが、基本操作列長の増加が合計 9,566 と大きすぎた。
+* その結果、R縛り1マクロ圧縮後の出力長は現行より daily 合計で 8,808 悪化した。
+* `r_only_gain_vs_current > 0` の seed は 0/150 であり、単純な後処理R縛りは撤退と判断する。
+* 一方で、`FFR`, `FFFR`, `FFFFR`, `FFFFRF` は多く出現しており、右回り系マクロ自体の可能性は残る。
+* 次に試すなら、既存経路を後からR縛りにするのではなく、経路生成時点で右回り・直進継続・`FFFFR` 系に寄せる方式を検討する。
+* 分析処理が重くなっており最大 time が 2.3857s のため、提出前には分析ログを無効化するフラグ追加または分析コード削除が必要。
+
 ## 2026-05-30 TODO: 既存1マクロの使用区間を打ち切る2フェーズ再構成を分析する
 
 ### 変更内容

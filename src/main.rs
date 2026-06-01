@@ -25,6 +25,10 @@ const MULTI_MACRO_SPLIT_EDGE_LIMIT: usize = 8;
 const MULTI_MACRO_BLOCK_OCC_LIMIT: usize = 6;
 const MULTI_MACRO_MAX_BLOCKS_PER_PATTERN: usize = 32;
 const MACRO2_SWITCH_MAX_EVALS: usize = 80;
+const R_ONLY_PATTERN_FFR: &[char] = &['F', 'F', 'R'];
+const R_ONLY_PATTERN_FFFR: &[char] = &['F', 'F', 'F', 'R'];
+const R_ONLY_PATTERN_FFFFR: &[char] = &['F', 'F', 'F', 'F', 'R'];
+const R_ONLY_PATTERN_FFFFRF: &[char] = &['F', 'F', 'F', 'F', 'R', 'F'];
 
 fn read_input() -> Input {
     input! {
@@ -140,6 +144,27 @@ struct Macro2SwitchAnalysis {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
+struct ROnlyAnalysis {
+    l_count: usize,
+    base_len: usize,
+    len_increase: usize,
+    macro_best_len: usize,
+    macro_best_occ: usize,
+    macro_best_saving: usize,
+    output_len_before_macro: usize,
+    output_len_after_macro: usize,
+    actual_saving: usize,
+    gain_vs_current: isize,
+    expanded: usize,
+    slack: isize,
+    completed: bool,
+    pattern_ffr_occ: usize,
+    pattern_fffr_occ: usize,
+    pattern_ffffr_occ: usize,
+    pattern_ffffrf_occ: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
 struct MultiMacroAnalysis {
     candidate_count: usize,
     profitable_count: usize,
@@ -197,6 +222,7 @@ struct Solver {
     macro2_analysis: Macro2Analysis,
     macro2_safe_analysis: Macro2SafeAnalysis,
     macro2_switch_analysis: Macro2SwitchAnalysis,
+    r_only_analysis: ROnlyAnalysis,
     multi_macro_analysis: MultiMacroAnalysis,
 }
 
@@ -224,6 +250,7 @@ impl Solver {
                 best_cut: -1,
                 ..Macro2SwitchAnalysis::default()
             },
+            r_only_analysis: ROnlyAnalysis::default(),
             multi_macro_analysis: MultiMacroAnalysis::default(),
         }
     }
@@ -266,6 +293,7 @@ impl Solver {
         self.analyze_macro2_candidates();
         self.analyze_macro2_safe_candidates();
         self.analyze_macro2_switch_candidates();
+        self.analyze_r_only_candidates(&basic_answer);
     }
 
     fn build_greedy_order(&self, parents: &[Vec<Option<usize>>]) -> Vec<usize> {
@@ -1328,6 +1356,89 @@ impl Solver {
         self.macro2_switch_analysis = best;
     }
 
+    fn build_r_only_ops(ops: &[char]) -> (Vec<char>, usize) {
+        let mut r_only = Vec::with_capacity(ops.len());
+        let mut l_count = 0usize;
+
+        for &op in ops {
+            match op {
+                'L' => {
+                    r_only.extend_from_slice(&['R', 'R', 'R']);
+                    l_count += 1;
+                }
+                'F' | 'R' | 'S' => r_only.push(op),
+                _ => {}
+            }
+        }
+
+        (r_only, l_count)
+    }
+
+    fn count_non_overlapping_pattern(ops: &[char], pattern: &[char]) -> usize {
+        if pattern.is_empty() || ops.len() < pattern.len() {
+            return 0;
+        }
+
+        let mut count = 0usize;
+        let mut i = 0usize;
+        while i + pattern.len() <= ops.len() {
+            if ops[i..i + pattern.len()] == *pattern {
+                count += 1;
+                i += pattern.len();
+            } else {
+                i += 1;
+            }
+        }
+
+        count
+    }
+
+    fn analyze_r_only_candidates(&mut self, basic_ops: &[char]) {
+        let (r_only_ops, l_count) = Self::build_r_only_ops(basic_ops);
+        let analysis = self.analyze_macro_candidates(&r_only_ops);
+
+        let output_len_before_macro = r_only_ops.len();
+        let mut output_len_after_macro = output_len_before_macro;
+        let mut actual_saving = 0usize;
+        let mut candidate_output = r_only_ops.clone();
+
+        if analysis.best_len > 0 && analysis.best_occ >= 2 && analysis.best_saving > 0 {
+            let start = analysis.best_start as usize;
+            let pattern = &r_only_ops[start..start + analysis.best_len];
+            let compressed = self.build_one_macro_output(&r_only_ops, pattern);
+            if compressed.len() < output_len_after_macro {
+                output_len_after_macro = compressed.len();
+                actual_saving = output_len_before_macro - output_len_after_macro;
+                candidate_output = compressed;
+            }
+        }
+
+        let simulation = self.simulate_ops(&candidate_output);
+        let completed = simulation.completed_count == self.input.m;
+        let slack = self.input.t as isize - simulation.expanded as isize;
+        let gain_vs_current = self.answer.len() as isize - output_len_after_macro as isize;
+
+        self.r_only_analysis = ROnlyAnalysis {
+            l_count,
+            base_len: basic_ops.len(),
+            len_increase: r_only_ops.len().saturating_sub(basic_ops.len()),
+            macro_best_len: analysis.best_len,
+            macro_best_occ: analysis.best_occ,
+            macro_best_saving: analysis.best_saving,
+            output_len_before_macro,
+            output_len_after_macro,
+            actual_saving,
+            gain_vs_current,
+            expanded: simulation.expanded,
+            slack,
+            completed,
+            pattern_ffr_occ: Self::count_non_overlapping_pattern(&r_only_ops, R_ONLY_PATTERN_FFR),
+            pattern_fffr_occ: Self::count_non_overlapping_pattern(&r_only_ops, R_ONLY_PATTERN_FFFR),
+            pattern_ffffr_occ: Self::count_non_overlapping_pattern(&r_only_ops, R_ONLY_PATTERN_FFFFR),
+            pattern_ffffrf_occ: Self::count_non_overlapping_pattern(&r_only_ops, R_ONLY_PATTERN_FFFFRF),
+        };
+    }
+
     fn apply_best_macro_if_safe(&mut self) {
         let original = self.answer.clone();
         let analysis = self.analyze_macro_candidates(&original);
@@ -1445,10 +1556,11 @@ impl Solver {
         let macro2 = self.macro2_analysis;
         let macro2_safe = self.macro2_safe_analysis;
         let macro2_switch = self.macro2_switch_analysis;
+        let r_only = self.r_only_analysis;
         let multi_macro = self.multi_macro_analysis;
 
         eprintln!(
-            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"ls_initial_score":{},"ls_final_score":{},"ls_gain":{},"ls_improve_count":{},"ls_swap_count":{},"ls_insert_count":{},"ls_passes_used":{},"sa_initial_score":{},"sa_final_score":{},"sa_gain":{},"sa_iter_count":{},"sa_accept_count":{},"sa_improve_count":{},"sa_best_update_count":{},"sa_swap_trial_count":{},"sa_insert_trial_count":{},"sa_swap_accept_count":{},"sa_insert_accept_count":{},"sa_swap_best_update_count":{},"sa_insert_best_update_count":{},"macro_best_len":{},"macro_best_occ":{},"macro_best_saving":{},"macro_best_start":{},"macro_candidate_count":{},"macro_profitable_count":{},"macro_applied":{},"macro_actual_saving":{},"macro_output_len_before":{},"macro_output_len_after":{},"macro_expanded_len_after":{},"macro_apply_occ":{},"macro2_best_len":{},"macro2_best_occ":{},"macro2_best_saving":{},"macro2_best_start":{},"macro2_candidate_count":{},"macro2_profitable_count":{},"macro2_contains_macro_op":{},"macro2_basic_best_len":{},"macro2_basic_best_occ":{},"macro2_basic_best_saving":{},"macro2_basic_profitable_count":{},"multi_macro_candidate_count":{},"multi_macro_profitable_count":{},"multi_macro_best_saving_2":{},"multi_macro_best_saving_3":{},"multi_macro_best_saving_4":{},"multi_macro_best_phase_count_2":{},"multi_macro_best_phase_count_3":{},"multi_macro_best_phase_count_4":{},"multi_macro_best_uses_split_interval":{},"multi_macro_best_max_phase_len":{},"multi_macro_top_candidate_saving":{},"macro2_safe_best_len":{},"macro2_safe_best_occ":{},"macro2_safe_best_saving":{},"macro2_safe_best_start":{},"macro2_safe_candidate_count":{},"macro2_safe_profitable_count":{},"macro2_safe_region_count":{},"macro2_safe_region_len":{},"macro2_safe_basic_only":{},"macro2_switch_best_net_saving":{},"macro2_switch_best_cut":{},"macro2_switch_second_saving":{},"macro2_switch_lost_p_saving":{},"macro2_switch_best_len":{},"macro2_switch_best_occ":{},"macro2_switch_candidate_count":{},"macro2_switch_profitable_count":{},"macro2_switch_eval_count":{}}}"#,
+            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"ls_initial_score":{},"ls_final_score":{},"ls_gain":{},"ls_improve_count":{},"ls_swap_count":{},"ls_insert_count":{},"ls_passes_used":{},"sa_initial_score":{},"sa_final_score":{},"sa_gain":{},"sa_iter_count":{},"sa_accept_count":{},"sa_improve_count":{},"sa_best_update_count":{},"sa_swap_trial_count":{},"sa_insert_trial_count":{},"sa_swap_accept_count":{},"sa_insert_accept_count":{},"sa_swap_best_update_count":{},"sa_insert_best_update_count":{},"macro_best_len":{},"macro_best_occ":{},"macro_best_saving":{},"macro_best_start":{},"macro_candidate_count":{},"macro_profitable_count":{},"macro_applied":{},"macro_actual_saving":{},"macro_output_len_before":{},"macro_output_len_after":{},"macro_expanded_len_after":{},"macro_apply_occ":{},"macro2_best_len":{},"macro2_best_occ":{},"macro2_best_saving":{},"macro2_best_start":{},"macro2_candidate_count":{},"macro2_profitable_count":{},"macro2_contains_macro_op":{},"macro2_basic_best_len":{},"macro2_basic_best_occ":{},"macro2_basic_best_saving":{},"macro2_basic_profitable_count":{},"multi_macro_candidate_count":{},"multi_macro_profitable_count":{},"multi_macro_best_saving_2":{},"multi_macro_best_saving_3":{},"multi_macro_best_saving_4":{},"multi_macro_best_phase_count_2":{},"multi_macro_best_phase_count_3":{},"multi_macro_best_phase_count_4":{},"multi_macro_best_uses_split_interval":{},"multi_macro_best_max_phase_len":{},"multi_macro_top_candidate_saving":{},"macro2_safe_best_len":{},"macro2_safe_best_occ":{},"macro2_safe_best_saving":{},"macro2_safe_best_start":{},"macro2_safe_candidate_count":{},"macro2_safe_profitable_count":{},"macro2_safe_region_count":{},"macro2_safe_region_len":{},"macro2_safe_basic_only":{},"macro2_switch_best_net_saving":{},"macro2_switch_best_cut":{},"macro2_switch_second_saving":{},"macro2_switch_lost_p_saving":{},"macro2_switch_best_len":{},"macro2_switch_best_occ":{},"macro2_switch_candidate_count":{},"macro2_switch_profitable_count":{},"macro2_switch_eval_count":{},"r_only_l_count":{},"r_only_base_len":{},"r_only_len_increase":{},"r_only_macro_best_len":{},"r_only_macro_best_occ":{},"r_only_macro_best_saving":{},"r_only_output_len_before_macro":{},"r_only_output_len_after_macro":{},"r_only_actual_saving":{},"r_only_gain_vs_current":{},"r_only_expanded":{},"r_only_slack":{},"r_only_completed":{},"r_only_pattern_ffr_occ":{},"r_only_pattern_fffr_occ":{},"r_only_pattern_ffffr_occ":{},"r_only_pattern_ffffrf_occ":{}}}"#,
             score,
             completed_count,
             self.input.m,
@@ -1529,6 +1641,23 @@ impl Solver {
             macro2_switch.candidate_count,
             macro2_switch.profitable_count,
             macro2_switch.eval_count,
+            r_only.l_count,
+            r_only.base_len,
+            r_only.len_increase,
+            r_only.macro_best_len,
+            r_only.macro_best_occ,
+            r_only.macro_best_saving,
+            r_only.output_len_before_macro,
+            r_only.output_len_after_macro,
+            r_only.actual_saving,
+            r_only.gain_vs_current,
+            r_only.expanded,
+            r_only.slack,
+            r_only.completed,
+            r_only.pattern_ffr_occ,
+            r_only.pattern_fffr_occ,
+            r_only.pattern_ffffr_occ,
+            r_only.pattern_ffffrf_occ,
         );
     }
 

@@ -15,40 +15,53 @@
 
 ## 未完了TODO
 
-### R縛り操作列のマクロ圧縮効果を分析する
+### 経路生成時点で右回り・直進継続に寄せる
 
 目的:
-- 現在の基本操作列では `R` / `L` が混在しているため、曲がりを含むマクロ候補が分散している可能性がある。
-- `L` を `RRR` に置換して右回りに統一することで、`FFR`, `FFFR`, `FFFFR` などのマクロ一致率が上がるか確認する。
-- 基本操作列は長くなるが、マクロ圧縮後の出力長が短くなる可能性を検証する。
+- 後処理で `L -> RRR` に変換するR縛りは悪化したが、`FFR`, `FFFR`, `FFFFR`, `FFFFRF` 系のパターンは多く出現していた。
+- そこで、既存経路を後から変換するのではなく、経路生成時点で直進継続・右回りに寄せ、マクロ化しやすい操作列を作れるか確認する。
+- 基本操作列長を大きく悪化させず、マクロ候補の一致率を上げることを狙う。
 
 実装内容:
-- 現在の最終基本操作列を生成する。
-- その列に対して `L -> RRR` の変換を行い、R縛り基本操作列を作る。
-- R縛り基本操作列に対して、既存の `macro_best_*` 分析を行う。
-- 可能なら、既存の1マクロ後処理圧縮も適用し、出力長を比較する。
-- 今回はまず分析または候補評価のみで、現行出力を置き換えるかは安全確認後に判断する。
-- stdout、既存の現行解、既存 result JSON は壊さない。
+- まずはタスク順序・探索ロジックは変更しない。
+- 各移動の経路生成または経路復元の tie-break を変更する。
+- 同じ距離または同程度の操作数の経路が複数ある場合に、以下を優先する。
+  - 直進が長く続く経路
+  - `L` より `R` を使う経路
+  - `FFR`, `FFFR`, `FFFFR` 系が増えやすい経路
+- 既存の `append_move()` や BFS 復元部分を最小差分で変更する。
+- stdout は変更後の候補解を出してよいが、必ず既存版との比較ログを出す。
+- 不安がある場合は、まず現行解と右回り寄せ解の両方を生成し、score が良い方を採用する候補比較方式にする。
 
 追加 result JSON 候補:
-- `r_only_base_len`
-- `r_only_len_increase`
-- `r_only_macro_best_len`
-- `r_only_macro_best_occ`
-- `r_only_macro_best_saving`
-- `r_only_output_len_after_macro`
-- `r_only_gain_vs_current`
-- `r_only_completed`
-- `r_only_expanded`
-- `r_only_slack`
+- `route_bias_enabled`
+- `route_bias_base_len`
+- `route_bias_output_len_after_macro`
+- `route_bias_macro_best_len`
+- `route_bias_macro_best_occ`
+- `route_bias_macro_best_saving`
+- `route_bias_gain_vs_current`
+- `route_bias_pattern_ffr_occ`
+- `route_bias_pattern_fffr_occ`
+- `route_bias_pattern_ffffr_occ`
+- `route_bias_pattern_ffffrf_occ`
+- `route_bias_completed`
+- `route_bias_expanded`
+- `route_bias_slack`
 
 確認観点:
-- `L -> RRR` による基本操作列の増加量がどの程度か。
-- `r_only_macro_best_saving` が現行の `macro_best_saving` よりどれだけ増えるか。
-- `r_only_output_len_after_macro` が現在の1マクロ圧縮後スコアより改善する seed があるか。
-- daily 合計で改善するか。
-- `expanded <= T` を満たすか。
-- R縛りで `FFFFR` 系・`FFFR` 系の候補が強くなるか。
+- daily 150ケースで `completed` 全 true。
+- `V == M`, `A <= T`, `expanded <= T` が全 seed で成立すること。
+- 現行の daily 合計 `47,069` より改善するか。
+- 悪化する seed が多すぎないか。
+- `macro_best_saving` や `FFFFR` 系出現回数が増えるか。
+- 基本操作列長が大きく悪化していないか。
+- 実行時間が安全か。
+
+次の判断:
+- 改善するなら、右回り・直進継続寄せを採用する。
+- 一部 seed のみ改善するなら、現行経路と右回り寄せ経路の良い方を採用するアンサンブルを検討する。
+- ほぼ効果がない場合は、固定マクロプリミティブ経路生成へ進む。
 
 ### 区間分割型2マクロ圧縮を実適用する
 
@@ -182,6 +195,41 @@
 ---
 
 ## 完了TODO
+
+### R縛り操作列のマクロ圧縮効果を分析する
+
+目的:
+- 現在の基本操作列では `R` / `L` が混在しているため、曲がりを含むマクロ候補が分散している可能性がある。
+- `L` を `RRR` に置換して右回りに統一することで、`FFR`, `FFFR`, `FFFFR` などのマクロ一致率が上がるか確認する。
+- 基本操作列は長くなるが、マクロ圧縮後の出力長が短くなる可能性を検証する。
+
+実装内容:
+- 現在の最終基本操作列を生成する。
+- その列に対して `L -> RRR` の変換を行い、R縛り基本操作列を作る。
+- R縛り基本操作列に対して、既存の `macro_best_*` 分析を行う。
+- 可能なら、既存の1マクロ後処理圧縮も適用し、出力長を比較する。
+- 今回はまず分析または候補評価のみで、現行出力を置き換えるかは安全確認後に判断する。
+- stdout、既存の現行解、既存 result JSON は壊さない。
+
+追加 result JSON 候補:
+- `r_only_base_len`
+- `r_only_len_increase`
+- `r_only_macro_best_len`
+- `r_only_macro_best_occ`
+- `r_only_macro_best_saving`
+- `r_only_output_len_after_macro`
+- `r_only_gain_vs_current`
+- `r_only_completed`
+- `r_only_expanded`
+- `r_only_slack`
+
+確認観点:
+- `L -> RRR` による基本操作列の増加量がどの程度か。
+- `r_only_macro_best_saving` が現行の `macro_best_saving` よりどれだけ増えるか。
+- `r_only_output_len_after_macro` が現在の1マクロ圧縮後スコアより改善する seed があるか。
+- daily 合計で改善するか。
+- `expanded <= T` を満たすか。
+- R縛りで `FFFFR` 系・`FFFR` 系の候補が強くなるか。
 
 ### 既存1マクロの使用区間を打ち切る2フェーズ再構成を分析する
 
