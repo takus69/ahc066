@@ -1,5 +1,136 @@
 # Log
 
+## 2026-05-30 TODO: 固定マクロプリミティブ候補を採用する
+
+### 変更内容
+
+* SA8000 + route_bias 採用版 baseline 候補と、固定マクロプリミティブ候補を両方生成。
+* 固定マクロ候補は、直前TODOと同じ13候補を評価。
+* 各候補について `score`, `A`, `expanded`, `completed`, `slack` を計算。
+* `completed && A <= T && expanded <= T` を満たす safe 候補を優先し、両方 safe なら score が小さい方を採用。
+* 同点なら baseline を採用。
+* stdout は採用候補の操作列のみを出力。
+* result JSON の `score`, `A`, `expanded`, `completed`, `slack`, `V` は採用候補に対する値に変更。
+
+### 追加 result JSON
+
+* `fixed_macro_selected`
+* `fixed_macro_selected_gain`
+* `fixed_macro_selected_name`
+* `candidate_baseline_score`
+* `candidate_fixed_macro_score`
+* `candidate_baseline_completed`
+* `candidate_fixed_macro_completed`
+* `candidate_baseline_A`
+* `candidate_fixed_macro_A`
+* `candidate_baseline_expanded`
+* `candidate_fixed_macro_expanded`
+* `candidate_baseline_slack`
+* `candidate_fixed_macro_slack`
+
+### 確認結果
+
+* `cargo build --release` => OK
+* quick seed で stderr JSON を確認 => OK
+* `python .\simulator.py` => OK
+* daily 合計スコア: 38,086
+* 50ケース換算: 12,695.33
+* 平均スコア: 253.91
+* 中央値: 219.0
+* 最大スコア: 833
+* 最小スコア: 62
+* completed: 150/150
+* `V == M`, `A <= T`, `expanded <= T`: 150/150
+* 最小 slack: 68
+* `fixed_macro_selected = true` seed数: 145/150
+* `fixed_macro_selected_gain` 合計/平均/最大: 5,783 / 38.55 / 174
+* `candidate_baseline_score` 合計: 43,871
+* `candidate_fixed_macro_score` 合計: 38,088
+* `candidate_fixed_macro_completed` true seed数: 150/150
+* 実行時間 平均/最大/95パーセンタイル: 1.1873s / 2.5332s / 1.9740s
+
+### 比較
+
+| 指標       |  baseline | fixed_macro |     良い方採用 |
+| -------- | --------: | ----------: | --------: |
+| daily 合計 |    43,871 |      38,088 |    38,086 |
+| 50ケース換算  | 14,623.67 |   12,696.00 | 12,695.33 |
+| 平均       |    292.47 |      253.92 |    253.91 |
+| 最大       |       989 |         833 |       833 |
+| 最小 slack |       139 |          68 |        68 |
+
+### `fixed_macro_selected_name` 分布
+
+| macro       | seed数 | gain合計 |
+| ----------- | ----: | -----: |
+| `FFFFFFFFR` |    33 |  2,081 |
+| `FFFFFFR`   |    29 |  1,552 |
+| `FFFFRF`    |    24 |    702 |
+| `FFFFLF`    |    21 |    632 |
+| `FFFFR`     |    11 |    206 |
+| `FFFF`      |    10 |    161 |
+| `FFFFL`     |     6 |    117 |
+| `FFFFFF`    |     4 |    226 |
+| `FFFR`      |     3 |     27 |
+| `FFF`       |     2 |     21 |
+| `FFFFFFFF`  |     1 |     55 |
+| `FFFL`      |     1 |      5 |
+
+### 改善が大きい seed
+
+| seed | 採用score | baseline | fixed | gain | macro       | P使用回数 |
+| ---: | ------: | -------: | ----: | ---: | ----------- | ----: |
+|   32 |     780 |      954 |   780 |  174 | `FFFFFFFFR` |   213 |
+|  130 |     833 |      989 |   833 |  156 | `FFFFFFFFR` |   199 |
+|   71 |     553 |      703 |   553 |  150 | `FFFFFFR`   |   164 |
+|  138 |     568 |      717 |   568 |  149 | `FFFFFFR`   |   157 |
+|   14 |     582 |      726 |   582 |  144 | `FFFFFFFFR` |   161 |
+|   63 |     794 |      936 |   794 |  142 | `FFFFFFR`   |   193 |
+|   55 |     544 |      657 |   544 |  113 | `FFFFRF`    |   170 |
+|   60 |     553 |      662 |   553 |  109 | `FFFFFFFFR` |   128 |
+|   82 |     707 |      813 |   707 |  106 | `FFFFFF`    |   212 |
+|  120 |     446 |      539 |   446 |   93 | `FFFFFFFFR` |   105 |
+
+### baseline が採用された seed
+
+| seed | 採用score | baseline | fixed | gain |
+| ---: | ------: | -------: | ----: | ---: |
+|   37 |      62 |       62 |    62 |    0 |
+|   78 |     166 |      166 |   166 |    0 |
+|   94 |     105 |      105 |   106 |   -1 |
+|  108 |     107 |      107 |   108 |   -1 |
+|  109 |     128 |      128 |   128 |    0 |
+
+### 考察
+
+* 固定マクロプリミティブ候補の採用は非常に有効。
+* daily 合計は SA8000 + route_bias baseline の 43,871 から 38,086 へ改善した。
+* 50ケース換算は 14,623.67 から 12,695.33 へ改善した。
+* fixed_macro候補は 145/150 seed で採用され、baseline悪化 seed は比較採用により回避できている。
+* 最良マクロは `FFFFFFFFR`, `FFFFFFR`, `FFFFRF`, `FFFFLF` に集中しており、長めの直進 + 回転系プリミティブが強い。
+* `F` が壁で止まる仕様を利用した固定マクロ経路生成は、AHC066の本命方針と判断できる。
+* 実行時間最大は 2.53s と重いため、提出後または次TODOでは固定マクロ候補数削減や分析ログ無効化を検討する。
+
+### 提出結果
+
+- submit score: 13,325
+- submit time: 627 ms
+- rank: 331
+- relative score: 36,185,258,595
+- 前回提出 score: 15,454
+- submit score 差分: -2,129
+- 前回順位: 581
+- 順位差分: 581 -> 331
+- 前回 relative score: 31,945,827,363
+- relative score 差分: +4,239,431,232
+
+### 提出後考察
+
+- 固定マクロプリミティブ候補の採用は提出でも大きく有効だった。
+- local 50ケース換算 12,695.33 に対し、提出 score は 13,325 でやや高めだが、方向性は一致。
+- 実行時間は 627 ms で安全圏。
+- `F^kR` / `F^kRF` 系を移動プリミティブとして使う方針は、今後の主戦略とする。
+
 ## 2026-05-30 TODO: 固定マクロプリミティブによる経路生成を分析する
 
 ### 変更内容
@@ -102,7 +233,6 @@
 * これは、後処理でマクロ候補を探すより、マクロを移動プリミティブとして経路生成する方針が有効であることを示している。
 * 一方で、候補13個を全て試すため実行時間最大が 2.55s と重い。
 * 次は、固定マクロ候補を採用する実装へ進む。ただし提出用には候補数削減や分析ログ無効化が必要。
-
 
 ## 2026-05-30 TODO: route_bias 採用版を baseline として探索強化する
 

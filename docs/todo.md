@@ -15,53 +15,106 @@
 
 ## 未完了TODO
 
-### 固定マクロプリミティブ候補を採用する
+### 提出用に重い分析ログを無効化・整理する
 
 目的:
 
-* 固定マクロプリミティブによる経路生成分析で、固定マクロ候補が daily 合計 38,088 相当まで改善することが分かった。
-* baseline と固定マクロ候補の良い方を採用すれば、推定 daily 合計は 38,086 となる。
-* この候補を実際に stdout に採用できるようにする。
+* 固定マクロプリミティブ候補の採用により、提出 score は `13,325` まで改善した。
+* 一方で、これまでの検証過程で `macro2_*`, `multi_macro_*`, `macro2_safe_*`, `macro2_switch_*`, `r_only_*`, 詳細な `route_bias_*`, 詳細な `fixed_macro_*` などの分析コードが増えている。
+* 今後の改善を安全に進めるため、スコアに影響しない重い分析処理を無効化し、提出用 baseline を軽くする。
+* スコアを維持したまま、実行時間・コード複雑度・バグリスクを下げる。
+
+背景:
+
+* 現在の提出結果は `score = 13,325`, `time = 627 ms`, `rank = 331`, `relative score = 36,185,258,595`。
+* local daily は `38,086`, 50ケース換算は `12,695.33`。
+* 固定マクロプリミティブは 145/150 seed で採用され、主戦略になった。
+* 次に固定マクロ派生や固定マクロ前提探索へ進むためには、不要な分析ログを整理しておく方がよい。
 
 実装内容:
 
-* 現在の SA8000 + route_bias baseline 候補を生成する。
-* 固定マクロプリミティブ候補を生成する。
-* 各候補について `score`, `A`, `expanded`, `completed`, `slack` を計算する。
-* `completed && A <= T && expanded <= T` を満たす safe 候補だけを採用対象にする。
-* baseline と fixed_macro 候補の両方が safe なら、score が小さい方を採用する。
-* 同点なら baseline を採用する。
-* stdout には採用候補の操作列のみを出力する。
-* result JSON の `score`, `A`, `expanded`, `completed`, `slack` は採用候補に対する値にする。
-* result JSON に `fixed_macro_selected`, `candidate_fixed_macro_score`, `candidate_baseline_score` などを追加する。
+* コード内定数で、分析ログの有効/無効を切り替えられるようにする。
+* 提出用では、スコアに影響しない分析処理を無効化する。
+* 無効化候補:
 
-追加 result JSON 候補:
+  * `macro2_*` 追加分析
+  * `multi_macro_*` 分析
+  * `macro2_safe_*` 分析
+  * `macro2_switch_*` 分析
+  * `r_only_*` 分析
+  * 詳細な `route_bias_*` パターン分析
+  * 詳細な `fixed_macro_*` 分析のうち、採用に不要なもの
+* 残すべき処理:
 
-* `fixed_macro_selected`
-* `fixed_macro_selected_gain`
-* `candidate_baseline_score`
-* `candidate_fixed_macro_score`
-* `candidate_baseline_completed`
-* `candidate_fixed_macro_completed`
-* `candidate_baseline_A`
-* `candidate_fixed_macro_A`
-* `candidate_baseline_expanded`
-* `candidate_fixed_macro_expanded`
-* `candidate_baseline_slack`
-* `candidate_fixed_macro_slack`
-* `fixed_macro_selected_name`
+  * baseline 候補生成
+  * route_bias 候補生成
+  * baseline と route_bias の候補比較
+  * 固定マクロプリミティブ候補生成
+  * baseline と fixed_macro の候補比較
+  * 採用候補の `score`, `A`, `expanded`, `completed`, `slack`, `V`
+  * `fixed_macro_selected`
+  * `fixed_macro_selected_name`
+  * `candidate_baseline_score`
+  * `candidate_fixed_macro_score`
+* stdout は採用候補の操作列のみを維持する。
+* result JSON は提出前確認に必要な最小限を維持する。
+* スコアに影響する候補生成・採用ロジックは変更しない。
 
 確認観点:
 
-* daily 合計が baseline `43,871` より大きく改善すること。
-* 目安として daily 合計 `38,086` 付近になること。
+* daily 合計が現在 baseline `38,086` から変わらないこと。
+* 50ケース換算が `12,695.33` 付近で変わらないこと。
 * completed 150/150。
 * `V == M`, `A <= T`, `expanded <= T` が全 seed で成立すること。
-* 実行時間が提出可能な範囲に収まること。
-* 重ければ、固定マクロ候補を強いものに絞る。
+* `fixed_macro_selected` の seed数が 145/150 付近で変わらないこと。
+* 実行時間が改善すること。
+* stdout が提出用操作列のみであること。
+* result JSON が最低限の確認に十分であること。
 
-  * 優先候補: `FFFFFFFFR`, `FFFFFFR`, `FFFFRF`, `FFFFLF`, `FFFFR`, `FFFFFF`, `FFFF`
-* stdout が採用候補の操作列のみであること。
+次の判断:
+
+* スコア維持かつ実行時間が改善すれば、この整理版を新 baseline とする。
+* その後、固定マクロ候補の派生追加、候補セット比較、固定マクロ前提の探索強化へ進む。
+
+### 固定マクロ候補の派生を追加して比較する
+
+目的:
+
+* 固定マクロプリミティブ候補の採用が提出でも大きく有効だったため、候補マクロを拡張して追加改善を狙う。
+* 現在強かった `FFFFFFFFR`, `FFFFFFR`, `FFFFRF`, `FFFFLF` 周辺の派生を追加し、より良い固定マクロを探す。
+
+背景:
+
+* 現在の固定マクロ最良は、長めの直進 + 回転系に集中している。
+* 特に `FFFFFFFFR`, `FFFFFFR`, `FFFFRF`, `FFFFLF` が強かった。
+* `F` が壁で止まる仕様を活かした `F^kR`, `F^kRF`, `F^kL`, `F^kLF` 系が有望。
+
+実装内容:
+
+* 現在の固定マクロ候補に派生候補を追加する。
+* 候補例:
+
+  * `FFFFFR`
+  * `FFFFFFFR`
+  * `FFFFFFFFFR`
+  * `FFFFFRF`
+  * `FFFFFFRF`
+  * `FFFFFFFRF`
+  * `FFFFFFFFRF`
+  * `FFFFFL`
+  * `FFFFFFFL`
+  * `FFFFFFLF`
+  * `FFFFFFFLF`
+* 追加候補を含めて固定マクロ best を比較する。
+* 初回は分析のみでも、候補比較採用でもよい。
+* 候補数が増えすぎる場合は、強い候補セットと派生候補セットを分けて比較する。
+
+確認観点:
+
+* daily 合計 `38,086` より改善するか。
+* どの派生候補が採用されるか。
+* 実行時間が許容範囲か。
+* 候補数を増やしたことでTLEリスクが出ないか。
 
 ### route_bias の派生優先順を比較する
 
@@ -271,7 +324,53 @@
 
 ## 完了TODO
 
+### 固定マクロプリミティブ候補を採用する
 
+目的:
+
+* 固定マクロプリミティブによる経路生成分析で、固定マクロ候補が daily 合計 38,088 相当まで改善することが分かった。
+* baseline と固定マクロ候補の良い方を採用すれば、推定 daily 合計は 38,086 となる。
+* この候補を実際に stdout に採用できるようにする。
+
+実装内容:
+
+* 現在の SA8000 + route_bias baseline 候補を生成する。
+* 固定マクロプリミティブ候補を生成する。
+* 各候補について `score`, `A`, `expanded`, `completed`, `slack` を計算する。
+* `completed && A <= T && expanded <= T` を満たす safe 候補だけを採用対象にする。
+* baseline と fixed_macro 候補の両方が safe なら、score が小さい方を採用する。
+* 同点なら baseline を採用する。
+* stdout には採用候補の操作列のみを出力する。
+* result JSON の `score`, `A`, `expanded`, `completed`, `slack` は採用候補に対する値にする。
+* result JSON に `fixed_macro_selected`, `candidate_fixed_macro_score`, `candidate_baseline_score` などを追加する。
+
+追加 result JSON 候補:
+
+* `fixed_macro_selected`
+* `fixed_macro_selected_gain`
+* `candidate_baseline_score`
+* `candidate_fixed_macro_score`
+* `candidate_baseline_completed`
+* `candidate_fixed_macro_completed`
+* `candidate_baseline_A`
+* `candidate_fixed_macro_A`
+* `candidate_baseline_expanded`
+* `candidate_fixed_macro_expanded`
+* `candidate_baseline_slack`
+* `candidate_fixed_macro_slack`
+* `fixed_macro_selected_name`
+
+確認観点:
+
+* daily 合計が baseline `43,871` より大きく改善すること。
+* 目安として daily 合計 `38,086` 付近になること。
+* completed 150/150。
+* `V == M`, `A <= T`, `expanded <= T` が全 seed で成立すること。
+* 実行時間が提出可能な範囲に収まること。
+* 重ければ、固定マクロ候補を強いものに絞る。
+
+  * 優先候補: `FFFFFFFFR`, `FFFFFFR`, `FFFFRF`, `FFFFLF`, `FFFFR`, `FFFFFF`, `FFFF`
+* stdout が採用候補の操作列のみであること。
 
 ### 固定マクロプリミティブによる経路生成を分析する
 
