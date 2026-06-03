@@ -19,7 +19,8 @@ const SA_SWAP_PROB_NUM: usize = 4;
 const SA_SWAP_PROB_DEN: usize = 10;
 const MACRO_MIN_LEN: usize = 2;
 const MACRO_MAX_LEN: usize = 30;
-const ENABLE_MULTI_MACRO_ANALYSIS: bool = true;
+const ENABLE_EXTRA_ANALYSIS: bool = false;
+const ENABLE_MULTI_MACRO_ANALYSIS: bool = false;
 const MULTI_MACRO_MAX_PHASES: usize = 4;
 const MULTI_MACRO_TOP_CANDIDATES: usize = 400;
 const MULTI_MACRO_SPLIT_EDGE_LIMIT: usize = 8;
@@ -31,6 +32,7 @@ const R_ONLY_PATTERN_FFFR: &[char] = &['F', 'F', 'F', 'R'];
 const R_ONLY_PATTERN_FFFFR: &[char] = &['F', 'F', 'F', 'F', 'R'];
 const R_ONLY_PATTERN_FFFFRF: &[char] = &['F', 'F', 'F', 'F', 'R', 'F'];
 const ENABLE_ROUTE_BIAS_ANALYSIS: bool = true;
+const ENABLE_DETAILED_ROUTE_BIAS_ANALYSIS: bool = false;
 const FIXED_MACRO_CANDIDATES: &[(&str, &[char])] = &[
     ("FF", &['F', 'F']),
     ("FFF", &['F', 'F', 'F']),
@@ -410,12 +412,16 @@ impl Solver {
         self.answer = self.build_answer_from_order(&order, &parents);
         let basic_answer = self.answer.clone();
         let route_bias_answer = self.build_answer_from_order_route_bias(&order, &distances, &graph);
-        self.analyze_multi_macro_candidates(&basic_answer);
+        if ENABLE_EXTRA_ANALYSIS {
+            self.analyze_multi_macro_candidates(&basic_answer);
+        }
         self.apply_best_macro_if_safe();
-        self.analyze_macro2_candidates();
-        self.analyze_macro2_safe_candidates();
-        self.analyze_macro2_switch_candidates();
-        self.analyze_r_only_candidates(&basic_answer);
+        if ENABLE_EXTRA_ANALYSIS {
+            self.analyze_macro2_candidates();
+            self.analyze_macro2_safe_candidates();
+            self.analyze_macro2_switch_candidates();
+            self.analyze_r_only_candidates(&basic_answer);
+        }
         let current_candidate = self.answer.clone();
         let route_bias_candidate = self.analyze_route_bias_candidates(&route_bias_answer);
         self.select_best_candidate(current_candidate, route_bias_candidate);
@@ -1871,6 +1877,18 @@ impl Solver {
         let slack = self.input.t as isize - simulation.expanded as isize;
         let gain_vs_current = self.answer.len() as isize - output_len_after_macro as isize;
 
+        let (pattern_ffr_occ, pattern_fffr_occ, pattern_ffffr_occ, pattern_ffffrf_occ) =
+            if ENABLE_DETAILED_ROUTE_BIAS_ANALYSIS {
+                (
+                    Self::count_non_overlapping_pattern(route_bias_ops, R_ONLY_PATTERN_FFR),
+                    Self::count_non_overlapping_pattern(route_bias_ops, R_ONLY_PATTERN_FFFR),
+                    Self::count_non_overlapping_pattern(route_bias_ops, R_ONLY_PATTERN_FFFFR),
+                    Self::count_non_overlapping_pattern(route_bias_ops, R_ONLY_PATTERN_FFFFRF),
+                )
+            } else {
+                (0, 0, 0, 0)
+            };
+
         self.route_bias_analysis = RouteBiasAnalysis {
             enabled: true,
             base_len: route_bias_ops.len(),
@@ -1884,10 +1902,10 @@ impl Solver {
             completed,
             expanded: simulation.expanded,
             slack,
-            pattern_ffr_occ: Self::count_non_overlapping_pattern(route_bias_ops, R_ONLY_PATTERN_FFR),
-            pattern_fffr_occ: Self::count_non_overlapping_pattern(route_bias_ops, R_ONLY_PATTERN_FFFR),
-            pattern_ffffr_occ: Self::count_non_overlapping_pattern(route_bias_ops, R_ONLY_PATTERN_FFFFR),
-            pattern_ffffrf_occ: Self::count_non_overlapping_pattern(route_bias_ops, R_ONLY_PATTERN_FFFFRF),
+            pattern_ffr_occ,
+            pattern_fffr_occ,
+            pattern_ffffr_occ,
+            pattern_ffffrf_occ,
         };
 
         candidate_output
@@ -2113,22 +2131,11 @@ impl Solver {
         let completed = completed_count == self.input.m;
         let score = self.score_from_values(completed_count, answer_len);
 
-        let ls = self.local_search_stats;
-        let sa = self.simulated_annealing_stats;
-        let macro_analysis = self.macro_analysis;
-        let macro_application = self.macro_application_stats;
-        let macro2 = self.macro2_analysis;
-        let macro2_safe = self.macro2_safe_analysis;
-        let macro2_switch = self.macro2_switch_analysis;
-        let r_only = self.r_only_analysis;
-        let route_bias = self.route_bias_analysis;
-        let route_bias_selection = self.route_bias_selection_stats;
-        let fixed_macro = &self.fixed_macro_analysis;
         let fixed_macro_selection = &self.fixed_macro_selection_stats;
-        let multi_macro = self.multi_macro_analysis;
+        let route_bias_selection = self.route_bias_selection_stats;
 
         eprintln!(
-            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"ls_initial_score":{},"ls_final_score":{},"ls_gain":{},"ls_improve_count":{},"ls_swap_count":{},"ls_insert_count":{},"ls_passes_used":{},"sa_initial_score":{},"sa_final_score":{},"sa_gain":{},"sa_iter_count":{},"sa_accept_count":{},"sa_improve_count":{},"sa_best_update_count":{},"sa_swap_trial_count":{},"sa_insert_trial_count":{},"sa_swap_accept_count":{},"sa_insert_accept_count":{},"sa_swap_best_update_count":{},"sa_insert_best_update_count":{},"sa_iter_limit":{},"local_search_pass_limit":{},"macro_best_len":{},"macro_best_occ":{},"macro_best_saving":{},"macro_best_start":{},"macro_candidate_count":{},"macro_profitable_count":{},"macro_applied":{},"macro_actual_saving":{},"macro_output_len_before":{},"macro_output_len_after":{},"macro_expanded_len_after":{},"macro_apply_occ":{},"macro2_best_len":{},"macro2_best_occ":{},"macro2_best_saving":{},"macro2_best_start":{},"macro2_candidate_count":{},"macro2_profitable_count":{},"macro2_contains_macro_op":{},"macro2_basic_best_len":{},"macro2_basic_best_occ":{},"macro2_basic_best_saving":{},"macro2_basic_profitable_count":{},"multi_macro_candidate_count":{},"multi_macro_profitable_count":{},"multi_macro_best_saving_2":{},"multi_macro_best_saving_3":{},"multi_macro_best_saving_4":{},"multi_macro_best_phase_count_2":{},"multi_macro_best_phase_count_3":{},"multi_macro_best_phase_count_4":{},"multi_macro_best_uses_split_interval":{},"multi_macro_best_max_phase_len":{},"multi_macro_top_candidate_saving":{},"macro2_safe_best_len":{},"macro2_safe_best_occ":{},"macro2_safe_best_saving":{},"macro2_safe_best_start":{},"macro2_safe_candidate_count":{},"macro2_safe_profitable_count":{},"macro2_safe_region_count":{},"macro2_safe_region_len":{},"macro2_safe_basic_only":{},"macro2_switch_best_net_saving":{},"macro2_switch_best_cut":{},"macro2_switch_second_saving":{},"macro2_switch_lost_p_saving":{},"macro2_switch_best_len":{},"macro2_switch_best_occ":{},"macro2_switch_candidate_count":{},"macro2_switch_profitable_count":{},"macro2_switch_eval_count":{},"r_only_l_count":{},"r_only_base_len":{},"r_only_len_increase":{},"r_only_macro_best_len":{},"r_only_macro_best_occ":{},"r_only_macro_best_saving":{},"r_only_output_len_before_macro":{},"r_only_output_len_after_macro":{},"r_only_actual_saving":{},"r_only_gain_vs_current":{},"r_only_expanded":{},"r_only_slack":{},"r_only_completed":{},"r_only_pattern_ffr_occ":{},"r_only_pattern_fffr_occ":{},"r_only_pattern_ffffr_occ":{},"r_only_pattern_ffffrf_occ":{},"route_bias_enabled":{},"route_bias_base_len":{},"route_bias_macro_best_len":{},"route_bias_macro_best_occ":{},"route_bias_macro_best_saving":{},"route_bias_output_len_before_macro":{},"route_bias_output_len_after_macro":{},"route_bias_actual_saving":{},"route_bias_gain_vs_current":{},"route_bias_completed":{},"route_bias_expanded":{},"route_bias_slack":{},"route_bias_pattern_ffr_occ":{},"route_bias_pattern_fffr_occ":{},"route_bias_pattern_ffffr_occ":{},"route_bias_pattern_ffffrf_occ":{},"route_bias_selected":{},"route_bias_selected_gain":{},"candidate_current_score":{},"candidate_route_bias_score":{},"candidate_current_completed":{},"candidate_route_bias_completed":{},"candidate_current_A":{},"candidate_route_bias_A":{},"candidate_current_expanded":{},"candidate_route_bias_expanded":{},"candidate_current_slack":{},"candidate_route_bias_slack":{},"fixed_macro_best_name":"{}","fixed_macro_best_score":{},"fixed_macro_best_A":{},"fixed_macro_best_expanded":{},"fixed_macro_best_completed":{},"fixed_macro_best_slack":{},"fixed_macro_gain_vs_current":{},"fixed_macro_candidate_count":{},"fixed_macro_best_use_count":{},"fixed_macro_best_def_len":{},"fixed_macro_selected":{},"fixed_macro_selected_gain":{},"fixed_macro_selected_name":"{}","candidate_baseline_score":{},"candidate_fixed_macro_score":{},"candidate_baseline_completed":{},"candidate_fixed_macro_completed":{},"candidate_baseline_A":{},"candidate_fixed_macro_A":{},"candidate_baseline_expanded":{},"candidate_fixed_macro_expanded":{},"candidate_baseline_slack":{},"candidate_fixed_macro_slack":{}}}"#,
+            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"sa_iter_limit":{},"local_search_pass_limit":{},"route_bias_selected":{},"fixed_macro_selected":{},"fixed_macro_selected_gain":{},"fixed_macro_selected_name":"{}","candidate_baseline_score":{},"candidate_fixed_macro_score":{},"candidate_baseline_completed":{},"candidate_fixed_macro_completed":{},"candidate_baseline_A":{},"candidate_fixed_macro_A":{},"candidate_baseline_expanded":{},"candidate_fixed_macro_expanded":{},"candidate_baseline_slack":{},"candidate_fixed_macro_slack":{},"candidate_current_score":{},"candidate_route_bias_score":{},"candidate_current_completed":{},"candidate_route_bias_completed":{}}}"#,
             score,
             completed_count,
             self.input.m,
@@ -2137,135 +2144,9 @@ impl Solver {
             expanded,
             slack,
             completed,
-            ls.initial_score,
-            ls.final_score,
-            ls.gain(),
-            ls.improve_count,
-            ls.swap_count,
-            ls.insert_count,
-            ls.passes_used,
-            sa.initial_score,
-            sa.final_score,
-            sa.gain(),
-            sa.iter_count,
-            sa.accept_count,
-            sa.improve_count,
-            sa.best_update_count,
-            sa.swap_trial_count,
-            sa.insert_trial_count,
-            sa.swap_accept_count,
-            sa.insert_accept_count,
-            sa.swap_best_update_count,
-            sa.insert_best_update_count,
             SA_ITERATIONS,
             LOCAL_SEARCH_MAX_PASSES,
-            macro_analysis.best_len,
-            macro_analysis.best_occ,
-            macro_analysis.best_saving,
-            macro_analysis.best_start,
-            macro_analysis.candidate_count,
-            macro_analysis.profitable_count,
-            macro_application.applied,
-            macro_application.actual_saving,
-            macro_application.output_len_before,
-            macro_application.output_len_after,
-            macro_application.expanded_len_after,
-            macro_application.apply_occ,
-            macro2.best.best_len,
-            macro2.best.best_occ,
-            macro2.best.best_saving,
-            macro2.best.best_start,
-            macro2.best.candidate_count,
-            macro2.best.profitable_count,
-            macro2.contains_macro_op,
-            macro2.basic_best.best_len,
-            macro2.basic_best.best_occ,
-            macro2.basic_best.best_saving,
-            macro2.basic_best.profitable_count,
-            multi_macro.candidate_count,
-            multi_macro.profitable_count,
-            multi_macro.best_saving[2],
-            multi_macro.best_saving[3],
-            multi_macro.best_saving[4],
-            multi_macro.best_phase_count[2],
-            multi_macro.best_phase_count[3],
-            multi_macro.best_phase_count[4],
-            multi_macro.best_uses_split_interval,
-            multi_macro.best_max_phase_len,
-            multi_macro.top_candidate_saving,
-            macro2_safe.best.best_len,
-            macro2_safe.best.best_occ,
-            macro2_safe.best.best_saving,
-            macro2_safe.best.best_start,
-            macro2_safe.best.candidate_count,
-            macro2_safe.best.profitable_count,
-            macro2_safe.region_count,
-            macro2_safe.region_len,
-            macro2_safe.basic_only,
-            macro2_switch.best_net_saving,
-            macro2_switch.best_cut,
-            macro2_switch.second_saving,
-            macro2_switch.lost_p_saving,
-            macro2_switch.best_len,
-            macro2_switch.best_occ,
-            macro2_switch.candidate_count,
-            macro2_switch.profitable_count,
-            macro2_switch.eval_count,
-            r_only.l_count,
-            r_only.base_len,
-            r_only.len_increase,
-            r_only.macro_best_len,
-            r_only.macro_best_occ,
-            r_only.macro_best_saving,
-            r_only.output_len_before_macro,
-            r_only.output_len_after_macro,
-            r_only.actual_saving,
-            r_only.gain_vs_current,
-            r_only.expanded,
-            r_only.slack,
-            r_only.completed,
-            r_only.pattern_ffr_occ,
-            r_only.pattern_fffr_occ,
-            r_only.pattern_ffffr_occ,
-            r_only.pattern_ffffrf_occ,
-            route_bias.enabled,
-            route_bias.base_len,
-            route_bias.macro_best_len,
-            route_bias.macro_best_occ,
-            route_bias.macro_best_saving,
-            route_bias.output_len_before_macro,
-            route_bias.output_len_after_macro,
-            route_bias.actual_saving,
-            route_bias.gain_vs_current,
-            route_bias.completed,
-            route_bias.expanded,
-            route_bias.slack,
-            route_bias.pattern_ffr_occ,
-            route_bias.pattern_fffr_occ,
-            route_bias.pattern_ffffr_occ,
-            route_bias.pattern_ffffrf_occ,
             route_bias_selection.selected,
-            route_bias_selection.selected_gain,
-            route_bias_selection.current_score,
-            route_bias_selection.route_bias_score,
-            route_bias_selection.current_completed,
-            route_bias_selection.route_bias_completed,
-            route_bias_selection.current_a,
-            route_bias_selection.route_bias_a,
-            route_bias_selection.current_expanded,
-            route_bias_selection.route_bias_expanded,
-            route_bias_selection.current_slack,
-            route_bias_selection.route_bias_slack,
-            fixed_macro.best_name.as_str(),
-            fixed_macro.best_score,
-            fixed_macro.best_a,
-            fixed_macro.best_expanded,
-            fixed_macro.best_completed,
-            fixed_macro.best_slack,
-            fixed_macro.gain_vs_current,
-            fixed_macro.candidate_count,
-            fixed_macro.best_use_count,
-            fixed_macro.best_def_len,
             fixed_macro_selection.selected,
             fixed_macro_selection.selected_gain,
             fixed_macro_selection.selected_name.as_str(),
@@ -2279,6 +2160,10 @@ impl Solver {
             fixed_macro_selection.fixed_macro_expanded,
             fixed_macro_selection.baseline_slack,
             fixed_macro_selection.fixed_macro_slack,
+            route_bias_selection.current_score,
+            route_bias_selection.route_bias_score,
+            route_bias_selection.current_completed,
+            route_bias_selection.route_bias_completed,
         );
     }
 

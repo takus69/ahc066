@@ -1,5 +1,108 @@
 # Log
 
+## 2026-05-30 TODO: 提出用に重い分析ログを無効化・整理する
+
+### 変更内容
+
+* 提出用デフォルトとして `ENABLE_EXTRA_ANALYSIS = false` を追加。
+* `macro2_*`, `multi_macro_*`, `macro2_safe_*`, `macro2_switch_*`, `r_only_*` の分析呼び出しを無効化。
+* route_bias の詳細 pattern count を `ENABLE_DETAILED_ROUTE_BIAS_ANALYSIS = false` で無効化。
+* baseline候補生成、route_bias候補生成、baseline内比較採用、固定マクロ候補生成、baseline vs fixed_macro比較採用は維持。
+* result JSON を提出前確認に必要な最小限へ整理。
+* stdout は採用候補の操作列のみを維持。
+
+### 維持した result JSON
+
+* `score`
+* `V`
+* `M`
+* `A`
+* `T`
+* `expanded`
+* `slack`
+* `completed`
+* `sa_iter_limit`
+* `local_search_pass_limit`
+* `route_bias_selected`
+* `fixed_macro_selected`
+* `fixed_macro_selected_gain`
+* `fixed_macro_selected_name`
+* `candidate_baseline_score`
+* `candidate_fixed_macro_score`
+* `candidate_baseline_completed`
+* `candidate_fixed_macro_completed`
+* `candidate_baseline_A`
+* `candidate_fixed_macro_A`
+* `candidate_baseline_expanded`
+* `candidate_fixed_macro_expanded`
+* `candidate_baseline_slack`
+* `candidate_fixed_macro_slack`
+* `candidate_current_score`
+* `candidate_route_bias_score`
+* `candidate_current_completed`
+* `candidate_route_bias_completed`
+
+### 確認結果
+
+* `cargo build --release` => OK
+* quick seed で stderr JSON を確認 => OK
+* `python .\simulator.py` => OK
+* daily 合計スコア: 38,086
+* 50ケース換算: 12,695.33
+* 平均スコア: 253.91
+* 中央値: 219.0
+* 最大スコア: 833
+* 最小スコア: 62
+* completed: 150/150
+* `V == M`, `A <= T`, `expanded <= T`: 150/150
+* 最小 slack: 68
+* `fixed_macro_selected = true` seed数: 145/150
+* `route_bias_selected = true` seed数: 139/150
+* `fixed_macro_selected_gain` 合計/平均/最大: 5,783 / 38.55 / 174
+* `candidate_baseline_score` 合計: 43,871
+* `candidate_fixed_macro_score` 合計: 38,088
+* `candidate_fixed_macro_completed` true seed数: 150/150
+* 実行時間 平均/最大/95パーセンタイル: 1.1087s / 2.0442s / 1.5683s
+
+### `fixed_macro_selected_name` 分布
+
+| macro       | seed数 | gain合計 |
+| ----------- | ----: | -----: |
+| `FFFFFFFFR` |    33 |  2,081 |
+| `FFFFFFR`   |    29 |  1,552 |
+| `FFFFRF`    |    24 |    702 |
+| `FFFFLF`    |    21 |    632 |
+| `FFFFR`     |    11 |    206 |
+| `FFFF`      |    10 |    161 |
+| `FFFFL`     |     6 |    117 |
+| `FFFFFF`    |     4 |    226 |
+| `FFFR`      |     3 |     27 |
+| `FFF`       |     2 |     21 |
+| `FFFFFFFF`  |     1 |     55 |
+| `FFFL`      |     1 |      5 |
+
+### 整理前後比較
+
+| 指標                   |       整理前 |       整理後 |
+| -------------------- | --------: | --------: |
+| daily 合計             |    38,086 |    38,086 |
+| 50ケース換算              | 12,695.33 | 12,695.33 |
+| completed            |   150/150 |   150/150 |
+| 最小 slack             |        68 |        68 |
+| fixed_macro_selected |   145/150 |   145/150 |
+| time 平均              |   1.1873s |   1.1087s |
+| time 最大              |   2.5332s |   2.0442s |
+| time 95%ile          |   1.9740s |   1.5683s |
+
+### 考察
+
+* 重い分析ログの無効化・整理により、スコアを維持したまま実行時間を改善できた。
+* daily 合計は 38,086 で固定マクロ採用版から変化なし。
+* `fixed_macro_selected` の seed数、候補分布、candidate score も維持されており、無効化した分析処理は採用ロジックに影響していない。
+* 実行時間は平均・最大・95パーセンタイルすべて改善した。
+* この整理版を新 baseline とし、次は固定マクロ候補の派生追加や固定マクロ前提探索へ進む。
+
+
 ## 2026-05-30 TODO: 固定マクロプリミティブ候補を採用する
 
 ### 変更内容
