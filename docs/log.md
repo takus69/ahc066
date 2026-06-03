@@ -1,5 +1,109 @@
 # Log
 
+## 2026-05-30 TODO: 固定マクロプリミティブによる経路生成を分析する
+
+### 変更内容
+
+* SA8000 + route_bias 採用 baseline は維持。
+* 固定マクロ候補 `FF`, `FFF`, `FFFF`, `FFFFFF`, `FFFFFFFF`, `FFFR`, `FFFFR`, `FFFFRF`, `FFFFFFR`, `FFFFFFFFR`, `FFFL`, `FFFFL`, `FFFFLF` を追加。
+* 各候補について、先頭に `M macro M` を置き、その後の各移動を `F/R/L/P` の Dijkstra で生成。
+* `P` 遷移では、固定マクロを現在状態から展開実行した後の位置・向きへ遷移。
+* `F` が壁に当たる場合は移動しない仕様を反映。
+* 候補全体を `simulate_ops()` で評価し、`completed && A <= T && expanded <= T` の safe 候補だけを best 対象にした。
+* 今回は分析のみで、stdout は既存 baseline の採用候補を維持。
+
+### 追加 result JSON
+
+* `fixed_macro_best_name`
+* `fixed_macro_best_score`
+* `fixed_macro_best_A`
+* `fixed_macro_best_expanded`
+* `fixed_macro_best_completed`
+* `fixed_macro_best_slack`
+* `fixed_macro_gain_vs_current`
+* `fixed_macro_candidate_count`
+* `fixed_macro_best_use_count`
+* `fixed_macro_best_def_len`
+
+### 確認結果
+
+* `cargo build --release` => OK
+* quick seed で stderr JSON を確認 => OK
+* `python .\simulator.py` => OK
+* daily 合計スコア: 43,871
+* 50ケース換算: 14,623.67
+* completed: 150/150
+* `V == M`, `A <= T`, `expanded <= T`: 150/150
+
+### 固定マクロ候補分析結果
+
+* `fixed_macro_best_score` 合計/平均/最小/最大: 38,088 / 253.92 / 62 / 833
+* `fixed_macro_gain_vs_current` 合計/平均/最大: 5,783 / 38.55 / 174
+* `fixed_macro_gain_vs_current > 0` seed数: 145/150
+* `fixed_macro_gain_vs_current = 0` seed数: 3/150
+* `fixed_macro_gain_vs_current < 0` seed数: 2/150
+* baseline と固定マクロ候補の良い方採用時の推定 daily 合計: 38,086
+* baseline と固定マクロ候補の良い方採用時の50ケース換算: 12,695.33
+* `fixed_macro_best_completed` true seed数: 150/150
+* `fixed_macro_best_slack` 最小: 68
+* `fixed_macro_best_use_count` 平均/最大: 64.36 / 213
+* `fixed_macro_best_def_len` 平均: 6.43
+* 実行時間 平均/最大/95パーセンタイル: 1.1978s / 2.5547s / 2.0967s
+
+### `fixed_macro_best_name` 分布
+
+| macro       | seed数 | gain合計 |
+| ----------- | ----: | -----: |
+| `FFFFFFFFR` |    33 |  2,081 |
+| `FFFFFFR`   |    29 |  1,552 |
+| `FFFFRF`    |    24 |    702 |
+| `FFFFLF`    |    21 |    632 |
+| `FFFFR`     |    11 |    206 |
+| `FFFF`      |    10 |    161 |
+| `FFF`       |     6 |     19 |
+| `FFFFL`     |     6 |    117 |
+| `FFFFFF`    |     4 |    226 |
+| `FFFR`      |     4 |     27 |
+| `FFFL`      |     1 |      5 |
+| `FFFFFFFF`  |     1 |     55 |
+
+### 改善が大きい seed
+
+| seed | baseline | fixed | gain | best macro  | P使用回数 |
+| ---: | -------: | ----: | ---: | ----------- | ----: |
+|   32 |      954 |   780 |  174 | `FFFFFFFFR` |   213 |
+|  130 |      989 |   833 |  156 | `FFFFFFFFR` |   199 |
+|   71 |      703 |   553 |  150 | `FFFFFFR`   |   164 |
+|  138 |      717 |   568 |  149 | `FFFFFFR`   |   157 |
+|   14 |      726 |   582 |  144 | `FFFFFFFFR` |   161 |
+|   63 |      936 |   794 |  142 | `FFFFFFR`   |   193 |
+|   55 |      657 |   544 |  113 | `FFFFRF`    |   170 |
+|   60 |      662 |   553 |  109 | `FFFFFFFFR` |   128 |
+|   82 |      813 |   707 |  106 | `FFFFFF`    |   212 |
+|  120 |      539 |   446 |   93 | `FFFFFFFFR` |   105 |
+
+### 悪化・同値 seed
+
+| seed | baseline | fixed | gain | best macro |
+| ---: | -------: | ----: | ---: | ---------- |
+|   37 |       62 |    62 |    0 | `FFFR`     |
+|   78 |      166 |   166 |    0 | `FFF`      |
+|   94 |      105 |   106 |   -1 | `FFF`      |
+|  108 |      107 |   108 |   -1 | `FFF`      |
+|  109 |      128 |   128 |    0 | `FFF`      |
+
+### 考察
+
+* 固定マクロプリミティブによる経路生成は非常に有望。
+* 分析上、固定マクロ候補の daily 合計は 38,088 相当であり、SA8000 + route_bias baseline の 43,871 から大幅改善する。
+* baseline と固定マクロ候補の良い方を採用すれば、推定 daily 合計は 38,086 まで下がる。
+* 最良マクロは `FFFFFFFFR`, `FFFFFFR`, `FFFFRF`, `FFFFLF` など、長めの直進 + 右左折系に集中している。
+* 特に `F` が壁で止まる仕様を利用した長い `F^kR` 系が強いと考えられる。
+* これは、後処理でマクロ候補を探すより、マクロを移動プリミティブとして経路生成する方針が有効であることを示している。
+* 一方で、候補13個を全て試すため実行時間最大が 2.55s と重い。
+* 次は、固定マクロ候補を採用する実装へ進む。ただし提出用には候補数削減や分析ログ無効化が必要。
+
+
 ## 2026-05-30 TODO: route_bias 採用版を baseline として探索強化する
 
 ### 変更内容

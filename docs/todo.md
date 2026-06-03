@@ -15,95 +15,53 @@
 
 ## 未完了TODO
 
-### route_bias 採用版を baseline として探索強化する
+### 固定マクロプリミティブ候補を採用する
 
 目的:
 
-* 右回り・直進継続寄せ候補の採用により、提出 score が `16,406 -> 15,454` に改善した。
-* 実行時間は提出で `421 ms` とまだ余裕があるため、新 baseline 上で局所探索・焼きなましの強化余地を確認する。
-* route_bias 採用後の評価で、タスク順序探索をもう少し強めることで追加改善できるか検証する。
-
-背景:
-
-* 現在の新 baseline は、現行候補と route_bias 候補を両方生成し、良い方を採用する方式。
-* local daily 合計は `44,046`、50ケース換算は `14,682.00`。
-* 提出 score は `15,454`、実行時間は `421 ms`。
-* 以前の探索パラメータは、route_bias 採用前の評価に対して調整されていた。
-* route_bias 採用後は候補生成・評価の性質が変わっているため、探索強化を再評価する価値がある。
+* 固定マクロプリミティブによる経路生成分析で、固定マクロ候補が daily 合計 38,088 相当まで改善することが分かった。
+* baseline と固定マクロ候補の良い方を採用すれば、推定 daily 合計は 38,086 となる。
+* この候補を実際に stdout に採用できるようにする。
 
 実装内容:
 
-* まずは実装変更を小さくし、探索パラメータだけを調整する。
-* 候補:
-
-  * SA iter を増やす。
-  * SA 温度を route_bias 採用後のスコア差に合わせて再調整する。
-  * swap / insert 比率を再確認する。
-  * LOCAL_SEARCH_MAX_PASSES を増やす。
-* stdout、result JSON、simulator.py の仕様は壊さない。
-* Solver内部seedは変更しない。
-* 変更は1回につき1〜2パラメータに留め、dailyで比較できるようにする。
-
-確認観点:
-
-* daily 150ケースで `completed` 全 true。
-* `V == M`, `A <= T`, `expanded <= T` が全 seed で成立すること。
-* 新 baseline daily 合計 `44,046` より改善するか。
-* 50ケース換算 `14,682.00` より改善するか。
-* 実行時間が提出安全圏に収まるか。
-* 改善 seed / 悪化 seed の分布。
-* route_bias 採用数が大きく変わるか。
-
-次の判断:
-
-* 探索強化で改善するなら、提出候補にする。
-* 改善が小さい、または時間が重い場合は撤退し、固定マクロプリミティブ経路生成へ進む。
-
-### 固定マクロプリミティブによる経路生成を分析する
-
-目的:
-
-* 後処理でマクロ候補を探すだけでなく、先に使うマクロ形を決め、そのマクロを使いやすい経路を生成できるか確認する。
-* `FFFFR`, `FFFFRF` など、直進と右折を含むマクロを1操作 `P` として扱い、移動経路を再生成する。
-* 壁にぶつかった `F` は移動しない仕様を利用し、長めの直進マクロが汎用的な移動プリミティブになるか検証する。
-
-背景:
-
-* 後処理の `L -> RRR` 変換は daily 合計で大きく悪化した。
-* 一方で、経路生成時点で右回り・直進継続に寄せる方式は大きく改善した。
-* これは、マクロ化しやすい経路を作る方針が有効であることを示している。
-* 次は、`FFFFR` 系などの固定マクロを明示的に移動プリミティブとして使う価値を分析する。
-
-実装内容:
-
-* まずはタスク順序は現行の最良順序を使う。
-* 候補マクロを手作りで数個定義する。
-
-  * 例: `FFFR`, `FFFFR`, `FFFFRF`, `FFFFFFR`
-* 各候補マクロについて、最初に `M macro M` を登録したと仮定する。
-* 各移動 `current -> target` を、基本操作 `F/R/L` と `P` を使って、出力長が短くなるように生成する。
-* 状態は `(位置, 向き)` とし、`P` はマクロを展開実行した後の状態へ遷移する。
-* 生成した候補解について、`A`, `expanded`, `completed`, `score` を計算する。
-* まずは分析または別候補評価のみで、現行出力を置き換えない。
-* result JSON に候補ごとの最良値を出す。
+* 現在の SA8000 + route_bias baseline 候補を生成する。
+* 固定マクロプリミティブ候補を生成する。
+* 各候補について `score`, `A`, `expanded`, `completed`, `slack` を計算する。
+* `completed && A <= T && expanded <= T` を満たす safe 候補だけを採用対象にする。
+* baseline と fixed_macro 候補の両方が safe なら、score が小さい方を採用する。
+* 同点なら baseline を採用する。
+* stdout には採用候補の操作列のみを出力する。
+* result JSON の `score`, `A`, `expanded`, `completed`, `slack` は採用候補に対する値にする。
+* result JSON に `fixed_macro_selected`, `candidate_fixed_macro_score`, `candidate_baseline_score` などを追加する。
 
 追加 result JSON 候補:
 
-* `fixed_macro_best_name`
-* `fixed_macro_best_score`
-* `fixed_macro_best_A`
-* `fixed_macro_best_expanded`
-* `fixed_macro_best_completed`
-* `fixed_macro_gain_vs_current`
-* `fixed_macro_candidate_count`
+* `fixed_macro_selected`
+* `fixed_macro_selected_gain`
+* `candidate_baseline_score`
+* `candidate_fixed_macro_score`
+* `candidate_baseline_completed`
+* `candidate_fixed_macro_completed`
+* `candidate_baseline_A`
+* `candidate_fixed_macro_A`
+* `candidate_baseline_expanded`
+* `candidate_fixed_macro_expanded`
+* `candidate_baseline_slack`
+* `candidate_fixed_macro_slack`
+* `fixed_macro_selected_name`
 
 確認観点:
 
-* 固定マクロ経路候補が、route_bias 採用後 baseline daily 合計 `44,046` に近づくか。
-* 一部 seed で大きく改善するか。
-* `expanded <= T` を満たせるか。
-* 右回り系マクロが有効な盤面・seedがあるか。
-* 有効なら、候補比較採用やタスク順序探索への統合を検討する。
+* daily 合計が baseline `43,871` より大きく改善すること。
+* 目安として daily 合計 `38,086` 付近になること。
+* completed 150/150。
+* `V == M`, `A <= T`, `expanded <= T` が全 seed で成立すること。
+* 実行時間が提出可能な範囲に収まること。
+* 重ければ、固定マクロ候補を強いものに絞る。
+
+  * 優先候補: `FFFFFFFFR`, `FFFFFFR`, `FFFFRF`, `FFFFLF`, `FFFFR`, `FFFFFF`, `FFFF`
+* stdout が採用候補の操作列のみであること。
 
 ### route_bias の派生優先順を比較する
 
@@ -312,6 +270,100 @@
 ---
 
 ## 完了TODO
+
+
+
+### 固定マクロプリミティブによる経路生成を分析する
+
+目的:
+- 後処理でマクロ候補を探すのではなく、先に使うマクロ形を決め、そのマクロを使いやすい経路を生成できるか確認する。
+- 固定マクロを `P` として扱い、各移動を `F/R/L/P` で構成した場合に、出力長 `A` を短縮できるか分析する。
+- 壁にぶつかった `F` は移動しない仕様を利用し、長い `F^k` や `F^kR` 系マクロが汎用的な移動プリミティブになるか検証する。
+
+背景:
+- route_bias 採用版は local daily `43,871`、提出 score `15,454` まで改善した。
+- しかし、1位推定は50ケース平均 A 約 `206` 程度であり、現状とはまだ大きな差がある。
+- 後処理マクロ追加、2フェーズ切替、安全区間2マクロなどは改善幅が小さく、後処理だけでは限界が見えている。
+- 次は、マクロを前提に経路生成する方向を検証する。
+
+実装内容:
+- まずはタスク順序は現行の最良順序を使う。
+- 候補マクロを手作りで複数定義する。
+- 候補には、直進のみの `F^k` 系と、直進後に右折する `F^kR` / `F^kRF` 系を含める。
+  - 例: `FF`, `FFF`, `FFFF`, `FFFFFF`, `FFFFFFFF`
+  - 例: `FFFR`, `FFFFR`, `FFFFRF`, `FFFFFFR`, `FFFFFFFFR`
+  - 比較用に `FFFL`, `FFFFL`, `FFFFLF` も候補に入れてよい。
+- 各候補マクロについて、最初に `M macro M` を登録したと仮定する。
+- 各移動 `current -> target` を、基本操作 `F/R/L` と `P` を使って、出力長が短くなるように生成する。
+- 状態は `(位置, 向き)` とし、`P` はマクロを展開実行した後の状態へ遷移する。
+- `P` 遷移では、マクロ内の `F` が壁に当たった場合は移動せず、その場に留まる仕様を正しく反映する。
+- 生成した候補解について、`A`, `expanded`, `completed`, `score` を計算する。
+- 今回は分析または別候補評価のみで、現行出力を置き換えない。
+- result JSON に候補ごとの最良値を出す。
+
+追加 result JSON 候補:
+- `fixed_macro_best_name`
+- `fixed_macro_best_score`
+- `fixed_macro_best_A`
+- `fixed_macro_best_expanded`
+- `fixed_macro_best_completed`
+- `fixed_macro_best_slack`
+- `fixed_macro_gain_vs_current`
+- `fixed_macro_candidate_count`
+- `fixed_macro_best_use_count`
+- `fixed_macro_best_def_len`
+
+確認観点:
+- 固定マクロ経路候補が、route_bias + SA8000 baseline daily 合計 `43,871` に近づくか、または一部 seed で改善するか。
+- `F^k` 系と `F^kR` 系のどちらが有効か。
+- `expanded <= T` を満たせるか。
+- `P` 使用回数が十分あるか。
+- 壁にぶつかって止まる `F^k` が汎用プリミティブとして効くか。
+- 有効なら、次に候補比較採用またはタスク順序探索への統合を検討する。
+
+### route_bias 採用版を baseline として探索強化する
+
+目的:
+
+* 右回り・直進継続寄せ候補の採用により、提出 score が `16,406 -> 15,454` に改善した。
+* 実行時間は提出で `421 ms` とまだ余裕があるため、新 baseline 上で局所探索・焼きなましの強化余地を確認する。
+* route_bias 採用後の評価で、タスク順序探索をもう少し強めることで追加改善できるか検証する。
+
+背景:
+
+* 現在の新 baseline は、現行候補と route_bias 候補を両方生成し、良い方を採用する方式。
+* local daily 合計は `44,046`、50ケース換算は `14,682.00`。
+* 提出 score は `15,454`、実行時間は `421 ms`。
+* 以前の探索パラメータは、route_bias 採用前の評価に対して調整されていた。
+* route_bias 採用後は候補生成・評価の性質が変わっているため、探索強化を再評価する価値がある。
+
+実装内容:
+
+* まずは実装変更を小さくし、探索パラメータだけを調整する。
+* 候補:
+
+  * SA iter を増やす。
+  * SA 温度を route_bias 採用後のスコア差に合わせて再調整する。
+  * swap / insert 比率を再確認する。
+  * LOCAL_SEARCH_MAX_PASSES を増やす。
+* stdout、result JSON、simulator.py の仕様は壊さない。
+* Solver内部seedは変更しない。
+* 変更は1回につき1〜2パラメータに留め、dailyで比較できるようにする。
+
+確認観点:
+
+* daily 150ケースで `completed` 全 true。
+* `V == M`, `A <= T`, `expanded <= T` が全 seed で成立すること。
+* 新 baseline daily 合計 `44,046` より改善するか。
+* 50ケース換算 `14,682.00` より改善するか。
+* 実行時間が提出安全圏に収まるか。
+* 改善 seed / 悪化 seed の分布。
+* route_bias 採用数が大きく変わるか。
+
+次の判断:
+
+* 探索強化で改善するなら、提出候補にする。
+* 改善が小さい、または時間が重い場合は撤退し、固定マクロプリミティブ経路生成へ進む。
 
 ### 右回り・直進継続寄せ候補を採用する
 
