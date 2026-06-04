@@ -1,5 +1,163 @@
 # Log
 
+## 2026-05-30 TODO: 固定マクロ候補の派生をさらに深掘りする
+
+### 変更内容
+
+* 固定マクロ候補セットを27個から45個へ拡張。
+* 既存候補および前回追加候補は維持。
+* 今回追加候補は `F^kRF`, `F^kLF`, `F^kR`, `F^kL`, `F^kRFF`, `F^kLFF` 系を中心に18個追加。
+* `FIXED_MACRO_CANDIDATES` の第3要素は、今回追加候補のみ `true` とした。
+* 固定マクロ評価・safe判定・baseline比較採用ロジックは変更なし。
+* stdout は採用候補の操作列のみを維持。
+
+### 今回追加候補
+
+* `FFRF`
+* `FFLF`
+* `FFFRF`
+* `FFFLF`
+* `FFR`
+* `FFL`
+* `FFFFFFFFFFR`
+* `FFFFFFFFFFL`
+* `FFFFFFFFFRF`
+* `FFFFFFFFFLF`
+* `FFFFFFFFFFRF`
+* `FFFFFFFFFFLF`
+* `FFFFRFF`
+* `FFFFLFF`
+* `FFFFFFRFF`
+* `FFFFFFLFF`
+* `FFFFFFFFRFF`
+* `FFFFFFFFLFF`
+
+### 確認結果
+
+* `cargo build --release` => OK
+* quick seed で stderr JSON を確認 => OK
+* `python .\simulator.py` => OK
+* daily 合計スコア: 36,513
+* 50ケース換算: 12,171.00
+* 平均スコア: 243.42
+* 中央値: 209.5
+* 最大スコア: 774
+* 最小スコア: 60
+* completed: 150/150
+* `V == M`, `A <= T`, `expanded <= T`: 150/150
+* 最小 slack: 45
+* `fixed_macro_candidate_count`: 45
+* `fixed_macro_selected = true` seed数: 148/150
+* `fixed_macro_new_candidate_selected = true` seed数: 59/150
+* `fixed_macro_selected_gain` 合計/平均/最大: 7,357 / 49.05 / 215
+* `candidate_baseline_score` 合計: 43,871
+* `candidate_fixed_macro_score` 合計: 36,514
+* 良い方採用後 score 合計: 36,513
+* 実行時間 平均/最大/95パーセンタイル: 1.4131s / 3.0508s / 2.3368s
+
+### 27候補版との比較
+
+| 指標                   |     27候補版 |     45候補版 |
+| -------------------- | --------: | --------: |
+| daily 合計             |    36,974 |    36,513 |
+| 50ケース換算              | 12,324.67 | 12,171.00 |
+| 平均                   |    246.49 |    243.42 |
+| 中央値                  |     213.5 |     209.5 |
+| 最大                   |       800 |       774 |
+| fixed_macro_selected |   147/150 |   148/150 |
+| time 平均              |   1.1793s |   1.4131s |
+| time 最大              |   2.5290s |   3.0508s |
+| time 95%ile          |   1.8801s |   2.3368s |
+
+### 27候補版との差分
+
+* 45候補版が改善: 59 seed
+* 同値: 91 seed
+* 悪化: 0 seed
+* daily 差分: -461
+* 最大改善: 31
+
+### `fixed_macro_selected_name` 分布
+
+| macro          | seed数 | gain合計 |
+| -------------- | ----: | -----: |
+| `FFFFFFFFLFF`  |    13 |  1,100 |
+| `FFFFFFRFF`    |    11 |    949 |
+| `FFFFFRF`      |     8 |    273 |
+| `FFFFFLF`      |     8 |    244 |
+| `FFFFRFF`      |     8 |    124 |
+| `FFFFFFFFRFF`  |     7 |    796 |
+| `FFFFFFFFLF`   |     7 |    482 |
+| `FFFFFFRF`     |     7 |    409 |
+| `FFFFFFLF`     |     6 |    263 |
+| `FFFFFFLFF`    |     5 |    383 |
+| `FFFFFFFL`     |     5 |    228 |
+| `FFFFFFFRF`    |     5 |    201 |
+| `FFFFFR`       |     5 |    105 |
+| `FFFFFFFR`     |     5 |    102 |
+| `FFFFR`        |     5 |     78 |
+| `FFFFFFFLF`    |     4 |    209 |
+| `FFFFFFFFFR`   |     4 |    180 |
+| `FFFFLF`       |     3 |     54 |
+| `FFFFFL`       |     3 |     52 |
+| `FFFFFFFFFFLF` |     2 |    227 |
+| `FFFFLFF`      |     2 |    136 |
+| `FFFFFFFFFFRF` |     2 |    135 |
+| `FFFFFFFFFFL`  |     2 |    127 |
+| `FFFFFFFFFRF`  |     2 |    109 |
+| `FFFFFFFFFLF`  |     2 |     49 |
+| `FFFFL`        |     2 |     46 |
+| `FFFR`         |     2 |     22 |
+| `FFFRF`        |     2 |     18 |
+| `FFFFFFFFRF`   |     1 |     75 |
+| `FFFFFFFFR`    |     1 |     33 |
+| `FFFF`         |     1 |     11 |
+| `FFF`          |     1 |      6 |
+| `FFRF`         |     1 |      2 |
+
+### 改善が大きい seed
+
+| seed | 45候補 | 27候補 | 改善 | 新macro         | 旧macro      |
+| ---: | ---: | ---: | -: | -------------- | ----------- |
+|   82 |  652 |  683 | 31 | `FFFFFFFFFFLF` | `FFFFFFFLF` |
+|  130 |  774 |  800 | 26 | `FFFFFFFFRFF`  | `FFFFFFFLF` |
+|  103 |  487 |  510 | 23 | `FFFFFFFFRFF`  | `FFFFFFFRF` |
+|   71 |  520 |  543 | 23 | `FFFFFFRFF`    | `FFFFFFRF`  |
+|   99 |  179 |  198 | 19 | `FFFFFFLFF`    | `FFFFFLF`   |
+|   19 |  367 |  385 | 18 | `FFFFFFLFF`    | `FFFFFFRF`  |
+|   75 |  557 |  573 | 16 | `FFFFFFFFFFL`  | `FFFFFFFLF` |
+|   55 |  502 |  518 | 16 | `FFFFFFRFF`    | `FFFFFFRF`  |
+|  122 |   78 |   91 | 13 | `FFFFRFF`      | `FFFFRF`    |
+|   29 |  377 |  389 | 12 | `FFFFFFFFLFF`  | `FFFFFFLF`  |
+
+### 考察
+
+* 固定マクロ候補のさらなる深掘りは有効。
+* daily 合計は 36,974 から 36,513 へ改善した。
+* 今回追加候補は 59/150 seed で採用され、27候補版から悪化 seed なしで改善した。
+* 特に `F^kRFF` / `F^kLFF` 系が強く、曲がった後に2歩進むマクロが有効だった。
+* `FFFFFFFFLFF`, `FFFFFFRFF`, `FFFFFFFFRFF`, `FFFFFFLFF` などが大きく効いている。
+* 一方で候補数45個により実行時間は悪化し、local最大は 3.05s となった。
+* 提出価値は高いが、提出後または次TODOでは採用実績ベースの候補削減を検討する。
+
+### 提出結果
+
+- submit score: 12,834
+- submit time: 1,060 ms
+- rank: 339
+- relative score: 37,097,989,722
+- 前回提出 score: 12,981
+- submit score 差分: -147
+- 前回 relative score: 36,791,224,004
+- relative score 差分: +306,765,718
+
+### 提出後考察
+
+- 固定マクロ候補のさらなる深掘りは提出でも有効だった。
+- local 50ケース換算 12,171.00 に対し、提出 score は 12,834 でやや高めだが、改善方向は一致。
+- 実行時間は 1,060 ms まで増加し、今後さらに候補を増やすには注意が必要。
+- 次は採用実績ベースで固定マクロ候補セットを整理し、スコアを維持しながら実行時間を下げるのがよい。
+
 ## 2026-05-30 TODO: 固定マクロ候補の派生を追加して比較する
 
 ### 変更内容

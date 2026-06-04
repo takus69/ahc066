@@ -34,7 +34,7 @@ const R_ONLY_PATTERN_FFFFRF: &[char] = &['F', 'F', 'F', 'F', 'R', 'F'];
 const ENABLE_ROUTE_BIAS_ANALYSIS: bool = true;
 const ENABLE_DETAILED_ROUTE_BIAS_ANALYSIS: bool = false;
 const FIXED_MACRO_CANDIDATES: &[(&str, &[char], bool)] = &[
-    // Existing baseline candidates
+    // Initial candidates
     ("FF", &['F', 'F'], false),
     ("FFF", &['F', 'F', 'F'], false),
     ("FFFF", &['F', 'F', 'F', 'F'], false),
@@ -48,21 +48,48 @@ const FIXED_MACRO_CANDIDATES: &[(&str, &[char], bool)] = &[
     ("FFFL", &['F', 'F', 'F', 'L'], false),
     ("FFFFL", &['F', 'F', 'F', 'F', 'L'], false),
     ("FFFFLF", &['F', 'F', 'F', 'F', 'L', 'F'], false),
-    // Derived candidates around strong long-straight + turn primitives
-    ("FFFFFR", &['F', 'F', 'F', 'F', 'F', 'R'], true),
-    ("FFFFFFFR", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'R'], true),
-    ("FFFFFFFFFR", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R'], true),
-    ("FFFFFRF", &['F', 'F', 'F', 'F', 'F', 'R', 'F'], true),
-    ("FFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], true),
-    ("FFFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], true),
-    ("FFFFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], true),
-    ("FFFFFL", &['F', 'F', 'F', 'F', 'F', 'L'], true),
-    ("FFFFFFFL", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'L'], true),
-    ("FFFFFFFFL", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L'], true),
-    ("FFFFFLF", &['F', 'F', 'F', 'F', 'F', 'L', 'F'], true),
-    ("FFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], true),
-    ("FFFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], true),
-    ("FFFFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], true),
+
+    // Previous derived candidates around strong long-straight + turn primitives
+    ("FFFFFR", &['F', 'F', 'F', 'F', 'F', 'R'], false),
+    ("FFFFFFFR", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'R'], false),
+    ("FFFFFFFFFR", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R'], false),
+    ("FFFFFRF", &['F', 'F', 'F', 'F', 'F', 'R', 'F'], false),
+    ("FFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], false),
+    ("FFFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], false),
+    ("FFFFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], false),
+    ("FFFFFL", &['F', 'F', 'F', 'F', 'F', 'L'], false),
+    ("FFFFFFFL", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'L'], false),
+    ("FFFFFFFFL", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L'], false),
+    ("FFFFFLF", &['F', 'F', 'F', 'F', 'F', 'L', 'F'], false),
+    ("FFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], false),
+    ("FFFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], false),
+    ("FFFFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], false),
+
+    // Newly added short turn + one-step candidates, F^kRF / F^kLF
+    ("FFRF", &['F', 'F', 'R', 'F'], true),
+    ("FFLF", &['F', 'F', 'L', 'F'], true),
+    ("FFFRF", &['F', 'F', 'F', 'R', 'F'], true),
+    ("FFFLF", &['F', 'F', 'F', 'L', 'F'], true),
+
+    // Newly added long turn candidates, F^kR / F^kL
+    ("FFR", &['F', 'F', 'R'], true),
+    ("FFL", &['F', 'F', 'L'], true),
+    ("FFFFFFFFFFR", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R'], true),
+    ("FFFFFFFFFFL", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L'], true),
+
+    // Newly added long turn + one-step candidates, F^kRF / F^kLF
+    ("FFFFFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], true),
+    ("FFFFFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], true),
+    ("FFFFFFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], true),
+    ("FFFFFFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], true),
+
+    // Newly added turn + two-step candidates, F^kRFF / F^kLFF
+    ("FFFFRFF", &['F', 'F', 'F', 'F', 'R', 'F', 'F'], true),
+    ("FFFFLFF", &['F', 'F', 'F', 'F', 'L', 'F', 'F'], true),
+    ("FFFFFFRFF", &['F', 'F', 'F', 'F', 'F', 'F', 'R', 'F', 'F'], true),
+    ("FFFFFFLFF", &['F', 'F', 'F', 'F', 'F', 'F', 'L', 'F', 'F'], true),
+    ("FFFFFFFFRFF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F', 'F'], true),
+    ("FFFFFFFFLFF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F', 'F'], true),
 ];
 
 fn read_input() -> Input {
