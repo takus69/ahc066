@@ -1,5 +1,91 @@
 # Log
 
+## 2026-05-30 TODO: 固定マクロ前提でタスク順序探索を行う
+
+### 変更内容
+
+- 固定マクロ45候補版をベースに、固定マクロ前提のタスク順序探索候補を追加。
+- 現在のタスク順序で best になった固定マクロ1個を評価マクロとして使用。
+- `FIXED_ORDER_SEARCH_ITER = 80` の小さな山登りを実行。
+- 近傍は swap / insert。
+- fixed_macro評価scoreが改善した場合のみ受理。
+- baseline候補、fixed_macro候補、fixed_order_search候補の safe 候補を比較し、score 最小の候補を採用。
+- stdout は採用候補の操作列のみを維持。
+
+### 追加 result JSON
+
+- `fixed_order_search_enabled`
+- `fixed_order_search_selected`
+- `fixed_order_search_score`
+- `fixed_order_search_gain`
+- `fixed_order_search_eval_macro`
+- `fixed_order_search_iter`
+- `fixed_order_search_improve_count`
+- `candidate_fixed_order_score`
+- `candidate_fixed_order_completed`
+- `candidate_fixed_order_A`
+- `candidate_fixed_order_expanded`
+- `candidate_fixed_order_slack`
+
+### 確認結果
+
+- `cargo build --release` => OK
+- quick seed で stderr JSON を確認 => OK
+- `python .\simulator.py` => OK
+- daily 合計スコア: 36,128
+- 50ケース換算: 12,042.67
+- 平均スコア: 240.85
+- 中央値: 209.5
+- 最大スコア: 762
+- 最小スコア: 60
+- completed: 150/150
+- `V == M`, `A <= T`, `expanded <= T`: 150/150
+- 最小 slack: 52
+- `fixed_order_search_selected = true` seed数: 101/150
+- `fixed_order_search_improve_count` 合計/平均/最大: 186 / 1.24 / 6
+- `fixed_order_search_gain` 合計/平均/最大: 384 / 2.56 / 17
+- `candidate_fixed_macro_score` 合計: 36,514
+- `candidate_fixed_order_score` 合計: 36,129
+- 採用後 score 合計: 36,128
+- 実行時間 平均/最大/95パーセンタイル: 2.1458s / 7.1151s / 4.5311s
+
+### 45候補版との比較
+
+| 指標 | 45候補版 | 固定順序探索あり |
+|---|---:|---:|
+| daily 合計 | 36,513 | 36,128 |
+| 50ケース換算 | 12,171.00 | 12,042.67 |
+| 平均 | 243.42 | 240.85 |
+| 最大 | 774 | 762 |
+| fixed_order_selected | - | 101/150 |
+| time 平均 | 1.4131s | 2.1458s |
+| time 最大 | 3.0508s | 7.1151s |
+| time 95%ile | 2.3368s | 4.5311s |
+
+### 改善が大きい seed
+
+| seed | 採用score | fixed_macro | fixed_order | gain | 評価マクロ | improve |
+|---:|---:|---:|---:|---:|---|---:|
+| 0 | 321 | 338 | 321 | 17 | `FFFFFFFFFRF` | 4 |
+| 43 | 336 | 351 | 336 | 15 | `FFFFFFFFLFF` | 6 |
+| 13 | 134 | 147 | 134 | 13 | `FFFFFFFFR` | 6 |
+| 130 | 762 | 774 | 762 | 12 | `FFFFFFFFRFF` | 4 |
+| 34 | 456 | 467 | 456 | 11 | `FFFFFFFFRFF` | 2 |
+| 88 | 128 | 139 | 128 | 11 | `FFFFFFL` | 4 |
+| 41 | 188 | 198 | 188 | 10 | `FFFFFFFR` | 4 |
+| 111 | 282 | 291 | 282 | 9 | `FFFFFFFFLFF` | 5 |
+| 67 | 242 | 251 | 242 | 9 | `FFFFFFRF` | 3 |
+| 68 | 328 | 336 | 328 | 8 | `FFFFFFRFF` | 3 |
+
+### 考察
+
+- 固定マクロ前提のタスク順序探索は有効。
+- daily 合計は 36,513 から 36,128 へ改善した。
+- `fixed_order_search_selected` は 101/150 seed で、広く小さく効いている。
+- 評価マクロ1個・80反復の山登りでも改善が出ており、固定マクロscoreを評価関数にする方針は有望。
+- 一方で実行時間は大きく悪化し、local最大 7.1s、95パーセンタイル 4.53s となった。
+- このまま提出するにはTLEリスクがあるため、次は `FIXED_ORDER_SEARCH_ITER` を 40 程度に下げる、または探索を軽量化する必要がある。
+
 ## 2026-05-30 TODO: 固定マクロ候補セットを採用実績ベースで整理する
 
 ### 変更内容

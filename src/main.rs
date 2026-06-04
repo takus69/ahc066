@@ -17,6 +17,8 @@ const SA_START_TEMP: f64 = 10.0;
 const SA_END_TEMP: f64 = 0.5;
 const SA_SWAP_PROB_NUM: usize = 4;
 const SA_SWAP_PROB_DEN: usize = 10;
+const FIXED_ORDER_SEARCH_ITER: usize = 80;
+const ENABLE_FIXED_ORDER_SEARCH: bool = true;
 const MACRO_MIN_LEN: usize = 2;
 const MACRO_MAX_LEN: usize = 30;
 const ENABLE_EXTRA_ANALYSIS: bool = false;
@@ -33,48 +35,65 @@ const R_ONLY_PATTERN_FFFFR: &[char] = &['F', 'F', 'F', 'F', 'R'];
 const R_ONLY_PATTERN_FFFFRF: &[char] = &['F', 'F', 'F', 'F', 'R', 'F'];
 const ENABLE_ROUTE_BIAS_ANALYSIS: bool = true;
 const ENABLE_DETAILED_ROUTE_BIAS_ANALYSIS: bool = false;
-const FIXED_MACRO_ORIGINAL_CANDIDATE_COUNT: usize = 45;
-const FIXED_MACRO_CANDIDATE_SET_VERSION: usize = 2;
 const FIXED_MACRO_CANDIDATES: &[(&str, &[char], bool)] = &[
-    // Core candidates kept from initial/early sets
+    // Initial candidates
+    ("FF", &['F', 'F'], false),
+    ("FFF", &['F', 'F', 'F'], false),
     ("FFFF", &['F', 'F', 'F', 'F'], false),
     ("FFFFFF", &['F', 'F', 'F', 'F', 'F', 'F'], false),
+    ("FFFFFFFF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F'], false),
+    ("FFFR", &['F', 'F', 'F', 'R'], false),
     ("FFFFR", &['F', 'F', 'F', 'F', 'R'], false),
     ("FFFFRF", &['F', 'F', 'F', 'F', 'R', 'F'], false),
+    ("FFFFFFR", &['F', 'F', 'F', 'F', 'F', 'F', 'R'], false),
+    ("FFFFFFFFR", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R'], false),
+    ("FFFL", &['F', 'F', 'F', 'L'], false),
+    ("FFFFL", &['F', 'F', 'F', 'F', 'L'], false),
     ("FFFFLF", &['F', 'F', 'F', 'F', 'L', 'F'], false),
 
-    // Strong F^kRF / F^kLF one-step-after-turn candidates
-    ("FFFFFRF", &['F', 'F', 'F', 'F', 'F', 'R', 'F'], false),
-    ("FFFFFLF", &['F', 'F', 'F', 'F', 'F', 'L', 'F'], false),
-    ("FFFFRFF", &['F', 'F', 'F', 'F', 'R', 'F', 'F'], true),
-    ("FFFFLFF", &['F', 'F', 'F', 'F', 'L', 'F', 'F'], true),
-    ("FFFFFFR", &['F', 'F', 'F', 'F', 'F', 'F', 'R'], false),
-    ("FFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], false),
-
-    // Strong F^kRFF / F^kLFF two-step-after-turn candidates
-    ("FFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], false),
-    ("FFFFFFRFF", &['F', 'F', 'F', 'F', 'F', 'F', 'R', 'F', 'F'], true),
-    ("FFFFFFLFF", &['F', 'F', 'F', 'F', 'F', 'F', 'L', 'F', 'F'], true),
+    // Previous derived candidates around strong long-straight + turn primitives
+    ("FFFFFR", &['F', 'F', 'F', 'F', 'F', 'R'], false),
     ("FFFFFFFR", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'R'], false),
-
-    // Long straight + turn representatives
-    ("FFFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], false),
-    ("FFFFFFFL", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'L'], false),
-    ("FFFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], false),
-    ("FFFFFFFFR", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R'], false),
-    ("FFFFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], false),
-    ("FFFFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], false),
-    ("FFFFFFFFRFF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F', 'F'], true),
-    ("FFFFFFFFLFF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F', 'F'], true),
     ("FFFFFFFFFR", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R'], false),
-    ("FFFFFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], true),
-    ("FFFFFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], true),
+    ("FFFFFRF", &['F', 'F', 'F', 'F', 'F', 'R', 'F'], false),
+    ("FFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], false),
+    ("FFFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], false),
+    ("FFFFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], false),
+    ("FFFFFL", &['F', 'F', 'F', 'F', 'F', 'L'], false),
+    ("FFFFFFFL", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'L'], false),
+    ("FFFFFFFFL", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L'], false),
+    ("FFFFFLF", &['F', 'F', 'F', 'F', 'F', 'L', 'F'], false),
+    ("FFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], false),
+    ("FFFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], false),
+    ("FFFFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], false),
+
+    // Newly added short turn + one-step candidates, F^kRF / F^kLF
+    ("FFRF", &['F', 'F', 'R', 'F'], true),
+    ("FFLF", &['F', 'F', 'L', 'F'], true),
+    ("FFFRF", &['F', 'F', 'F', 'R', 'F'], true),
+    ("FFFLF", &['F', 'F', 'F', 'L', 'F'], true),
+
+    // Newly added long turn candidates, F^kR / F^kL
+    ("FFR", &['F', 'F', 'R'], true),
+    ("FFL", &['F', 'F', 'L'], true),
     ("FFFFFFFFFFR", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R'], true),
     ("FFFFFFFFFFL", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L'], true),
+
+    // Newly added long turn + one-step candidates, F^kRF / F^kLF
+    ("FFFFFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], true),
+    ("FFFFFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], true),
     ("FFFFFFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], true),
     ("FFFFFFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], true),
+
+    // Newly added turn + two-step candidates, F^kRFF / F^kLFF
+    ("FFFFRFF", &['F', 'F', 'F', 'F', 'R', 'F', 'F'], true),
+    ("FFFFLFF", &['F', 'F', 'F', 'F', 'L', 'F', 'F'], true),
+    ("FFFFFFRFF", &['F', 'F', 'F', 'F', 'F', 'F', 'R', 'F', 'F'], true),
+    ("FFFFFFLFF", &['F', 'F', 'F', 'F', 'F', 'F', 'L', 'F', 'F'], true),
+    ("FFFFFFFFRFF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F', 'F'], true),
+    ("FFFFFFFFLFF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F', 'F'], true),
 ];
-const FIXED_MACRO_REMOVED_CANDIDATE_COUNT: usize = FIXED_MACRO_ORIGINAL_CANDIDATE_COUNT - FIXED_MACRO_CANDIDATES.len();
+
 fn read_input() -> Input {
     input! {
         n: usize,
@@ -353,6 +372,21 @@ struct FixedMacroSelectionStats {
     fixed_macro_selected_use_count: usize,
 }
 
+#[derive(Clone, Debug, Default)]
+struct FixedOrderSearchStats {
+    enabled: bool,
+    selected: bool,
+    score: usize,
+    gain: isize,
+    eval_macro: String,
+    iter: usize,
+    improve_count: usize,
+    completed: bool,
+    a: usize,
+    expanded: usize,
+    slack: isize,
+}
+
 struct Solver {
     rng: StdRng,
     start: Instant,
@@ -372,6 +406,7 @@ struct Solver {
     route_bias_selection_stats: RouteBiasSelectionStats,
     fixed_macro_analysis: FixedMacroAnalysis,
     fixed_macro_selection_stats: FixedMacroSelectionStats,
+    fixed_order_search_stats: FixedOrderSearchStats,
     multi_macro_analysis: MultiMacroAnalysis,
 }
 
@@ -404,6 +439,7 @@ impl Solver {
             route_bias_selection_stats: RouteBiasSelectionStats::default(),
             fixed_macro_analysis: FixedMacroAnalysis::default(),
             fixed_macro_selection_stats: FixedMacroSelectionStats::default(),
+            fixed_order_search_stats: FixedOrderSearchStats::default(),
             multi_macro_analysis: MultiMacroAnalysis::default(),
         }
     }
@@ -458,7 +494,12 @@ impl Solver {
         self.select_best_candidate(current_candidate, route_bias_candidate);
         let baseline_candidate = self.answer.clone();
         let fixed_macro_candidate = self.analyze_fixed_macro_candidates(&order, &graph);
-        self.select_best_fixed_macro_candidate(baseline_candidate, fixed_macro_candidate);
+        let fixed_order_candidate = self.analyze_fixed_order_search(&order, &graph);
+        self.select_best_fixed_macro_candidate(
+            baseline_candidate,
+            fixed_macro_candidate,
+            fixed_order_candidate,
+        );
     }
 
     fn build_greedy_order(&self, parents: &[Vec<Option<usize>>]) -> Vec<usize> {
@@ -1699,6 +1740,100 @@ impl Solver {
 
 
 
+    fn find_fixed_macro_ops(&self, name: &str) -> Option<&'static [char]> {
+        FIXED_MACRO_CANDIDATES
+            .iter()
+            .find(|&&(candidate_name, _, _)| candidate_name == name)
+            .map(|&(_, macro_ops, _)| macro_ops)
+    }
+
+    fn analyze_fixed_order_search(&mut self, order: &[usize], graph: &[Vec<usize>]) -> Option<Vec<char>> {
+        if !ENABLE_FIXED_ORDER_SEARCH || self.fixed_macro_analysis.best_name.is_empty() {
+            self.fixed_order_search_stats = FixedOrderSearchStats {
+                enabled: ENABLE_FIXED_ORDER_SEARCH,
+                ..FixedOrderSearchStats::default()
+            };
+            return None;
+        }
+
+        let eval_macro = self.fixed_macro_analysis.best_name.clone();
+        let Some(macro_ops) = self.find_fixed_macro_ops(&eval_macro) else {
+            self.fixed_order_search_stats = FixedOrderSearchStats {
+                enabled: true,
+                eval_macro,
+                ..FixedOrderSearchStats::default()
+            };
+            return None;
+        };
+
+        let mut best_order = order.to_vec();
+        let mut best_candidate = self.build_fixed_macro_candidate(&best_order, macro_ops, graph);
+        let mut best_eval = self.evaluate_candidate(&best_candidate);
+        let mut improve_count = 0usize;
+
+        if !best_eval.safe {
+            self.fixed_order_search_stats = FixedOrderSearchStats {
+                enabled: true,
+                score: best_eval.score,
+                eval_macro,
+                iter: 0,
+                completed: best_eval.completed,
+                a: best_eval.a,
+                expanded: best_eval.expanded,
+                slack: best_eval.slack,
+                ..FixedOrderSearchStats::default()
+            };
+            return None;
+        }
+
+        let n = best_order.len();
+        if n >= 2 {
+            for _ in 0..FIXED_ORDER_SEARCH_ITER {
+                let mut next_order = best_order.clone();
+                if self.rng.gen_range(0..SA_SWAP_PROB_DEN) < SA_SWAP_PROB_NUM {
+                    let i = self.rng.gen_range(0..n);
+                    let mut j = self.rng.gen_range(0..n);
+                    if i == j {
+                        j = (j + 1) % n;
+                    }
+                    next_order.swap(i, j);
+                } else {
+                    let i = self.rng.gen_range(0..n);
+                    let mut j = self.rng.gen_range(0..n);
+                    if i == j {
+                        j = (j + 1) % n;
+                    }
+                    let value = next_order.remove(i);
+                    next_order.insert(j, value);
+                }
+
+                let candidate = self.build_fixed_macro_candidate(&next_order, macro_ops, graph);
+                let eval = self.evaluate_candidate(&candidate);
+                if eval.safe && eval.score < best_eval.score {
+                    best_order = next_order;
+                    best_candidate = candidate;
+                    best_eval = eval;
+                    improve_count += 1;
+                }
+            }
+        }
+
+        self.fixed_order_search_stats = FixedOrderSearchStats {
+            enabled: true,
+            score: best_eval.score,
+            eval_macro,
+            iter: if n >= 2 { FIXED_ORDER_SEARCH_ITER } else { 0 },
+            improve_count,
+            completed: best_eval.completed,
+            a: best_eval.a,
+            expanded: best_eval.expanded,
+            slack: best_eval.slack,
+            ..FixedOrderSearchStats::default()
+        };
+
+        Some(best_candidate)
+    }
+
     fn analyze_fixed_macro_candidates(&mut self, order: &[usize], graph: &[Vec<usize>]) -> Option<Vec<char>> {
         let current_eval = self.evaluate_candidate(&self.answer);
         let mut best = FixedMacroAnalysis {
@@ -2099,6 +2234,7 @@ impl Solver {
         &mut self,
         baseline_candidate: Vec<char>,
         fixed_macro_candidate: Option<Vec<char>>,
+        fixed_order_candidate: Option<Vec<char>>,
     ) {
         let baseline_eval = self.evaluate_candidate(&baseline_candidate);
         let fixed_eval = fixed_macro_candidate
@@ -2121,6 +2257,26 @@ impl Solver {
             false
         } else {
             fixed_eval.score < baseline_eval.score
+        };
+
+        let existing_eval = if select_fixed { fixed_eval } else { baseline_eval };
+        let fixed_order_eval = fixed_order_candidate
+            .as_ref()
+            .map(|candidate| self.evaluate_candidate(candidate))
+            .unwrap_or_else(|| CandidateEvaluation {
+                score: self.input.t * self.input.m,
+                a: 0,
+                expanded: 0,
+                completed: false,
+                slack: self.input.t as isize,
+                safe: false,
+            });
+        let select_fixed_order = if fixed_order_eval.safe && existing_eval.safe {
+            fixed_order_eval.score < existing_eval.score
+        } else if fixed_order_eval.safe {
+            true
+        } else {
+            false
         };
 
         let selected_name = if select_fixed {
@@ -2158,7 +2314,17 @@ impl Solver {
             fixed_macro_selected_use_count: selected_use_count,
         };
 
-        if select_fixed {
+        self.fixed_order_search_stats.selected = select_fixed_order;
+        self.fixed_order_search_stats.gain = existing_eval.score as isize - fixed_order_eval.score as isize;
+        self.fixed_order_search_stats.score = fixed_order_eval.score;
+        self.fixed_order_search_stats.completed = fixed_order_eval.completed;
+        self.fixed_order_search_stats.a = fixed_order_eval.a;
+        self.fixed_order_search_stats.expanded = fixed_order_eval.expanded;
+        self.fixed_order_search_stats.slack = fixed_order_eval.slack;
+
+        if select_fixed_order {
+            self.answer = fixed_order_candidate.expect("selected fixed order candidate must exist");
+        } else if select_fixed {
             self.answer = fixed_macro_candidate.expect("selected fixed macro candidate must exist");
         } else {
             self.answer = baseline_candidate;
@@ -2177,10 +2343,11 @@ impl Solver {
         let score = self.score_from_values(completed_count, answer_len);
 
         let fixed_macro_selection = &self.fixed_macro_selection_stats;
+        let fixed_order_search = &self.fixed_order_search_stats;
         let route_bias_selection = self.route_bias_selection_stats;
 
         eprintln!(
-            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"sa_iter_limit":{},"local_search_pass_limit":{},"route_bias_selected":{},"fixed_macro_selected":{},"fixed_macro_selected_gain":{},"fixed_macro_selected_name":"{}","candidate_baseline_score":{},"candidate_fixed_macro_score":{},"candidate_baseline_completed":{},"candidate_fixed_macro_completed":{},"candidate_baseline_A":{},"candidate_fixed_macro_A":{},"candidate_baseline_expanded":{},"candidate_fixed_macro_expanded":{},"candidate_baseline_slack":{},"candidate_fixed_macro_slack":{},"candidate_current_score":{},"candidate_route_bias_score":{},"candidate_current_completed":{},"candidate_route_bias_completed":{},"fixed_macro_candidate_count":{},"fixed_macro_new_candidate_selected":{},"fixed_macro_selected_def_len":{},"fixed_macro_selected_use_count":{},"fixed_macro_pruned_candidate_count":{},"fixed_macro_candidate_set_version":{},"fixed_macro_removed_count":{}}}"#,
+            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"sa_iter_limit":{},"local_search_pass_limit":{},"route_bias_selected":{},"fixed_macro_selected":{},"fixed_macro_selected_gain":{},"fixed_macro_selected_name":"{}","candidate_baseline_score":{},"candidate_fixed_macro_score":{},"candidate_baseline_completed":{},"candidate_fixed_macro_completed":{},"candidate_baseline_A":{},"candidate_fixed_macro_A":{},"candidate_baseline_expanded":{},"candidate_fixed_macro_expanded":{},"candidate_baseline_slack":{},"candidate_fixed_macro_slack":{},"candidate_current_score":{},"candidate_route_bias_score":{},"candidate_current_completed":{},"candidate_route_bias_completed":{},"fixed_macro_candidate_count":{},"fixed_macro_new_candidate_selected":{},"fixed_macro_selected_def_len":{},"fixed_macro_selected_use_count":{},"fixed_order_search_enabled":{},"fixed_order_search_selected":{},"fixed_order_search_score":{},"fixed_order_search_gain":{},"fixed_order_search_eval_macro":"{}","fixed_order_search_iter":{},"fixed_order_search_improve_count":{},"candidate_fixed_order_score":{},"candidate_fixed_order_completed":{},"candidate_fixed_order_A":{},"candidate_fixed_order_expanded":{},"candidate_fixed_order_slack":{}}}"#,
             score,
             completed_count,
             self.input.m,
@@ -2213,9 +2380,18 @@ impl Solver {
             fixed_macro_selection.fixed_macro_new_candidate_selected,
             fixed_macro_selection.fixed_macro_selected_def_len,
             fixed_macro_selection.fixed_macro_selected_use_count,
-            FIXED_MACRO_ORIGINAL_CANDIDATE_COUNT,
-            FIXED_MACRO_CANDIDATE_SET_VERSION,
-            FIXED_MACRO_REMOVED_CANDIDATE_COUNT,
+            fixed_order_search.enabled,
+            fixed_order_search.selected,
+            fixed_order_search.score,
+            fixed_order_search.gain,
+            fixed_order_search.eval_macro.as_str(),
+            fixed_order_search.iter,
+            fixed_order_search.improve_count,
+            fixed_order_search.score,
+            fixed_order_search.completed,
+            fixed_order_search.a,
+            fixed_order_search.expanded,
+            fixed_order_search.slack,
         );
     }
 
