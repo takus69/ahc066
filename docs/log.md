@@ -1,5 +1,85 @@
 # Log
 
+## 2026-05-30 TODO: 固定マクロ候補セットを採用実績ベースで整理する
+
+### 変更内容
+
+* 固定マクロ候補セットを45個から30個へ削減。
+* 採用数・gainが大きいと見込まれる候補を中心に残した。
+* `FF`, `FFF`, `FFR`, `FFL`, `FFRF`, `FFLF`, `FFFR`, `FFFL`, `FFFRF`, `FFFLF` など、短すぎて効果が小さいと見込まれる候補を削除。
+* `F^kRF`, `F^kLF`, `F^kRFF`, `F^kLFF` 系の強候補は優先して維持。
+* 固定マクロ評価・safe判定・baseline比較採用ロジックは変更なし。
+* stdout は採用候補の操作列のみを維持。
+* result JSON に候補セット整理用の項目を追加。
+
+### 追加 result JSON
+
+* `fixed_macro_pruned_candidate_count`
+* `fixed_macro_candidate_set_version`
+* `fixed_macro_removed_count`
+
+### 確認結果
+
+* `cargo build --release` => OK
+* quick seed で stderr JSON を確認 => OK
+* `python .\simulator.py` => OK
+* daily 合計スコア: 36,542
+* 50ケース換算: 12,180.67
+* 平均スコア: 243.61
+* 中央値: 210.0
+* 最大スコア: 774
+* 最小スコア: 62
+* completed: 150/150
+* `V == M`, `A <= T`, `expanded <= T`: 150/150
+* 最小 slack: 45
+* `fixed_macro_candidate_count`: 30
+* `fixed_macro_pruned_candidate_count`: 45
+* `fixed_macro_removed_count`: 15
+* `fixed_macro_selected = true` seed数: 146/150
+* `fixed_macro_selected_gain` 合計/平均/最大: 7,324 / 48.83 / 215
+* 実行時間 平均/最大/95パーセンタイル: 1.1108s / 2.5140s / 1.7989s
+
+### 45候補版との比較
+
+| 指標                   |     45候補版 |     30候補版 |
+| -------------------- | --------: | --------: |
+| daily 合計             |    36,513 |    36,542 |
+| 50ケース換算              | 12,171.00 | 12,180.67 |
+| 差分                   |         - |       +29 |
+| fixed_macro_selected |   148/150 |   146/150 |
+| time 平均              |   1.4131s |   1.1108s |
+| time 最大              |   3.0508s |   2.5140s |
+| time 95%ile          |   2.3368s |   1.7989s |
+
+### 45候補版との差分
+
+* 30候補版が悪化: 11 seed
+* 同値: 139 seed
+* 30候補版が改善: 0 seed
+* daily差分: +29
+* 最大悪化: +6
+
+### 悪化に関係した削除候補
+
+| 削除候補     | 該当seed数 | loss合計 |
+| -------- | ------: | -----: |
+| `FFFFFR` |       3 |     10 |
+| `FFF`    |       1 |      6 |
+| `FFFFFL` |       2 |      4 |
+| `FFFR`   |       1 |      3 |
+| `FFFRF`  |       2 |      3 |
+| `FFRF`   |       1 |      2 |
+| `FFFFL`  |       1 |      1 |
+
+### 考察
+
+* 30候補への削減により、daily は 36,513 から 36,542 へ +29 悪化した。
+* 一方で、実行時間は大きく改善し、平均 1.4131s -> 1.1108s、95パーセンタイル 2.3368s -> 1.7989s となった。
+* スコア悪化は小さく、軽量 baseline としては十分有効。
+* 悪化 seed は11個のみで最大悪化も+6。
+* 悪化に関係した削除候補は限定的であり、`FFFFFR`, `FFFFFL`, `FFFRF`, `FFRF` などを戻すことで、スコアをほぼ45候補版に近づけつつ実行時間を抑えられる可能性がある。
+* 次は、削除候補の一部だけを戻した中間候補セットを試す価値がある。
+
 ## 2026-05-30 TODO: 固定マクロ候補の派生をさらに深掘りする
 
 ### 変更内容

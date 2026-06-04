@@ -33,65 +33,48 @@ const R_ONLY_PATTERN_FFFFR: &[char] = &['F', 'F', 'F', 'F', 'R'];
 const R_ONLY_PATTERN_FFFFRF: &[char] = &['F', 'F', 'F', 'F', 'R', 'F'];
 const ENABLE_ROUTE_BIAS_ANALYSIS: bool = true;
 const ENABLE_DETAILED_ROUTE_BIAS_ANALYSIS: bool = false;
+const FIXED_MACRO_ORIGINAL_CANDIDATE_COUNT: usize = 45;
+const FIXED_MACRO_CANDIDATE_SET_VERSION: usize = 2;
 const FIXED_MACRO_CANDIDATES: &[(&str, &[char], bool)] = &[
-    // Initial candidates
-    ("FF", &['F', 'F'], false),
-    ("FFF", &['F', 'F', 'F'], false),
+    // Core candidates kept from initial/early sets
     ("FFFF", &['F', 'F', 'F', 'F'], false),
     ("FFFFFF", &['F', 'F', 'F', 'F', 'F', 'F'], false),
-    ("FFFFFFFF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F'], false),
-    ("FFFR", &['F', 'F', 'F', 'R'], false),
     ("FFFFR", &['F', 'F', 'F', 'F', 'R'], false),
     ("FFFFRF", &['F', 'F', 'F', 'F', 'R', 'F'], false),
-    ("FFFFFFR", &['F', 'F', 'F', 'F', 'F', 'F', 'R'], false),
-    ("FFFFFFFFR", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R'], false),
-    ("FFFL", &['F', 'F', 'F', 'L'], false),
-    ("FFFFL", &['F', 'F', 'F', 'F', 'L'], false),
     ("FFFFLF", &['F', 'F', 'F', 'F', 'L', 'F'], false),
 
-    // Previous derived candidates around strong long-straight + turn primitives
-    ("FFFFFR", &['F', 'F', 'F', 'F', 'F', 'R'], false),
-    ("FFFFFFFR", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'R'], false),
-    ("FFFFFFFFFR", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R'], false),
+    // Strong F^kRF / F^kLF one-step-after-turn candidates
     ("FFFFFRF", &['F', 'F', 'F', 'F', 'F', 'R', 'F'], false),
-    ("FFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], false),
-    ("FFFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], false),
-    ("FFFFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], false),
-    ("FFFFFL", &['F', 'F', 'F', 'F', 'F', 'L'], false),
-    ("FFFFFFFL", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'L'], false),
-    ("FFFFFFFFL", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L'], false),
     ("FFFFFLF", &['F', 'F', 'F', 'F', 'F', 'L', 'F'], false),
-    ("FFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], false),
-    ("FFFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], false),
-    ("FFFFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], false),
-
-    // Newly added short turn + one-step candidates, F^kRF / F^kLF
-    ("FFRF", &['F', 'F', 'R', 'F'], true),
-    ("FFLF", &['F', 'F', 'L', 'F'], true),
-    ("FFFRF", &['F', 'F', 'F', 'R', 'F'], true),
-    ("FFFLF", &['F', 'F', 'F', 'L', 'F'], true),
-
-    // Newly added long turn candidates, F^kR / F^kL
-    ("FFR", &['F', 'F', 'R'], true),
-    ("FFL", &['F', 'F', 'L'], true),
-    ("FFFFFFFFFFR", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R'], true),
-    ("FFFFFFFFFFL", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L'], true),
-
-    // Newly added long turn + one-step candidates, F^kRF / F^kLF
-    ("FFFFFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], true),
-    ("FFFFFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], true),
-    ("FFFFFFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], true),
-    ("FFFFFFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], true),
-
-    // Newly added turn + two-step candidates, F^kRFF / F^kLFF
     ("FFFFRFF", &['F', 'F', 'F', 'F', 'R', 'F', 'F'], true),
     ("FFFFLFF", &['F', 'F', 'F', 'F', 'L', 'F', 'F'], true),
+    ("FFFFFFR", &['F', 'F', 'F', 'F', 'F', 'F', 'R'], false),
+    ("FFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], false),
+
+    // Strong F^kRFF / F^kLFF two-step-after-turn candidates
+    ("FFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], false),
     ("FFFFFFRFF", &['F', 'F', 'F', 'F', 'F', 'F', 'R', 'F', 'F'], true),
     ("FFFFFFLFF", &['F', 'F', 'F', 'F', 'F', 'F', 'L', 'F', 'F'], true),
+    ("FFFFFFFR", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'R'], false),
+
+    // Long straight + turn representatives
+    ("FFFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], false),
+    ("FFFFFFFL", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'L'], false),
+    ("FFFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], false),
+    ("FFFFFFFFR", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R'], false),
+    ("FFFFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], false),
+    ("FFFFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], false),
     ("FFFFFFFFRFF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F', 'F'], true),
     ("FFFFFFFFLFF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F', 'F'], true),
+    ("FFFFFFFFFR", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R'], false),
+    ("FFFFFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], true),
+    ("FFFFFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], true),
+    ("FFFFFFFFFFR", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R'], true),
+    ("FFFFFFFFFFL", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L'], true),
+    ("FFFFFFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], true),
+    ("FFFFFFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], true),
 ];
-
+const FIXED_MACRO_REMOVED_CANDIDATE_COUNT: usize = FIXED_MACRO_ORIGINAL_CANDIDATE_COUNT - FIXED_MACRO_CANDIDATES.len();
 fn read_input() -> Input {
     input! {
         n: usize,
@@ -2197,7 +2180,7 @@ impl Solver {
         let route_bias_selection = self.route_bias_selection_stats;
 
         eprintln!(
-            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"sa_iter_limit":{},"local_search_pass_limit":{},"route_bias_selected":{},"fixed_macro_selected":{},"fixed_macro_selected_gain":{},"fixed_macro_selected_name":"{}","candidate_baseline_score":{},"candidate_fixed_macro_score":{},"candidate_baseline_completed":{},"candidate_fixed_macro_completed":{},"candidate_baseline_A":{},"candidate_fixed_macro_A":{},"candidate_baseline_expanded":{},"candidate_fixed_macro_expanded":{},"candidate_baseline_slack":{},"candidate_fixed_macro_slack":{},"candidate_current_score":{},"candidate_route_bias_score":{},"candidate_current_completed":{},"candidate_route_bias_completed":{},"fixed_macro_candidate_count":{},"fixed_macro_new_candidate_selected":{},"fixed_macro_selected_def_len":{},"fixed_macro_selected_use_count":{}}}"#,
+            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"sa_iter_limit":{},"local_search_pass_limit":{},"route_bias_selected":{},"fixed_macro_selected":{},"fixed_macro_selected_gain":{},"fixed_macro_selected_name":"{}","candidate_baseline_score":{},"candidate_fixed_macro_score":{},"candidate_baseline_completed":{},"candidate_fixed_macro_completed":{},"candidate_baseline_A":{},"candidate_fixed_macro_A":{},"candidate_baseline_expanded":{},"candidate_fixed_macro_expanded":{},"candidate_baseline_slack":{},"candidate_fixed_macro_slack":{},"candidate_current_score":{},"candidate_route_bias_score":{},"candidate_current_completed":{},"candidate_route_bias_completed":{},"fixed_macro_candidate_count":{},"fixed_macro_new_candidate_selected":{},"fixed_macro_selected_def_len":{},"fixed_macro_selected_use_count":{},"fixed_macro_pruned_candidate_count":{},"fixed_macro_candidate_set_version":{},"fixed_macro_removed_count":{}}}"#,
             score,
             completed_count,
             self.input.m,
@@ -2230,6 +2213,9 @@ impl Solver {
             fixed_macro_selection.fixed_macro_new_candidate_selected,
             fixed_macro_selection.fixed_macro_selected_def_len,
             fixed_macro_selection.fixed_macro_selected_use_count,
+            FIXED_MACRO_ORIGINAL_CANDIDATE_COUNT,
+            FIXED_MACRO_CANDIDATE_SET_VERSION,
+            FIXED_MACRO_REMOVED_CANDIDATE_COUNT,
         );
     }
 
