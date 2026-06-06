@@ -70,9 +70,11 @@ const FIXED_ORDER_NEIGHBOR_WEIGHT_TOTAL: usize = FIXED_ORDER_NEIGHBOR_WEIGHT_SWA
     + FIXED_ORDER_NEIGHBOR_WEIGHT_INSERT
     + FIXED_ORDER_NEIGHBOR_WEIGHT_SEGMENT_RELOCATE;
 const MACRO_RESELECT_SOURCE: &str = "macro_greedy_search_best";
-const ENABLE_MACRO_UNION: bool = true;
-const MACRO_UNION_VERSION: &str = "b_top6_union_fixed6_v1";
+const ENABLE_MACRO_UNION: bool = false;
+const MACRO_UNION_VERSION: &str = "disabled_btop6_replacement_v1";
 const MACRO_UNION_TOP_K: usize = 6;
+const ENABLE_MACRO_BTOP6: bool = true;
+const MACRO_BTOP6_VERSION: &str = "b_top6_only_v1";
 const MACRO_GREEDY_SEARCH_ITER: usize = 30000;
 const MACRO_GREEDY_SEARCH_VERSION: &str = "hc20_swap4_insert6_v1";
 const FIXED_MACRO_PATH_CACHE_VERSION: &str = "lazy_start_state_v1";
@@ -510,6 +512,27 @@ struct MacroReselectStats {
 }
 
 #[derive(Clone, Debug, Default)]
+struct MacroBTop6Stats {
+    enabled: bool,
+    version: String,
+    candidate_count: usize,
+    macros: String,
+    best_macro: String,
+    best_b_rank: isize,
+    best_score: usize,
+    selected: bool,
+    score: usize,
+    completed: bool,
+    a: usize,
+    expanded: usize,
+    slack: isize,
+    reselect_initial_macro: String,
+    reselect_best_macro: String,
+    reselect_gain: isize,
+    reselect_selected: bool,
+}
+
+#[derive(Clone, Debug, Default)]
 struct MacroUnionStats {
     enabled: bool,
     version: String,
@@ -692,6 +715,10 @@ struct StageTimingStats {
     c_macro_union_build_us: u64,
     c_macro_union_search_us: u64,
     c_macro_union_total_us: u64,
+    c_btop6_build_us: u64,
+    c_btop6_search_us: u64,
+    c_btop6_reselect_us: u64,
+    c_btop6_total_us: u64,
     fixed_macro_dijkstra_us: u64,
     fixed_macro_path_reconstruct_us: u64,
     transition_matrix_build_us: u64,
@@ -739,6 +766,7 @@ struct Solver {
     macro_greedy_stats: MacroGreedyStats,
     macro_greedy_search_stats: MacroGreedySearchStats,
     macro_reselect_stats: MacroReselectStats,
+    macro_btop6_stats: MacroBTop6Stats,
     macro_union_stats: MacroUnionStats,
     fixed_macro_path_cache: RefCell<HashMap<u64, HashMap<usize, FixedMacroDijkstraResult>>>,
     fixed_macro_cache_stats: RefCell<FixedMacroCacheStats>,
@@ -788,6 +816,7 @@ impl Solver {
             macro_greedy_stats: MacroGreedyStats::default(),
             macro_greedy_search_stats: MacroGreedySearchStats::default(),
             macro_reselect_stats: MacroReselectStats::default(),
+            macro_btop6_stats: MacroBTop6Stats::default(),
             macro_union_stats: MacroUnionStats::default(),
             fixed_macro_path_cache: RefCell::new(HashMap::new()),
             fixed_macro_cache_stats: RefCell::new(FixedMacroCacheStats::default()),
@@ -904,21 +933,38 @@ impl Solver {
                 stage_start.elapsed().as_micros() as u64;
         }
 
+        let b_top6: Vec<&'static str> = self
+            .fixed_macro_analysis
+            .ranked_names
+            .iter()
+            .copied()
+            .take(MACRO_UNION_TOP_K)
+            .collect();
+
         let transition_before_c = self.stage_timing_stats.borrow().transition_matrix_build_us;
         let stage_start = Instant::now();
         let (macro_greedy_candidate, macro_greedy_seeds) =
-            self.analyze_macro_greedy_candidates(&order, &graph);
+            self.analyze_macro_greedy_candidates(
+                &order,
+                &graph,
+                &b_top6,
+                MACRO_BTOP6_VERSION,
+            );
         if ENABLE_STAGE_TIMING_LOG {
-            self.stage_timing_stats.borrow_mut().c_macro_greedy_build_us +=
-                stage_start.elapsed().as_micros() as u64;
+            let elapsed = stage_start.elapsed().as_micros() as u64;
+            let mut timing = self.stage_timing_stats.borrow_mut();
+            timing.c_macro_greedy_build_us += elapsed;
+            timing.c_btop6_build_us += elapsed;
         }
 
         let stage_start = Instant::now();
         let macro_greedy_search_result =
             self.analyze_macro_greedy_search(&macro_greedy_seeds, &graph);
         if ENABLE_STAGE_TIMING_LOG {
+            let elapsed = stage_start.elapsed().as_micros() as u64;
             let mut timing = self.stage_timing_stats.borrow_mut();
-            timing.c_macro_greedy_search_us += stage_start.elapsed().as_micros() as u64;
+            timing.c_macro_greedy_search_us += elapsed;
+            timing.c_btop6_search_us += elapsed;
             timing.c_transition_matrix_us +=
                 timing.transition_matrix_build_us.saturating_sub(transition_before_c);
         }
@@ -929,151 +975,76 @@ impl Solver {
             &graph,
         );
         if ENABLE_STAGE_TIMING_LOG {
-            self.stage_timing_stats.borrow_mut().c_macro_reselect_us +=
-                stage_start.elapsed().as_micros() as u64;
+            let elapsed = stage_start.elapsed().as_micros() as u64;
+            let mut timing = self.stage_timing_stats.borrow_mut();
+            timing.c_macro_reselect_us += elapsed;
+            timing.c_btop6_reselect_us += elapsed;
+            timing.c_btop6_total_us = timing.c_btop6_build_us
+                + timing.c_btop6_search_us
+                + timing.c_btop6_reselect_us;
         }
         let macro_greedy_search_candidate = macro_greedy_search_result
             .as_ref()
             .map(|result| result.candidate.clone());
 
-        let union_build_start = Instant::now();
-        let b_top6: Vec<&'static str> = self
-            .fixed_macro_analysis
-            .ranked_names
-            .iter()
-            .copied()
-            .take(MACRO_UNION_TOP_K)
-            .collect();
-        let mut search_macros = b_top6.clone();
-        for &name in MACRO_GREEDY_CANDIDATE_NAMES {
-            if !search_macros.contains(&name) {
-                search_macros.push(name);
-            }
-        }
-        let b_only_names: Vec<&'static str> = b_top6
-            .iter()
-            .copied()
-            .filter(|&name| !MACRO_GREEDY_CANDIDATE_NAMES.contains(&name))
-            .collect();
-        let overlap_count = b_top6
-            .iter()
-            .filter(|&&name| MACRO_GREEDY_CANDIDATE_NAMES.contains(&name))
-            .count();
-        let b_only_seeds = if ENABLE_MACRO_UNION {
-            self.build_macro_greedy_seeds_for_names(&b_only_names, &graph)
-        } else {
-            Vec::new()
-        };
-        if ENABLE_STAGE_TIMING_LOG {
-            self.stage_timing_stats.borrow_mut().c_macro_union_build_us +=
-                union_build_start.elapsed().as_micros() as u64;
-        }
-
-        let union_search_start = Instant::now();
-        let saved_search_stats = self.macro_greedy_search_stats.clone();
-        let b_only_search_result = if ENABLE_MACRO_UNION && !b_only_seeds.is_empty() {
-            self.analyze_macro_greedy_search(&b_only_seeds, &graph)
-        } else {
-            None
-        };
-        self.macro_greedy_search_stats = saved_search_stats;
-
-        let mut macro_union_search_result = macro_greedy_search_result.clone();
-        if let Some(extra) = b_only_search_result {
-            let replace = match macro_union_search_result.as_ref() {
-                None => true,
-                Some(current) => {
-                    let extra_eval = self.evaluate_candidate(&extra.candidate);
-                    let current_eval = self.evaluate_candidate(&current.candidate);
-                    extra_eval.score < current_eval.score
-                        || (extra_eval.score == current_eval.score
-                            && Self::macro_union_rank(extra.macro_name, &search_macros)
-                                < Self::macro_union_rank(current.macro_name, &search_macros))
-                }
-            };
-            if replace {
-                macro_union_search_result = Some(extra);
-            }
-        }
-
-        let saved_reselect_stats = self.macro_reselect_stats.clone();
-        let macro_union_reselect_candidate = if ENABLE_MACRO_UNION {
-            self.analyze_macro_reselect(macro_union_search_result.as_ref(), &graph)
-        } else {
-            None
-        };
-        let union_reselect_stats = self.macro_reselect_stats.clone();
-        self.macro_reselect_stats = saved_reselect_stats;
-
-        let mut macro_union_candidate = macro_union_search_result
-            .as_ref()
-            .map(|result| result.candidate.clone());
-        if let Some(reselected) = macro_union_reselect_candidate {
-            let replace = macro_union_candidate.as_ref().map_or(true, |current| {
-                let reselected_eval = self.evaluate_candidate(&reselected);
-                let current_eval = self.evaluate_candidate(current);
-                reselected_eval.safe && reselected_eval.score < current_eval.score
-            });
-            if replace {
-                macro_union_candidate = Some(reselected);
-            }
-        }
-
-        let fixed6_search_score = macro_greedy_search_result
-            .as_ref()
-            .map(|result| self.evaluate_candidate(&result.candidate).score)
-            .unwrap_or(self.input.t * self.input.m);
-        let union_eval = macro_union_candidate
+        let search_eval = macro_greedy_search_candidate
             .as_ref()
             .map(|candidate| self.evaluate_candidate(candidate));
-        let best_macro = macro_union_search_result
+        let reselect_eval = macro_reselect_candidate
+            .as_ref()
+            .map(|candidate| self.evaluate_candidate(candidate));
+        let final_btop6_eval = match (search_eval, reselect_eval) {
+            (Some(search), Some(reselect)) if reselect.safe && reselect.score < search.score => reselect,
+            (Some(search), _) => search,
+            (None, Some(reselect)) => reselect,
+            (None, None) => CandidateEvaluation {
+                score: self.input.t * self.input.m,
+                a: 0,
+                expanded: 0,
+                completed: false,
+                slack: self.input.t as isize,
+                safe: false,
+            },
+        };
+        let best_macro = macro_greedy_search_result
             .as_ref()
             .map(|result| result.macro_name)
             .unwrap_or("");
-        let best_origin = Self::macro_union_origin(best_macro, &b_top6);
         let best_b_rank = b_top6
             .iter()
             .position(|&name| name == best_macro)
             .map(|rank| rank as isize + 1)
             .unwrap_or(-1);
+        self.macro_btop6_stats = MacroBTop6Stats {
+            enabled: ENABLE_MACRO_BTOP6,
+            version: MACRO_BTOP6_VERSION.to_string(),
+            candidate_count: b_top6.len(),
+            macros: b_top6.join("|"),
+            best_macro: best_macro.to_string(),
+            best_b_rank,
+            best_score: search_eval.map_or(self.input.t * self.input.m, |eval| eval.score),
+            score: final_btop6_eval.score,
+            completed: final_btop6_eval.completed,
+            a: final_btop6_eval.a,
+            expanded: final_btop6_eval.expanded,
+            slack: final_btop6_eval.slack,
+            reselect_initial_macro: self.macro_reselect_stats.initial_macro.clone(),
+            reselect_best_macro: self.macro_reselect_stats.best_macro.clone(),
+            reselect_gain: self.macro_reselect_stats.gain,
+            ..MacroBTop6Stats::default()
+        };
+
+        // The previous union experiment is disabled. Keep its JSON columns for compatibility.
         self.macro_union_stats = MacroUnionStats {
-            enabled: ENABLE_MACRO_UNION,
+            enabled: false,
             version: MACRO_UNION_VERSION.to_string(),
-            candidate_count: search_macros.len(),
             b_top6_count: b_top6.len(),
             fixed6_count: MACRO_GREEDY_CANDIDATE_NAMES.len(),
-            overlap_count,
-            b_only_count: b_top6.len().saturating_sub(overlap_count),
-            fixed_only_count: MACRO_GREEDY_CANDIDATE_NAMES.len().saturating_sub(overlap_count),
             b_top6_macros: b_top6.join("|"),
-            search_macros: search_macros.join("|"),
-            best_macro: best_macro.to_string(),
-            best_origin: best_origin.to_string(),
-            best_b_rank,
-            best_score: macro_union_search_result
-                .as_ref()
-                .map(|result| self.evaluate_candidate(&result.candidate).score)
-                .unwrap_or(self.input.t * self.input.m),
-            best_b_only: best_origin == "b_only",
-            best_fixed_only: best_origin == "fixed_only",
-            best_both: best_origin == "both",
-            score: union_eval.map_or(self.input.t * self.input.m, |eval| eval.score),
-            completed: union_eval.map_or(false, |eval| eval.completed),
-            a: union_eval.map_or(0, |eval| eval.a),
-            expanded: union_eval.map_or(0, |eval| eval.expanded),
-            slack: union_eval.map_or(self.input.t as isize, |eval| eval.slack),
-            gain_vs_fixed6: fixed6_search_score as isize
-                - union_eval.map_or(self.input.t * self.input.m, |eval| eval.score) as isize,
-            reselect_best_macro: union_reselect_stats.best_macro,
-            reselect_score: union_reselect_stats.score,
+            search_macros: b_top6.join("|"),
             ..MacroUnionStats::default()
         };
-        if ENABLE_STAGE_TIMING_LOG {
-            let elapsed = union_search_start.elapsed().as_micros() as u64;
-            let mut timing = self.stage_timing_stats.borrow_mut();
-            timing.c_macro_union_search_us += elapsed;
-            timing.c_macro_union_total_us += timing.c_macro_union_build_us + elapsed;
-        }
+        let macro_union_candidate: Option<Vec<char>> = None;
 
         let stage_start = Instant::now();
         self.select_best_fixed_macro_candidate(
@@ -2762,11 +2733,13 @@ impl Solver {
         &mut self,
         reference_order: &[usize],
         graph: &[Vec<usize>],
+        candidate_names: &[&'static str],
+        candidate_set_version: &str,
     ) -> (Option<Vec<char>>, Vec<MacroGreedySeed>) {
         self.macro_greedy_stats = MacroGreedyStats {
             enabled: ENABLE_MACRO_GREEDY_ORDER,
-            candidate_count: MACRO_GREEDY_CANDIDATE_NAMES.len(),
-            candidate_set_version: MACRO_GREEDY_CANDIDATE_SET_VERSION.to_string(),
+            candidate_count: candidate_names.len(),
+            candidate_set_version: candidate_set_version.to_string(),
             ..MacroGreedyStats::default()
         };
 
@@ -2781,7 +2754,7 @@ impl Solver {
         let mut best_name = "";
         let mut best_macro_len = 0usize;
 
-        for &target_name in MACRO_GREEDY_CANDIDATE_NAMES {
+        for &target_name in candidate_names {
             let Some(&(name, macro_ops, _)) = FIXED_MACRO_CANDIDATES
                 .iter()
                 .find(|&&(name, _, _)| name == target_name)
@@ -4327,6 +4300,9 @@ impl Solver {
         } else {
             existing_after_macro_greedy_search_eval
         };
+        self.macro_btop6_stats.selected =
+            select_macro_greedy_search || select_macro_reselect;
+        self.macro_btop6_stats.reselect_selected = select_macro_reselect;
         let macro_union_eval = macro_union_candidate
             .as_ref()
             .map(|candidate| self.evaluate_candidate(candidate))
@@ -4436,6 +4412,7 @@ impl Solver {
         let macro_greedy = &self.macro_greedy_stats;
         let macro_greedy_search = &self.macro_greedy_search_stats;
         let macro_reselect = &self.macro_reselect_stats;
+        let macro_btop6 = &self.macro_btop6_stats;
         let macro_union = &self.macro_union_stats;
         let fixed_macro_cache = self.fixed_macro_path_cache.borrow();
         let fixed_macro_cache_stats = self.fixed_macro_cache_stats.borrow();
@@ -4468,7 +4445,7 @@ impl Solver {
         };
 
         eprintln!(
-            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"sa_iter_limit":{},"local_search_pass_limit":{},"route_bias_selected":{},"fixed_macro_selected":{},"fixed_macro_selected_gain":{},"fixed_macro_selected_name":"{}","candidate_baseline_score":{},"candidate_fixed_macro_score":{},"candidate_baseline_completed":{},"candidate_fixed_macro_completed":{},"candidate_baseline_A":{},"candidate_fixed_macro_A":{},"candidate_baseline_expanded":{},"candidate_fixed_macro_expanded":{},"candidate_baseline_slack":{},"candidate_fixed_macro_slack":{},"candidate_current_score":{},"candidate_route_bias_score":{},"candidate_current_completed":{},"candidate_route_bias_completed":{},"fixed_macro_candidate_count":{},"fixed_macro_new_candidate_selected":{},"fixed_macro_selected_def_len":{},"fixed_macro_selected_use_count":{},"fixed_order_search_enabled":{},"fixed_order_search_selected":{},"fixed_order_search_score":{},"fixed_order_search_gain":{},"fixed_order_search_eval_macro":"{}","fixed_order_search_iter":{},"fixed_order_search_improve_count":{},"fixed_order_search_skipped":{},"fixed_order_search_skip_reason":"{}","fixed_order_search_condition_fixed_score":{},"fixed_order_search_condition_fixed_gain":{},"fixed_order_search_run_count_flag":{},"fixed_order_search_condition_passed":{},"fixed_order_search_gate_version":"{}","fixed_order_swap_try_count":{},"fixed_order_insert_try_count":{},"fixed_order_swap_improve_count":{},"fixed_order_insert_improve_count":{},"fixed_order_swap_accept_count":{},"fixed_order_insert_accept_count":{},"fixed_order_swap_gain":{},"fixed_order_insert_gain":{},"fixed_order_swap_max_gain":{},"fixed_order_insert_max_gain":{},"fixed_order_last_improve_neighbor":"{}","candidate_fixed_order_score":{},"candidate_fixed_order_completed":{},"candidate_fixed_order_A":{},"candidate_fixed_order_expanded":{},"candidate_fixed_order_slack":{},"macro_greedy_enabled":{},"macro_greedy_candidate_count":{},"macro_greedy_candidate_set_version":"{}","macro_greedy_selected":{},"macro_greedy_best_macro":"{}","macro_greedy_score":{},"macro_greedy_gain":{},"candidate_macro_greedy_score":{},"candidate_macro_greedy_completed":{},"candidate_macro_greedy_A":{},"candidate_macro_greedy_expanded":{},"candidate_macro_greedy_slack":{},"macro_greedy_order_diff_count":{},"macro_greedy_order_same_position_count":{},"macro_greedy_best_macro_use_count":{},"macro_greedy_best_macro_def_len":{},"macro_greedy_best_expanded":{},"macro_greedy_best_slack":{},"macro_greedy_search_enabled":{},"macro_greedy_search_version":"{}","macro_greedy_search_iter":{},"macro_greedy_search_selected":{},"macro_greedy_search_best_macro":"{}","macro_greedy_search_score":{},"macro_greedy_search_gain":{},"macro_greedy_search_improve_count":{},"candidate_macro_greedy_search_score":{},"candidate_macro_greedy_search_completed":{},"candidate_macro_greedy_search_A":{},"candidate_macro_greedy_search_expanded":{},"candidate_macro_greedy_search_slack":{},"macro_greedy_search_swap_try_count":{},"macro_greedy_search_insert_try_count":{},"macro_greedy_search_swap_improve_count":{},"macro_greedy_search_insert_improve_count":{},"macro_greedy_search_swap_gain":{},"macro_greedy_search_insert_gain":{},"macro_greedy_search_swap_max_gain":{},"macro_greedy_search_insert_max_gain":{},"macro_greedy_search_improved_macro_count":{},"macro_greedy_search_best_initial_score":{},"macro_greedy_search_best_final_score":{},"macro_greedy_search_best_order_diff_count":{},"macro_greedy_search_best_macro_use_count":{},"macro_reselect_enabled":{},"macro_reselect_source":"{}","macro_reselect_initial_macro":"{}","macro_reselect_best_macro":"{}","macro_reselect_macro_changed":{},"macro_reselect_score":{},"macro_reselect_gain":{},"macro_reselect_selected":{},"macro_reselect_candidate_count":{},"candidate_macro_reselect_score":{},"candidate_macro_reselect_completed":{},"candidate_macro_reselect_A":{},"candidate_macro_reselect_expanded":{},"candidate_macro_reselect_slack":{},"macro_union_enabled":{},"macro_union_version":"{}","macro_union_candidate_count":{},"macro_union_b_top6_count":{},"macro_union_fixed6_count":{},"macro_union_overlap_count":{},"macro_union_b_only_count":{},"macro_union_fixed_only_count":{},"macro_union_b_top6_macros":"{}","macro_union_search_macros":"{}","macro_union_best_macro":"{}","macro_union_best_origin":"{}","macro_union_best_b_rank":{},"macro_union_best_score":{},"macro_union_selected":{},"macro_union_b_only_best_count":{},"macro_union_fixed_only_best_count":{},"macro_union_both_best_count":{},"macro_union_b_only_selected":{},"macro_union_fixed_only_selected":{},"macro_union_both_selected":{},"candidate_macro_union_score":{},"candidate_macro_union_completed":{},"candidate_macro_union_A":{},"candidate_macro_union_expanded":{},"candidate_macro_union_slack":{},"macro_union_gain_vs_fixed6":{},"macro_union_reselect_best_macro":"{}","macro_union_reselect_score":{},"fixed_macro_order_dp_enabled":{},"fixed_macro_order_dp_version":"{}","fixed_macro_order_dp_eval_count":{},"fixed_macro_order_dp_match_count":{},"fixed_macro_order_dp_mismatch_count":{},"fixed_macro_order_dp_fallback_count":{},"fixed_macro_order_dp_transition_query_count":{},"fixed_macro_transition_matrix_enabled":{},"fixed_macro_transition_matrix_version":"{}","fixed_macro_transition_matrix_build_count":{},"fixed_macro_transition_matrix_reuse_count":{},"fixed_macro_transition_matrix_entry_count":{},"fixed_macro_transition_matrix_lookup_count":{},"fixed_macro_transition_matrix_build_path_query_count":{},"fixed_macro_swap_delta_enabled":{},"fixed_macro_swap_delta_version":"{}","fixed_macro_swap_delta_eval_count":{},"fixed_macro_swap_delta_recomputed_task_count":{},"fixed_macro_swap_delta_full_task_count":{},"fixed_macro_swap_delta_match_count":{},"fixed_macro_swap_delta_mismatch_count":{},"fixed_macro_swap_delta_fallback_count":{},"fixed_macro_swap_delta_accept_count":{},"fixed_macro_insert_delta_enabled":{},"fixed_macro_insert_delta_version":"{}","fixed_macro_insert_delta_eval_count":{},"fixed_macro_insert_delta_recomputed_task_count":{},"fixed_macro_insert_delta_full_task_count":{},"fixed_macro_insert_delta_match_count":{},"fixed_macro_insert_delta_mismatch_count":{},"fixed_macro_insert_delta_fallback_count":{},"fixed_macro_insert_delta_accept_count":{},"fixed_macro_segment_relocate_enabled":{},"fixed_macro_segment_relocate_version":"{}","fixed_macro_segment_relocate_min_len":{},"fixed_macro_segment_relocate_max_len":{},"fixed_macro_segment_relocate_try_count":{},"fixed_macro_segment_relocate_improve_count":{},"fixed_macro_segment_relocate_accept_count":{},"fixed_macro_segment_relocate_gain":{},"fixed_macro_segment_relocate_max_gain":{},"fixed_macro_segment_relocate_eval_count":{},"fixed_macro_segment_relocate_recomputed_task_count":{},"fixed_macro_segment_relocate_full_task_count":{},"fixed_macro_segment_relocate_match_count":{},"fixed_macro_segment_relocate_mismatch_count":{},"fixed_macro_segment_relocate_fallback_count":{},"fixed_macro_segment_relocate_len2_try_count":{},"fixed_macro_segment_relocate_len3_try_count":{},"fixed_macro_segment_relocate_len4_try_count":{},"fixed_macro_segment_relocate_len2_improve_count":{},"fixed_macro_segment_relocate_len3_improve_count":{},"fixed_macro_segment_relocate_len4_improve_count":{},"fixed_macro_segment_relocate_len2_gain":{},"fixed_macro_segment_relocate_len3_gain":{},"fixed_macro_segment_relocate_len4_gain":{},"fixed_macro_cache_enabled":{},"fixed_macro_cache_version":"{}","fixed_macro_cache_macro_count":{},"fixed_macro_cache_dijkstra_run_count":{},"fixed_macro_cache_hit_count":{},"fixed_macro_cache_miss_count":{},"fixed_macro_cache_start_state_count":{},"fixed_macro_cache_path_query_count":{},"fixed_macro_cache_reconstructed_path_count":{},"fixed_macro_cache_fallback_count":{},"fixed_macro_cache_total_state_count":{},"fixed_macro_cache_peak_entries":{},"time_total_us":{},"time_precompute_us":{},"time_a_order_search_us":{},"time_a_normal_candidate_us":{},"time_a_route_bias_us":{},"time_a_total_us":{},"time_b_fixed_macro_45_us":{},"time_b_fixed_order_search_us":{},"time_b_total_us":{},"time_c_macro_greedy_build_us":{},"time_c_transition_matrix_us":{},"time_c_macro_greedy_search_us":{},"time_c_macro_reselect_us":{},"time_c_total_us":{},"time_c_macro_union_build_us":{},"time_c_macro_union_search_us":{},"time_c_macro_union_total_us":{},"time_fixed_macro_dijkstra_us":{},"time_fixed_macro_path_reconstruct_us":{},"time_transition_matrix_build_us":{},"time_final_select_us":{}}}"#,
+            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"sa_iter_limit":{},"local_search_pass_limit":{},"route_bias_selected":{},"fixed_macro_selected":{},"fixed_macro_selected_gain":{},"fixed_macro_selected_name":"{}","candidate_baseline_score":{},"candidate_fixed_macro_score":{},"candidate_baseline_completed":{},"candidate_fixed_macro_completed":{},"candidate_baseline_A":{},"candidate_fixed_macro_A":{},"candidate_baseline_expanded":{},"candidate_fixed_macro_expanded":{},"candidate_baseline_slack":{},"candidate_fixed_macro_slack":{},"candidate_current_score":{},"candidate_route_bias_score":{},"candidate_current_completed":{},"candidate_route_bias_completed":{},"fixed_macro_candidate_count":{},"fixed_macro_new_candidate_selected":{},"fixed_macro_selected_def_len":{},"fixed_macro_selected_use_count":{},"fixed_order_search_enabled":{},"fixed_order_search_selected":{},"fixed_order_search_score":{},"fixed_order_search_gain":{},"fixed_order_search_eval_macro":"{}","fixed_order_search_iter":{},"fixed_order_search_improve_count":{},"fixed_order_search_skipped":{},"fixed_order_search_skip_reason":"{}","fixed_order_search_condition_fixed_score":{},"fixed_order_search_condition_fixed_gain":{},"fixed_order_search_run_count_flag":{},"fixed_order_search_condition_passed":{},"fixed_order_search_gate_version":"{}","fixed_order_swap_try_count":{},"fixed_order_insert_try_count":{},"fixed_order_swap_improve_count":{},"fixed_order_insert_improve_count":{},"fixed_order_swap_accept_count":{},"fixed_order_insert_accept_count":{},"fixed_order_swap_gain":{},"fixed_order_insert_gain":{},"fixed_order_swap_max_gain":{},"fixed_order_insert_max_gain":{},"fixed_order_last_improve_neighbor":"{}","candidate_fixed_order_score":{},"candidate_fixed_order_completed":{},"candidate_fixed_order_A":{},"candidate_fixed_order_expanded":{},"candidate_fixed_order_slack":{},"macro_greedy_enabled":{},"macro_greedy_candidate_count":{},"macro_greedy_candidate_set_version":"{}","macro_greedy_selected":{},"macro_greedy_best_macro":"{}","macro_greedy_score":{},"macro_greedy_gain":{},"candidate_macro_greedy_score":{},"candidate_macro_greedy_completed":{},"candidate_macro_greedy_A":{},"candidate_macro_greedy_expanded":{},"candidate_macro_greedy_slack":{},"macro_greedy_order_diff_count":{},"macro_greedy_order_same_position_count":{},"macro_greedy_best_macro_use_count":{},"macro_greedy_best_macro_def_len":{},"macro_greedy_best_expanded":{},"macro_greedy_best_slack":{},"macro_greedy_search_enabled":{},"macro_greedy_search_version":"{}","macro_greedy_search_iter":{},"macro_greedy_search_selected":{},"macro_greedy_search_best_macro":"{}","macro_greedy_search_score":{},"macro_greedy_search_gain":{},"macro_greedy_search_improve_count":{},"candidate_macro_greedy_search_score":{},"candidate_macro_greedy_search_completed":{},"candidate_macro_greedy_search_A":{},"candidate_macro_greedy_search_expanded":{},"candidate_macro_greedy_search_slack":{},"macro_greedy_search_swap_try_count":{},"macro_greedy_search_insert_try_count":{},"macro_greedy_search_swap_improve_count":{},"macro_greedy_search_insert_improve_count":{},"macro_greedy_search_swap_gain":{},"macro_greedy_search_insert_gain":{},"macro_greedy_search_swap_max_gain":{},"macro_greedy_search_insert_max_gain":{},"macro_greedy_search_improved_macro_count":{},"macro_greedy_search_best_initial_score":{},"macro_greedy_search_best_final_score":{},"macro_greedy_search_best_order_diff_count":{},"macro_greedy_search_best_macro_use_count":{},"macro_reselect_enabled":{},"macro_reselect_source":"{}","macro_reselect_initial_macro":"{}","macro_reselect_best_macro":"{}","macro_reselect_macro_changed":{},"macro_reselect_score":{},"macro_reselect_gain":{},"macro_reselect_selected":{},"macro_reselect_candidate_count":{},"candidate_macro_reselect_score":{},"candidate_macro_reselect_completed":{},"candidate_macro_reselect_A":{},"candidate_macro_reselect_expanded":{},"candidate_macro_reselect_slack":{},"macro_btop6_enabled":{},"macro_btop6_version":"{}","macro_btop6_candidate_count":{},"macro_btop6_macros":"{}","macro_btop6_best_macro":"{}","macro_btop6_best_b_rank":{},"macro_btop6_best_score":{},"macro_btop6_selected":{},"candidate_macro_btop6_score":{},"candidate_macro_btop6_completed":{},"candidate_macro_btop6_A":{},"candidate_macro_btop6_expanded":{},"candidate_macro_btop6_slack":{},"macro_btop6_reselect_initial_macro":"{}","macro_btop6_reselect_best_macro":"{}","macro_btop6_reselect_gain":{},"macro_btop6_reselect_selected":{},"macro_union_enabled":{},"macro_union_version":"{}","macro_union_candidate_count":{},"macro_union_b_top6_count":{},"macro_union_fixed6_count":{},"macro_union_overlap_count":{},"macro_union_b_only_count":{},"macro_union_fixed_only_count":{},"macro_union_b_top6_macros":"{}","macro_union_search_macros":"{}","macro_union_best_macro":"{}","macro_union_best_origin":"{}","macro_union_best_b_rank":{},"macro_union_best_score":{},"macro_union_selected":{},"macro_union_b_only_best_count":{},"macro_union_fixed_only_best_count":{},"macro_union_both_best_count":{},"macro_union_b_only_selected":{},"macro_union_fixed_only_selected":{},"macro_union_both_selected":{},"candidate_macro_union_score":{},"candidate_macro_union_completed":{},"candidate_macro_union_A":{},"candidate_macro_union_expanded":{},"candidate_macro_union_slack":{},"macro_union_gain_vs_fixed6":{},"macro_union_reselect_best_macro":"{}","macro_union_reselect_score":{},"fixed_macro_order_dp_enabled":{},"fixed_macro_order_dp_version":"{}","fixed_macro_order_dp_eval_count":{},"fixed_macro_order_dp_match_count":{},"fixed_macro_order_dp_mismatch_count":{},"fixed_macro_order_dp_fallback_count":{},"fixed_macro_order_dp_transition_query_count":{},"fixed_macro_transition_matrix_enabled":{},"fixed_macro_transition_matrix_version":"{}","fixed_macro_transition_matrix_build_count":{},"fixed_macro_transition_matrix_reuse_count":{},"fixed_macro_transition_matrix_entry_count":{},"fixed_macro_transition_matrix_lookup_count":{},"fixed_macro_transition_matrix_build_path_query_count":{},"fixed_macro_swap_delta_enabled":{},"fixed_macro_swap_delta_version":"{}","fixed_macro_swap_delta_eval_count":{},"fixed_macro_swap_delta_recomputed_task_count":{},"fixed_macro_swap_delta_full_task_count":{},"fixed_macro_swap_delta_match_count":{},"fixed_macro_swap_delta_mismatch_count":{},"fixed_macro_swap_delta_fallback_count":{},"fixed_macro_swap_delta_accept_count":{},"fixed_macro_insert_delta_enabled":{},"fixed_macro_insert_delta_version":"{}","fixed_macro_insert_delta_eval_count":{},"fixed_macro_insert_delta_recomputed_task_count":{},"fixed_macro_insert_delta_full_task_count":{},"fixed_macro_insert_delta_match_count":{},"fixed_macro_insert_delta_mismatch_count":{},"fixed_macro_insert_delta_fallback_count":{},"fixed_macro_insert_delta_accept_count":{},"fixed_macro_segment_relocate_enabled":{},"fixed_macro_segment_relocate_version":"{}","fixed_macro_segment_relocate_min_len":{},"fixed_macro_segment_relocate_max_len":{},"fixed_macro_segment_relocate_try_count":{},"fixed_macro_segment_relocate_improve_count":{},"fixed_macro_segment_relocate_accept_count":{},"fixed_macro_segment_relocate_gain":{},"fixed_macro_segment_relocate_max_gain":{},"fixed_macro_segment_relocate_eval_count":{},"fixed_macro_segment_relocate_recomputed_task_count":{},"fixed_macro_segment_relocate_full_task_count":{},"fixed_macro_segment_relocate_match_count":{},"fixed_macro_segment_relocate_mismatch_count":{},"fixed_macro_segment_relocate_fallback_count":{},"fixed_macro_segment_relocate_len2_try_count":{},"fixed_macro_segment_relocate_len3_try_count":{},"fixed_macro_segment_relocate_len4_try_count":{},"fixed_macro_segment_relocate_len2_improve_count":{},"fixed_macro_segment_relocate_len3_improve_count":{},"fixed_macro_segment_relocate_len4_improve_count":{},"fixed_macro_segment_relocate_len2_gain":{},"fixed_macro_segment_relocate_len3_gain":{},"fixed_macro_segment_relocate_len4_gain":{},"fixed_macro_cache_enabled":{},"fixed_macro_cache_version":"{}","fixed_macro_cache_macro_count":{},"fixed_macro_cache_dijkstra_run_count":{},"fixed_macro_cache_hit_count":{},"fixed_macro_cache_miss_count":{},"fixed_macro_cache_start_state_count":{},"fixed_macro_cache_path_query_count":{},"fixed_macro_cache_reconstructed_path_count":{},"fixed_macro_cache_fallback_count":{},"fixed_macro_cache_total_state_count":{},"fixed_macro_cache_peak_entries":{},"time_total_us":{},"time_precompute_us":{},"time_a_order_search_us":{},"time_a_normal_candidate_us":{},"time_a_route_bias_us":{},"time_a_total_us":{},"time_b_fixed_macro_45_us":{},"time_b_fixed_order_search_us":{},"time_b_total_us":{},"time_c_macro_greedy_build_us":{},"time_c_transition_matrix_us":{},"time_c_macro_greedy_search_us":{},"time_c_macro_reselect_us":{},"time_c_total_us":{},"time_c_macro_union_build_us":{},"time_c_macro_union_search_us":{},"time_c_macro_union_total_us":{},"time_c_btop6_build_us":{},"time_c_btop6_search_us":{},"time_c_btop6_reselect_us":{},"time_c_btop6_total_us":{},"time_fixed_macro_dijkstra_us":{},"time_fixed_macro_path_reconstruct_us":{},"time_transition_matrix_build_us":{},"time_final_select_us":{}}}"#,
             score,
             completed_count,
             self.input.m,
@@ -4589,6 +4566,23 @@ impl Solver {
             macro_reselect.a,
             macro_reselect.expanded,
             macro_reselect.slack,
+            macro_btop6.enabled,
+            macro_btop6.version.as_str(),
+            macro_btop6.candidate_count,
+            macro_btop6.macros.as_str(),
+            macro_btop6.best_macro.as_str(),
+            macro_btop6.best_b_rank,
+            macro_btop6.best_score,
+            macro_btop6.selected,
+            macro_btop6.score,
+            macro_btop6.completed,
+            macro_btop6.a,
+            macro_btop6.expanded,
+            macro_btop6.slack,
+            macro_btop6.reselect_initial_macro.as_str(),
+            macro_btop6.reselect_best_macro.as_str(),
+            macro_btop6.reselect_gain,
+            macro_btop6.reselect_selected,
             macro_union.enabled,
             macro_union.version.as_str(),
             macro_union.candidate_count,
@@ -4703,6 +4697,10 @@ impl Solver {
             stage_timing.c_macro_union_build_us,
             stage_timing.c_macro_union_search_us,
             stage_timing.c_macro_union_total_us,
+            stage_timing.c_btop6_build_us,
+            stage_timing.c_btop6_search_us,
+            stage_timing.c_btop6_reselect_us,
+            stage_timing.c_btop6_total_us,
             stage_timing.fixed_macro_dijkstra_us,
             stage_timing.fixed_macro_path_reconstruct_us,
             stage_timing.transition_matrix_build_us,
