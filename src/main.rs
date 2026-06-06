@@ -396,6 +396,17 @@ struct FixedOrderSearchStats {
     run_count_flag: usize,
     condition_passed: bool,
     gate_version: String,
+    swap_try_count: usize,
+    insert_try_count: usize,
+    swap_improve_count: usize,
+    insert_improve_count: usize,
+    swap_accept_count: usize,
+    insert_accept_count: usize,
+    swap_gain: usize,
+    insert_gain: usize,
+    swap_max_gain: usize,
+    insert_max_gain: usize,
+    last_improve_neighbor: String,
 }
 
 struct Solver {
@@ -1824,6 +1835,17 @@ impl Solver {
         let mut best_candidate = self.build_fixed_macro_candidate(&best_order, macro_ops, graph);
         let mut best_eval = self.evaluate_candidate(&best_candidate);
         let mut improve_count = 0usize;
+        let mut swap_try_count = 0usize;
+        let mut insert_try_count = 0usize;
+        let mut swap_improve_count = 0usize;
+        let mut insert_improve_count = 0usize;
+        let mut swap_accept_count = 0usize;
+        let mut insert_accept_count = 0usize;
+        let mut swap_gain = 0usize;
+        let mut insert_gain = 0usize;
+        let mut swap_max_gain = 0usize;
+        let mut insert_max_gain = 0usize;
+        let mut last_improve_neighbor = "none".to_string();
 
         if !best_eval.safe {
             self.fixed_order_search_stats = FixedOrderSearchStats {
@@ -1850,13 +1872,15 @@ impl Solver {
         if n >= 2 {
             for _ in 0..FIXED_ORDER_SEARCH_ITER {
                 let mut next_order = best_order.clone();
-                if self.rng.gen_range(0..SA_SWAP_PROB_DEN) < SA_SWAP_PROB_NUM {
+                let is_swap = self.rng.gen_range(0..SA_SWAP_PROB_DEN) < SA_SWAP_PROB_NUM;
+                if is_swap {
                     let i = self.rng.gen_range(0..n);
                     let mut j = self.rng.gen_range(0..n);
                     if i == j {
                         j = (j + 1) % n;
                     }
                     next_order.swap(i, j);
+                    swap_try_count += 1;
                 } else {
                     let i = self.rng.gen_range(0..n);
                     let mut j = self.rng.gen_range(0..n);
@@ -1865,11 +1889,26 @@ impl Solver {
                     }
                     let value = next_order.remove(i);
                     next_order.insert(j, value);
+                    insert_try_count += 1;
                 }
 
                 let candidate = self.build_fixed_macro_candidate(&next_order, macro_ops, graph);
                 let eval = self.evaluate_candidate(&candidate);
                 if eval.safe && eval.score < best_eval.score {
+                    let gain = best_eval.score - eval.score;
+                    if is_swap {
+                        swap_improve_count += 1;
+                        swap_accept_count += 1;
+                        swap_gain += gain;
+                        swap_max_gain = swap_max_gain.max(gain);
+                        last_improve_neighbor = "swap".to_string();
+                    } else {
+                        insert_improve_count += 1;
+                        insert_accept_count += 1;
+                        insert_gain += gain;
+                        insert_max_gain = insert_max_gain.max(gain);
+                        last_improve_neighbor = "insert".to_string();
+                    }
                     best_order = next_order;
                     best_candidate = candidate;
                     best_eval = eval;
@@ -1895,6 +1934,17 @@ impl Solver {
             run_count_flag: 1,
             condition_passed,
             gate_version,
+            swap_try_count,
+            insert_try_count,
+            swap_improve_count,
+            insert_improve_count,
+            swap_accept_count,
+            insert_accept_count,
+            swap_gain,
+            insert_gain,
+            swap_max_gain,
+            insert_max_gain,
+            last_improve_neighbor,
             ..FixedOrderSearchStats::default()
         };
 
@@ -2419,9 +2469,14 @@ impl Solver {
         let fixed_macro_selection = &self.fixed_macro_selection_stats;
         let fixed_order_search = &self.fixed_order_search_stats;
         let route_bias_selection = self.route_bias_selection_stats;
+        let fixed_order_last_improve_neighbor = if fixed_order_search.last_improve_neighbor.is_empty() {
+            "none"
+        } else {
+            fixed_order_search.last_improve_neighbor.as_str()
+        };
 
         eprintln!(
-            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"sa_iter_limit":{},"local_search_pass_limit":{},"route_bias_selected":{},"fixed_macro_selected":{},"fixed_macro_selected_gain":{},"fixed_macro_selected_name":"{}","candidate_baseline_score":{},"candidate_fixed_macro_score":{},"candidate_baseline_completed":{},"candidate_fixed_macro_completed":{},"candidate_baseline_A":{},"candidate_fixed_macro_A":{},"candidate_baseline_expanded":{},"candidate_fixed_macro_expanded":{},"candidate_baseline_slack":{},"candidate_fixed_macro_slack":{},"candidate_current_score":{},"candidate_route_bias_score":{},"candidate_current_completed":{},"candidate_route_bias_completed":{},"fixed_macro_candidate_count":{},"fixed_macro_new_candidate_selected":{},"fixed_macro_selected_def_len":{},"fixed_macro_selected_use_count":{},"fixed_order_search_enabled":{},"fixed_order_search_selected":{},"fixed_order_search_score":{},"fixed_order_search_gain":{},"fixed_order_search_eval_macro":"{}","fixed_order_search_iter":{},"fixed_order_search_improve_count":{},"fixed_order_search_skipped":{},"fixed_order_search_skip_reason":"{}","fixed_order_search_condition_fixed_score":{},"fixed_order_search_condition_fixed_gain":{},"fixed_order_search_run_count_flag":{},"fixed_order_search_condition_passed":{},"fixed_order_search_gate_version":"{}","candidate_fixed_order_score":{},"candidate_fixed_order_completed":{},"candidate_fixed_order_A":{},"candidate_fixed_order_expanded":{},"candidate_fixed_order_slack":{}}}"#,
+            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"sa_iter_limit":{},"local_search_pass_limit":{},"route_bias_selected":{},"fixed_macro_selected":{},"fixed_macro_selected_gain":{},"fixed_macro_selected_name":"{}","candidate_baseline_score":{},"candidate_fixed_macro_score":{},"candidate_baseline_completed":{},"candidate_fixed_macro_completed":{},"candidate_baseline_A":{},"candidate_fixed_macro_A":{},"candidate_baseline_expanded":{},"candidate_fixed_macro_expanded":{},"candidate_baseline_slack":{},"candidate_fixed_macro_slack":{},"candidate_current_score":{},"candidate_route_bias_score":{},"candidate_current_completed":{},"candidate_route_bias_completed":{},"fixed_macro_candidate_count":{},"fixed_macro_new_candidate_selected":{},"fixed_macro_selected_def_len":{},"fixed_macro_selected_use_count":{},"fixed_order_search_enabled":{},"fixed_order_search_selected":{},"fixed_order_search_score":{},"fixed_order_search_gain":{},"fixed_order_search_eval_macro":"{}","fixed_order_search_iter":{},"fixed_order_search_improve_count":{},"fixed_order_search_skipped":{},"fixed_order_search_skip_reason":"{}","fixed_order_search_condition_fixed_score":{},"fixed_order_search_condition_fixed_gain":{},"fixed_order_search_run_count_flag":{},"fixed_order_search_condition_passed":{},"fixed_order_search_gate_version":"{}","fixed_order_swap_try_count":{},"fixed_order_insert_try_count":{},"fixed_order_swap_improve_count":{},"fixed_order_insert_improve_count":{},"fixed_order_swap_accept_count":{},"fixed_order_insert_accept_count":{},"fixed_order_swap_gain":{},"fixed_order_insert_gain":{},"fixed_order_swap_max_gain":{},"fixed_order_insert_max_gain":{},"fixed_order_last_improve_neighbor":"{}","candidate_fixed_order_score":{},"candidate_fixed_order_completed":{},"candidate_fixed_order_A":{},"candidate_fixed_order_expanded":{},"candidate_fixed_order_slack":{}}}"#,
             score,
             completed_count,
             self.input.m,
@@ -2468,6 +2523,17 @@ impl Solver {
             fixed_order_search.run_count_flag,
             fixed_order_search.condition_passed,
             fixed_order_search.gate_version.as_str(),
+            fixed_order_search.swap_try_count,
+            fixed_order_search.insert_try_count,
+            fixed_order_search.swap_improve_count,
+            fixed_order_search.insert_improve_count,
+            fixed_order_search.swap_accept_count,
+            fixed_order_search.insert_accept_count,
+            fixed_order_search.swap_gain,
+            fixed_order_search.insert_gain,
+            fixed_order_search.swap_max_gain,
+            fixed_order_search.insert_max_gain,
+            fixed_order_last_improve_neighbor,
             fixed_order_search.score,
             fixed_order_search.completed,
             fixed_order_search.a,

@@ -1,5 +1,116 @@
 # Log
 
+## 2026-06-06 TODO: 固定マクロ前提探索の近傍寄与を分析する
+
+### 変更内容
+
+* fixed_order_search の各反復について、swap / insert の試行数を記録。
+* 改善受理数、accept数、gain合計、1回最大gain、最後に改善した近傍種別を記録。
+* 近傍生成確率、生成方法、受理条件、反復数、条件付き実行ゲート、候補比較は変更なし。
+* 追加の乱数呼び出し、候補生成、候補評価は行わない。
+* stdout は採用候補の操作列のみを維持。
+
+### 追加 result JSON
+
+* `fixed_order_swap_try_count`
+* `fixed_order_insert_try_count`
+* `fixed_order_swap_improve_count`
+* `fixed_order_insert_improve_count`
+* `fixed_order_swap_gain`
+* `fixed_order_insert_gain`
+* `fixed_order_swap_accept_count`
+* `fixed_order_insert_accept_count`
+* `fixed_order_swap_max_gain`
+* `fixed_order_insert_max_gain`
+* `fixed_order_last_improve_neighbor`
+
+### カウント定義
+
+* try:
+
+  * 近傍を生成し、fixed macro候補を構築・評価した回数。
+  * 現在の実装では無効近傍の事前除外はなく、探索実行seedでは swap_try + insert_try = 20。
+* improve:
+
+  * `eval.safe && eval.score < best_eval.score` を満たして受理された回数。
+* gain:
+
+  * 各改善受理時の `受理前score - 受理後score` の合計。
+* accept:
+
+  * 現在は改善時のみ受理するため improve と一致。
+* max_gain:
+
+  * 1回の受理で得られた最大gain。
+* last_improve_neighbor:
+
+  * `"swap"`, `"insert"`, `"none"` のいずれか。
+
+### 確認結果
+
+* `cargo build --release` => OK
+* quick seed で stderr JSON を確認 => OK
+* stdout が提出用操作列のみ => OK
+* `python .\simulator.py` => OK
+* daily 合計スコア: 36,404
+* 50ケース換算: 12,134.67
+* 平均スコア: 242.69
+* 中央値: 209.5
+* 最大スコア: 765
+* 最小スコア: 60
+* ログ追加前とのseed別score一致: 150/150
+* completed: 150/150
+* `V == M`, `A <= T`, `expanded <= T`: 150/150
+* 最小 slack: 45
+* fixed_order_search 実行seed数: 94/150
+* skip seed数: 56/150
+* selected seed数: 41/150
+* 実行時間 平均/最大/95パーセンタイル: 1.4515s / 3.7906s / 2.6979s
+
+### 近傍別集計
+
+| 指標             |   swap | insert |
+| -------------- | -----: | -----: |
+| try数           |    757 |  1,123 |
+| improve数       |     21 |     27 |
+| accept数        |     21 |     27 |
+| gain合計         |     51 |     58 |
+| 最大1回gain       |     10 |      4 |
+| improve / try  |  2.77% |  2.40% |
+| gain / try     | 0.0674 | 0.0516 |
+| gain / improve |   2.43 |   2.15 |
+
+### 最後に改善した近傍種別
+
+| 近傍     | seed数 |
+| ------ | ----: |
+| swap   |    18 |
+| insert |    23 |
+| none   |   109 |
+
+### 整合確認
+
+* `swap_try + insert_try = 実際の評価近傍数` => 1,880 = 1,880
+* 探索実行seedで `swap_try + insert_try = 20` => 94/94
+* `swap_improve + insert_improve = fixed_order_search_improve_count` => 21 + 27 = 48
+* `swap_accept = swap_improve` => 一致
+* `insert_accept = insert_improve` => 一致
+* `swap_gain + insert_gain` と探索開始・終了score差の一致 => 51 + 58 = 109
+* `swap_gain + insert_gain` と既存 `fixed_order_search_gain` の差異 => 差異なし
+
+### 考察
+
+* swap は insert より試行あたりの改善効率が高かった。
+* improve / try は swap 2.77%、insert 2.40%。
+* gain / try は swap 0.0674、insert 0.0516で、swapが約30%高い。
+* gain / improve も swap 2.43、insert 2.15で、swapがやや高い。
+* 最大1回gainは swap 10、insert 4で、大きな改善はswapから出ている。
+* 一方でinsertも改善27回、gain合計58であり、総gainの半分以上を担っている。
+* insertを削除してswapだけにする根拠はない。
+* 両近傍には異なる役割があり、混合は維持すべき。
+* 次は swap / insert 比率を現在の4:6から5:5へ変更し、同じITER20でスコアと時間を比較するのがよい。
+* 5:5が有効なら、次に6:4を比較する。
+
 ## 2026-06-04 TODO: 固定マクロ前提探索を効きそうなケースに限定して軽量化する
 
 ### 変更内容

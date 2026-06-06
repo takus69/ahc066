@@ -15,43 +15,6 @@
 
 ## 未完了TODO
 
-### 固定マクロ前提探索の近傍寄与を分析する
-
-目的:
-
-- fixed_order_search で使っている `swap` / `insert` のどちらが改善に寄与しているか確認する。
-- 効きにくい近傍を減らし、探索回数あたりの改善効率を上げる。
-
-背景:
-
-- ITER20 は提出でも改善したが、実行時間が重い。
-- 近傍を絞れれば、同じ時間で反復数を増やす、または同じスコアで時間を下げられる可能性がある。
-
-実装内容:
-
-- fixed_order_search の改善採用について、近傍種別を result JSON に出す。
-- 追加候補:
-  - `fixed_order_swap_try_count`
-  - `fixed_order_insert_try_count`
-  - `fixed_order_swap_improve_count`
-  - `fixed_order_insert_improve_count`
-  - `fixed_order_swap_gain`
-  - `fixed_order_insert_gain`
-- 初回はログ追加のみでもよい。
-- stdout と採用ロジックは変更しない。
-
-確認観点:
-
-- swap / insert のどちらが改善数・gainで効いているか。
-- 片方に寄せる価値があるか。
-- ログ追加でスコアが変わらないこと。
-- 実行時間が大きく悪化しないこと。
-
-次の判断:
-
-- 一方が明確に強ければ、次TODOで近傍比率または近傍種別を変更する。
-- 両方必要なら現状維持。
-
 ### マクロ圧縮後スコアを意識した悪化許容探索を導入する
 
 目的:
@@ -197,6 +160,43 @@
 ---
 
 ## 完了TODO
+
+### 固定マクロ前提探索の近傍寄与を分析する
+
+目的:
+
+- fixed_order_search で使っている `swap` / `insert` のどちらが改善に寄与しているか確認する。
+- 効きにくい近傍を減らし、探索回数あたりの改善効率を上げる。
+
+背景:
+
+- ITER20 は提出でも改善したが、実行時間が重い。
+- 近傍を絞れれば、同じ時間で反復数を増やす、または同じスコアで時間を下げられる可能性がある。
+
+実装内容:
+
+- fixed_order_search の改善採用について、近傍種別を result JSON に出す。
+- 追加候補:
+  - `fixed_order_swap_try_count`
+  - `fixed_order_insert_try_count`
+  - `fixed_order_swap_improve_count`
+  - `fixed_order_insert_improve_count`
+  - `fixed_order_swap_gain`
+  - `fixed_order_insert_gain`
+- 初回はログ追加のみでもよい。
+- stdout と採用ロジックは変更しない。
+
+確認観点:
+
+- swap / insert のどちらが改善数・gainで効いているか。
+- 片方に寄せる価値があるか。
+- ログ追加でスコアが変わらないこと。
+- 実行時間が大きく悪化しないこと。
+
+次の判断:
+
+- 一方が明確に強ければ、次TODOで近傍比率または近傍種別を変更する。
+- 両方必要なら現状維持。
 
 ### 固定マクロ前提探索を効きそうなケースに限定して軽量化する
 
