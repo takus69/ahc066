@@ -1,5 +1,136 @@
 # Log
 
+## 2026-06-06 TODO: 固定マクロ前提で初期タスク順序を生成する
+
+### 変更内容
+
+* 固定マクロ登録後の状態から、`F/R/L/P` 出力コストで貪欲タスク順序を生成する `macro_greedy` 候補を追加。
+* 対象マクロは現在の45候補から採用実績の強い6候補に限定。
+* 各対象マクロについて、生成順序を同じ固定マクロで操作列化し、safe候補の最良を選択。
+* 既存の baseline / fixed_macro / fixed_order_search 比較後に追加し、厳密改善時だけ採用。
+* 通常探索、fixed_order_search、固定マクロ45候補、Solver内部seedは変更なし。
+
+### 対象マクロ
+
+* `FFFFFFFFLFF`
+* `FFFFFFRFF`
+* `FFFFFFFFRFF`
+* `FFFFFFLFF`
+* `FFFFFFRF`
+* `FFFFFFLF`
+
+### 候補セット
+
+* `ENABLE_MACRO_GREEDY_ORDER = true`
+* `MACRO_GREEDY_CANDIDATE_SET_VERSION = "top6_v1"`
+* 候補数: 6
+
+### 貪欲評価
+
+* 主評価: pickup経路出力長 + `S` + delivery経路出力長 + `S`
+* 第2評価: 展開後基本操作数
+* 最終tie-break: task ID
+* 開始状態: `M + macro + M` 実行後の位置・向き
+* 経路生成: 既存の固定マクロ用 `F/R/L/P` Dijkstra
+
+### 追加 result JSON
+
+* `macro_greedy_enabled`
+* `macro_greedy_candidate_count`
+* `macro_greedy_candidate_set_version`
+* `macro_greedy_selected`
+* `macro_greedy_best_macro`
+* `macro_greedy_score`
+* `macro_greedy_gain`
+* `candidate_macro_greedy_score`
+* `candidate_macro_greedy_completed`
+* `candidate_macro_greedy_A`
+* `candidate_macro_greedy_expanded`
+* `candidate_macro_greedy_slack`
+* `macro_greedy_order_diff_count`
+* `macro_greedy_order_same_position_count`
+* `macro_greedy_best_macro_use_count`
+* `macro_greedy_best_macro_def_len`
+* `macro_greedy_best_expanded`
+* `macro_greedy_best_slack`
+
+### 確認結果
+
+* `cargo build --release` => OK
+* quick seedでpanicなし => OK
+* stderr JSON => OK
+* stdoutが提出用操作列のみ => OK
+* `python .\simulator.py` => OK
+* daily 合計: 36,266
+* 50ケース換算: 12,088.67
+* 平均: 241.77
+* 中央値: 209.5
+* 最大: 765
+* 最小: 60
+* completed: 150/150
+* `V == M`: 150/150
+* `A <= T`: 150/150
+* `expanded <= T`: 150/150
+* 最小slack: 61
+* macro_greedy採用seed数: 23/150
+* macro_greedy採用gain 合計/平均/最大: 138 / 6.00 / 19
+* `macro_greedy_gain` 全seed合計/平均/最大/最小: -1,424 / -9.49 / 19 / -47
+* 順序差 平均/最大: 14.73 / 38
+* `P`使用数 平均/最大: 66.84 / 227
+* 実行時間 平均/最大/95パーセンタイル: 2.1624s / 7.6918s / 4.8749s
+
+### 比較
+
+| 指標                   |   現行条件付き版 |    ITER20 | macro_greedy追加版 |
+| -------------------- | --------: | --------: | --------------: |
+| daily 合計             |    36,404 |    36,366 |          36,266 |
+| 50ケース換算              | 12,134.67 | 12,122.00 |       12,088.67 |
+| macro_greedy採用数      |         - |         - |          23/150 |
+| macro_greedy採用gain合計 |         - |         - |             138 |
+| time 平均              | 1.4064s前後 |   1.3958s |         2.1624s |
+| time 最大              | 3.7040s前後 |   3.6319s |         7.6918s |
+| time 95%ile          | 2.6711s前後 |   2.5165s |         4.8749s |
+
+### マクロ分布
+
+| macro         | 最良seed数 | 採用seed数 | 採用gain合計 |
+| ------------- | ------: | ------: | -------: |
+| `FFFFFFFFLFF` |      23 |       1 |        6 |
+| `FFFFFFRFF`   |      25 |       5 |       21 |
+| `FFFFFFFFRFF` |      31 |       6 |       65 |
+| `FFFFFFLFF`   |      20 |       4 |       12 |
+| `FFFFFFRF`    |      25 |       2 |        6 |
+| `FFFFFFLF`    |      26 |       5 |       28 |
+
+### 改善が大きいseed
+
+| seed | 既存最良 | macro_greedy | gain | macro         | 順序差 | P使用数 |
+| ---: | ---: | -----------: | ---: | ------------- | --: | ---: |
+|    0 |  338 |          319 |   19 | `FFFFFFFFRFF` |  26 |   81 |
+|   68 |  336 |          317 |   19 | `FFFFFFFFRFF` |  26 |   75 |
+|  143 |  275 |          260 |   15 | `FFFFFFRFF`   |  23 |   67 |
+|   72 |  304 |          291 |   13 | `FFFFFFFFRFF` |  19 |   67 |
+|  129 |  265 |          257 |    8 | `FFFFFFLF`    |  23 |   61 |
+|   24 |  256 |          248 |    8 | `FFFFFFFFRFF` |  22 |   54 |
+|   59 |  285 |          278 |    7 | `FFFFFFLF`    |  21 |   74 |
+|  149 |   79 |           73 |    6 | `FFFFFFLFF`   |   5 |   15 |
+|   95 |  208 |          203 |    5 | `FFFFFFFFRFF` |  13 |   39 |
+|   61 |  229 |          224 |    5 | `FFFFFFLFF`   |  20 |   50 |
+
+### 考察
+
+* macro_greedy候補は23/150 seedで採用され、dailyを現行条件付き版から138改善した。
+* ITER20版と比較しても100改善しており、固定マクロ前提の初期順序生成は有効だった。
+* 通常距離ベースの順序と固定マクロ適用後に良い順序には明確なずれがある。
+* 採用seedの平均gainは6.00、最大gainは19で、単なる微小改善ではない。
+* 順序差は平均14.73、最大38であり、macro_greedyは既存順序とは異なる探索領域に入っている。
+* 6候補すべてで採用seedが存在した。
+* 特に `FFFFFFFFRFF`, `FFFFFFLF`, `FFFFFFRFF` の寄与が大きい。
+* 一方、実行時間は平均2.16s、最大7.69s、95%ile 4.87sまで悪化した。
+* 現状のままでは提出不可であり、候補数追加や順序探索強化には進めない。
+* 次は固定マクロごとの状態間最短路を前計算し、貪欲順序生成中の反復Dijkstraを削減する。
+* 高速化後、macro_greedy順序への固定マクロ前提探索、順序とマクロの交互最適化、SA・大近傍へ進む。
+
 ## 2026-06-06 TODO: 固定マクロ前提探索の近傍寄与を分析する
 
 ### 変更内容
