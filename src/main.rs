@@ -1,5 +1,6 @@
 use proconio::input;
 use rand::{rngs::StdRng, Rng, SeedableRng};
+use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
 use std::time::Instant;
@@ -40,6 +41,8 @@ const R_ONLY_PATTERN_FFFFRF: &[char] = &['F', 'F', 'F', 'F', 'R', 'F'];
 const ENABLE_ROUTE_BIAS_ANALYSIS: bool = true;
 const ENABLE_DETAILED_ROUTE_BIAS_ANALYSIS: bool = false;
 const ENABLE_MACRO_GREEDY_ORDER: bool = true;
+const ENABLE_FIXED_MACRO_PATH_CACHE: bool = true;
+const FIXED_MACRO_PATH_CACHE_VERSION: &str = "lazy_start_state_v1";
 const MACRO_GREEDY_CANDIDATE_SET_VERSION: &str = "top6_v1";
 const MACRO_GREEDY_CANDIDATE_NAMES: &[&str] = &[
     "FFFFFFFFLFF",
@@ -438,6 +441,24 @@ struct MacroGreedyStats {
     best_macro_def_len: usize,
 }
 
+
+#[derive(Clone, Debug)]
+struct FixedMacroDijkstraResult {
+    dist: Vec<(usize, usize)>,
+    prev: Vec<Option<(usize, char)>>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct FixedMacroCacheStats {
+    dijkstra_run_count: usize,
+    hit_count: usize,
+    miss_count: usize,
+    path_query_count: usize,
+    reconstructed_path_count: usize,
+    fallback_count: usize,
+    peak_entries: usize,
+}
+
 struct Solver {
     rng: StdRng,
     start: Instant,
@@ -459,6 +480,8 @@ struct Solver {
     fixed_macro_selection_stats: FixedMacroSelectionStats,
     fixed_order_search_stats: FixedOrderSearchStats,
     macro_greedy_stats: MacroGreedyStats,
+    fixed_macro_path_cache: RefCell<HashMap<u64, HashMap<usize, FixedMacroDijkstraResult>>>,
+    fixed_macro_cache_stats: RefCell<FixedMacroCacheStats>,
     multi_macro_analysis: MultiMacroAnalysis,
 }
 
@@ -493,6 +516,8 @@ impl Solver {
             fixed_macro_selection_stats: FixedMacroSelectionStats::default(),
             fixed_order_search_stats: FixedOrderSearchStats::default(),
             macro_greedy_stats: MacroGreedyStats::default(),
+            fixed_macro_path_cache: RefCell::new(HashMap::new()),
+            fixed_macro_cache_stats: RefCell::new(FixedMacroCacheStats::default()),
             multi_macro_analysis: MultiMacroAnalysis::default(),
         }
     }
@@ -2181,6 +2206,20 @@ impl Solver {
         answer
     }
 
+    fn fixed_macro_cache_key(macro_ops: &[char]) -> u64 {
+        let mut key = macro_ops.len() as u64;
+        for &op in macro_ops {
+            let code = match op {
+                'F' => 0u64,
+                'R' => 1u64,
+                'L' => 2u64,
+                _ => 3u64,
+            };
+            key = (key << 2) | code;
+        }
+        key
+    }
+
     fn shortest_fixed_macro_path(
         &self,
         start_pos: usize,
@@ -2189,6 +2228,79 @@ impl Solver {
         macro_ops: &[char],
         graph: &[Vec<usize>],
     ) -> (Vec<char>, usize, usize) {
+        if !ENABLE_FIXED_MACRO_PATH_CACHE {
+            let result = self.run_fixed_macro_dijkstra(start_pos, start_dir, macro_ops, graph);
+            return self.reconstruct_fixed_macro_path(
+                start_pos,
+                start_dir,
+                target,
+                &result,
+            );
+        }
+
+        self.fixed_macro_cache_stats.borrow_mut().path_query_count += 1;
+
+        let macro_key = Self::fixed_macro_cache_key(macro_ops);
+        let start_state = start_pos * 4 + start_dir;
+        let cache_hit = self
+            .fixed_macro_path_cache
+            .borrow()
+            .get(&macro_key)
+            .and_then(|by_start| by_start.get(&start_state))
+            .is_some();
+
+        if cache_hit {
+            self.fixed_macro_cache_stats.borrow_mut().hit_count += 1;
+        } else {
+            let result = self.run_fixed_macro_dijkstra(start_pos, start_dir, macro_ops, graph);
+            {
+                let mut cache = self.fixed_macro_path_cache.borrow_mut();
+                cache
+                    .entry(macro_key.clone())
+                    .or_default()
+                    .insert(start_state, result);
+                let entries = cache.values().map(HashMap::len).sum();
+                let mut stats = self.fixed_macro_cache_stats.borrow_mut();
+                stats.miss_count += 1;
+                stats.dijkstra_run_count += 1;
+                stats.peak_entries = stats.peak_entries.max(entries);
+            }
+        }
+
+        let reconstructed = {
+            let cache = self.fixed_macro_path_cache.borrow();
+            cache
+                .get(&macro_key)
+                .and_then(|by_start| by_start.get(&start_state))
+                .map(|result| {
+                    self.reconstruct_fixed_macro_path(
+                        start_pos,
+                        start_dir,
+                        target,
+                        result,
+                    )
+                })
+        };
+
+        if let Some(path) = reconstructed {
+            self.fixed_macro_cache_stats
+                .borrow_mut()
+                .reconstructed_path_count += 1;
+            path
+        } else {
+            self.fixed_macro_cache_stats.borrow_mut().fallback_count += 1;
+            let result = self.run_fixed_macro_dijkstra(start_pos, start_dir, macro_ops, graph);
+            self.reconstruct_fixed_macro_path(start_pos, start_dir, target, &result)
+        }
+    }
+
+    fn run_fixed_macro_dijkstra(
+        &self,
+        start_pos: usize,
+        start_dir: usize,
+        macro_ops: &[char],
+        graph: &[Vec<usize>],
+    ) -> FixedMacroDijkstraResult {
         let cell_count = self.input.n * self.input.n;
         let state_count = cell_count * 4;
         let start_state = start_pos * 4 + start_dir;
@@ -2212,7 +2324,8 @@ impl Solver {
             transitions.push(('F', next_pos, dir, 1usize));
             transitions.push(('R', pos, (dir + 1) % 4, 1usize));
             transitions.push(('L', pos, (dir + 3) % 4, 1usize));
-            let (macro_pos, macro_dir) = self.apply_fixed_macro_to_state(pos, dir, macro_ops, graph);
+            let (macro_pos, macro_dir) =
+                self.apply_fixed_macro_to_state(pos, dir, macro_ops, graph);
             transitions.push(('P', macro_pos, macro_dir, macro_ops.len()));
 
             for (op, next_pos, next_dir, expanded_add) in transitions {
@@ -2226,10 +2339,21 @@ impl Solver {
             }
         }
 
+        FixedMacroDijkstraResult { dist, prev }
+    }
+
+    fn reconstruct_fixed_macro_path(
+        &self,
+        start_pos: usize,
+        start_dir: usize,
+        target: usize,
+        result: &FixedMacroDijkstraResult,
+    ) -> (Vec<char>, usize, usize) {
+        let start_state = start_pos * 4 + start_dir;
         let mut best_state = target * 4;
         for dir in 1..4 {
             let state = target * 4 + dir;
-            if dist[state] < dist[best_state] {
+            if result.dist[state] < result.dist[best_state] {
                 best_state = state;
             }
         }
@@ -2237,7 +2361,7 @@ impl Solver {
         let mut ops = Vec::new();
         let mut cur = best_state;
         while cur != start_state {
-            let (p, op) = prev[cur].expect("fixed macro path must be reachable");
+            let (p, op) = result.prev[cur].expect("fixed macro path must be reachable");
             ops.push(op);
             cur = p;
         }
@@ -2662,6 +2786,13 @@ impl Solver {
         let fixed_macro_selection = &self.fixed_macro_selection_stats;
         let fixed_order_search = &self.fixed_order_search_stats;
         let macro_greedy = &self.macro_greedy_stats;
+        let fixed_macro_cache = self.fixed_macro_path_cache.borrow();
+        let fixed_macro_cache_stats = self.fixed_macro_cache_stats.borrow();
+        let fixed_macro_cache_macro_count = fixed_macro_cache.len();
+        let fixed_macro_cache_start_state_count: usize =
+            fixed_macro_cache.values().map(HashMap::len).sum();
+        let fixed_macro_cache_total_state_count =
+            fixed_macro_cache_start_state_count * self.input.n * self.input.n * 4;
         let route_bias_selection = self.route_bias_selection_stats;
         let fixed_order_last_improve_neighbor = if fixed_order_search.last_improve_neighbor.is_empty() {
             "none"
@@ -2670,7 +2801,7 @@ impl Solver {
         };
 
         eprintln!(
-            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"sa_iter_limit":{},"local_search_pass_limit":{},"route_bias_selected":{},"fixed_macro_selected":{},"fixed_macro_selected_gain":{},"fixed_macro_selected_name":"{}","candidate_baseline_score":{},"candidate_fixed_macro_score":{},"candidate_baseline_completed":{},"candidate_fixed_macro_completed":{},"candidate_baseline_A":{},"candidate_fixed_macro_A":{},"candidate_baseline_expanded":{},"candidate_fixed_macro_expanded":{},"candidate_baseline_slack":{},"candidate_fixed_macro_slack":{},"candidate_current_score":{},"candidate_route_bias_score":{},"candidate_current_completed":{},"candidate_route_bias_completed":{},"fixed_macro_candidate_count":{},"fixed_macro_new_candidate_selected":{},"fixed_macro_selected_def_len":{},"fixed_macro_selected_use_count":{},"fixed_order_search_enabled":{},"fixed_order_search_selected":{},"fixed_order_search_score":{},"fixed_order_search_gain":{},"fixed_order_search_eval_macro":"{}","fixed_order_search_iter":{},"fixed_order_search_improve_count":{},"fixed_order_search_skipped":{},"fixed_order_search_skip_reason":"{}","fixed_order_search_condition_fixed_score":{},"fixed_order_search_condition_fixed_gain":{},"fixed_order_search_run_count_flag":{},"fixed_order_search_condition_passed":{},"fixed_order_search_gate_version":"{}","fixed_order_swap_try_count":{},"fixed_order_insert_try_count":{},"fixed_order_swap_improve_count":{},"fixed_order_insert_improve_count":{},"fixed_order_swap_accept_count":{},"fixed_order_insert_accept_count":{},"fixed_order_swap_gain":{},"fixed_order_insert_gain":{},"fixed_order_swap_max_gain":{},"fixed_order_insert_max_gain":{},"fixed_order_last_improve_neighbor":"{}","candidate_fixed_order_score":{},"candidate_fixed_order_completed":{},"candidate_fixed_order_A":{},"candidate_fixed_order_expanded":{},"candidate_fixed_order_slack":{},"macro_greedy_enabled":{},"macro_greedy_candidate_count":{},"macro_greedy_candidate_set_version":"{}","macro_greedy_selected":{},"macro_greedy_best_macro":"{}","macro_greedy_score":{},"macro_greedy_gain":{},"candidate_macro_greedy_score":{},"candidate_macro_greedy_completed":{},"candidate_macro_greedy_A":{},"candidate_macro_greedy_expanded":{},"candidate_macro_greedy_slack":{},"macro_greedy_order_diff_count":{},"macro_greedy_order_same_position_count":{},"macro_greedy_best_macro_use_count":{},"macro_greedy_best_macro_def_len":{},"macro_greedy_best_expanded":{},"macro_greedy_best_slack":{}}}"#,
+            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"sa_iter_limit":{},"local_search_pass_limit":{},"route_bias_selected":{},"fixed_macro_selected":{},"fixed_macro_selected_gain":{},"fixed_macro_selected_name":"{}","candidate_baseline_score":{},"candidate_fixed_macro_score":{},"candidate_baseline_completed":{},"candidate_fixed_macro_completed":{},"candidate_baseline_A":{},"candidate_fixed_macro_A":{},"candidate_baseline_expanded":{},"candidate_fixed_macro_expanded":{},"candidate_baseline_slack":{},"candidate_fixed_macro_slack":{},"candidate_current_score":{},"candidate_route_bias_score":{},"candidate_current_completed":{},"candidate_route_bias_completed":{},"fixed_macro_candidate_count":{},"fixed_macro_new_candidate_selected":{},"fixed_macro_selected_def_len":{},"fixed_macro_selected_use_count":{},"fixed_order_search_enabled":{},"fixed_order_search_selected":{},"fixed_order_search_score":{},"fixed_order_search_gain":{},"fixed_order_search_eval_macro":"{}","fixed_order_search_iter":{},"fixed_order_search_improve_count":{},"fixed_order_search_skipped":{},"fixed_order_search_skip_reason":"{}","fixed_order_search_condition_fixed_score":{},"fixed_order_search_condition_fixed_gain":{},"fixed_order_search_run_count_flag":{},"fixed_order_search_condition_passed":{},"fixed_order_search_gate_version":"{}","fixed_order_swap_try_count":{},"fixed_order_insert_try_count":{},"fixed_order_swap_improve_count":{},"fixed_order_insert_improve_count":{},"fixed_order_swap_accept_count":{},"fixed_order_insert_accept_count":{},"fixed_order_swap_gain":{},"fixed_order_insert_gain":{},"fixed_order_swap_max_gain":{},"fixed_order_insert_max_gain":{},"fixed_order_last_improve_neighbor":"{}","candidate_fixed_order_score":{},"candidate_fixed_order_completed":{},"candidate_fixed_order_A":{},"candidate_fixed_order_expanded":{},"candidate_fixed_order_slack":{},"macro_greedy_enabled":{},"macro_greedy_candidate_count":{},"macro_greedy_candidate_set_version":"{}","macro_greedy_selected":{},"macro_greedy_best_macro":"{}","macro_greedy_score":{},"macro_greedy_gain":{},"candidate_macro_greedy_score":{},"candidate_macro_greedy_completed":{},"candidate_macro_greedy_A":{},"candidate_macro_greedy_expanded":{},"candidate_macro_greedy_slack":{},"macro_greedy_order_diff_count":{},"macro_greedy_order_same_position_count":{},"macro_greedy_best_macro_use_count":{},"macro_greedy_best_macro_def_len":{},"macro_greedy_best_expanded":{},"macro_greedy_best_slack":{},"fixed_macro_cache_enabled":{},"fixed_macro_cache_version":"{}","fixed_macro_cache_macro_count":{},"fixed_macro_cache_dijkstra_run_count":{},"fixed_macro_cache_hit_count":{},"fixed_macro_cache_miss_count":{},"fixed_macro_cache_start_state_count":{},"fixed_macro_cache_path_query_count":{},"fixed_macro_cache_reconstructed_path_count":{},"fixed_macro_cache_fallback_count":{},"fixed_macro_cache_total_state_count":{},"fixed_macro_cache_peak_entries":{}}}"#,
             score,
             completed_count,
             self.input.m,
@@ -2751,6 +2882,18 @@ impl Solver {
             macro_greedy.best_macro_def_len,
             macro_greedy.expanded,
             macro_greedy.slack,
+            ENABLE_FIXED_MACRO_PATH_CACHE,
+            FIXED_MACRO_PATH_CACHE_VERSION,
+            fixed_macro_cache_macro_count,
+            fixed_macro_cache_stats.dijkstra_run_count,
+            fixed_macro_cache_stats.hit_count,
+            fixed_macro_cache_stats.miss_count,
+            fixed_macro_cache_start_state_count,
+            fixed_macro_cache_stats.path_query_count,
+            fixed_macro_cache_stats.reconstructed_path_count,
+            fixed_macro_cache_stats.fallback_count,
+            fixed_macro_cache_total_state_count,
+            fixed_macro_cache_stats.peak_entries,
         );
     }
 

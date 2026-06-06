@@ -15,39 +15,7 @@
 
 ## 未完了TODO
 
-### 固定マクロ状態グラフの最短路を前計算する
 
-目的:
-
-- fixed_order_searchでは、同じ固定マクロに対して近傍ごと・移動ごとにDijkstraを繰り返している。
-- 固定マクロ評価を高速化し、反復数・近傍種類・初期解候補を大幅に増やせる基盤を作る。
-
-実装内容:
-
-- 固定マクロ1個に対する状態 `(position, direction)` の遷移グラフを構築する。
-- 操作 `F/R/L/P` の出力コスト1遷移を用いる。
-- 各開始状態から、各目的位置・各到着方向への最小出力長と展開長を前計算する。
-- 経路復元が必要な最終候補生成と、scoreだけ必要な順序評価を分離する。
-- 初回は現行fixed_order_searchのscoreが完全一致することを最優先にする。
-
-追加 result JSON 候補:
-
-- `fixed_macro_precompute_enabled`
-- `fixed_macro_precompute_state_count`
-- `fixed_macro_precompute_build_time_ms`
-- `fixed_order_eval_count`
-
-確認観点:
-
-- seed別scoreが高速化前と完全一致すること。
-- fixed_order_searchの実行時間が下がること。
-- メモリ使用量が許容範囲であること。
-- 経路復元候補の安全性が維持されること。
-
-次の判断:
-
-- 高速化できれば、反復数増加・大近傍・SAへ進む。
-- 前計算だけでは不十分なら、向きDPと差分評価へ進む。
 
 ### fixed_order_search 後に固定マクロを再選択する
 
@@ -416,6 +384,40 @@
 ---
 
 ## 完了TODO
+
+### 固定マクロ状態グラフの最短路を前計算する
+
+目的:
+
+- fixed_order_searchでは、同じ固定マクロに対して近傍ごと・移動ごとにDijkstraを繰り返している。
+- 固定マクロ評価を高速化し、反復数・近傍種類・初期解候補を大幅に増やせる基盤を作る。
+
+実装内容:
+
+- 固定マクロ1個に対する状態 `(position, direction)` の遷移グラフを構築する。
+- 操作 `F/R/L/P` の出力コスト1遷移を用いる。
+- 各開始状態から、各目的位置・各到着方向への最小出力長と展開長を前計算する。
+- 経路復元が必要な最終候補生成と、scoreだけ必要な順序評価を分離する。
+- 初回は現行fixed_order_searchのscoreが完全一致することを最優先にする。
+
+追加 result JSON 候補:
+
+- `fixed_macro_precompute_enabled`
+- `fixed_macro_precompute_state_count`
+- `fixed_macro_precompute_build_time_ms`
+- `fixed_order_eval_count`
+
+確認観点:
+
+- seed別scoreが高速化前と完全一致すること。
+- fixed_order_searchの実行時間が下がること。
+- メモリ使用量が許容範囲であること。
+- 経路復元候補の安全性が維持されること。
+
+次の判断:
+
+- 高速化できれば、反復数増加・大近傍・SAへ進む。
+- 前計算だけでは不十分なら、向きDPと差分評価へ進む。
 
 ### 固定マクロ前提で初期タスク順序を生成する
 

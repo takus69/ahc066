@@ -1,5 +1,125 @@
 # Log
 
+## 2026-06-06 TODO: 固定マクロごとの状態間最短路を前計算する
+
+### 変更内容
+
+* 固定マクロ用Dijkstraを `(macro, start_state)` 単位で遅延キャッシュ。
+* Dijkstraの全状態distと親状態・親操作を保存し、目的位置ごとに経路を復元。
+* 固定マクロ45候補、macro_greedy、fixed_order_searchで共通キャッシュを利用。
+* 既存のコスト比較、遷移順、親更新、目的方向tie-break、操作列復元を維持。
+* 探索ロジック、候補セット、safe判定、Solver内部seed、stdout形式は変更なし。
+
+### キャッシュ設計
+
+* 方式: 開始状態ごとの遅延Dijkstraキャッシュ
+* バージョン: `lazy_start_state_v1`
+* キー:
+
+  * 固定マクロ識別値
+  * `start_state = position * 4 + direction`
+* 値:
+
+  * 全状態への `(output_cost, expanded_cost)`
+  * 親状態
+  * 親操作
+* ライフサイクル:
+
+  * 入力1ケース内のみ
+  * seed間共有なし
+
+### 追加 result JSON
+
+* `fixed_macro_cache_enabled`
+* `fixed_macro_cache_version`
+* `fixed_macro_cache_macro_count`
+* `fixed_macro_cache_dijkstra_run_count`
+* `fixed_macro_cache_hit_count`
+* `fixed_macro_cache_miss_count`
+* `fixed_macro_cache_start_state_count`
+* `fixed_macro_cache_path_query_count`
+* `fixed_macro_cache_reconstructed_path_count`
+* `fixed_macro_cache_fallback_count`
+* `fixed_macro_cache_total_state_count`
+* `fixed_macro_cache_peak_entries`
+
+### 完全一致確認
+
+* `cargo build --release` => OK
+* quick seedでpanicなし => OK
+* stdout提出形式 => OK
+* stderr JSON => OK
+* daily 150ケース完走 => OK
+* daily合計: 36,266
+* 変更前 `36,266` と一致 => 一致
+* seed別score一致: 150/150
+* macro_greedy_selected一致: 150/150
+* macro_greedy_best_macro一致: 150/150
+* candidate_macro_greedy_score一致: 150/150
+* fixed_order_search_selected一致: 150/150
+* fixed_order_search_gain一致: 150/150
+* expanded一致: 150/150
+* slack一致: 150/150
+* macro_greedyのP使用数一致: 150/150
+* completed: 150/150
+* `V == M`: 150/150
+* `A <= T`: 150/150
+* `expanded <= T`: 150/150
+* 最小slack: 61
+* 出力操作列一致: 人間によるoutファイル比較結果を記載
+
+### キャッシュ集計
+
+* path query合計: 622,860
+* Dijkstra実行合計: 238,862
+* cache hit合計: 383,998
+* cache miss合計: 238,862
+* cache hit率: 61.65%
+* unique start state合計: 238,862
+* reconstructed path合計: 622,860
+* fallback合計: 0
+* peak entries最大: 4,013
+* cache macro count平均/最大: 45.0 / 45
+
+### 実行時間比較
+
+| 指標              |    キャッシュ前 |    キャッシュ後 |
+| --------------- | --------: | --------: |
+| daily 合計        |    36,266 |    36,266 |
+| 50ケース換算         | 12,088.67 | 12,088.67 |
+| seed別score一致    |         - |   150/150 |
+| macro_greedy採用数 |        23 |        23 |
+| time 平均         |   2.1624s |   1.5790s |
+| time 最大         |   7.6918s |   3.8569s |
+| time 95%ile     |   4.8749s |   2.6795s |
+| 平均時間改善率         |         - |     27.0% |
+| 最大時間改善率         |         - |     49.9% |
+| 95%ile改善率       |         - |     45.0% |
+| Dijkstra実行回数    |       未計測 |   238,862 |
+| cache hit数      |         - |   383,998 |
+| cache miss数     |         - |   238,862 |
+| fallback数       |         - |         0 |
+
+### 整合確認
+
+* `hit + miss = path_query` => 383,998 + 238,862 = 622,860
+* `Dijkstra実行数 = miss数` => 238,862 = 238,862
+* `start_state_count = miss数` => 238,862 = 238,862
+* `fallback = 0` => 成立
+* `reconstructed_path_count = path_query` => 622,860 = 622,860
+
+### 考察
+
+* score、探索結果、展開長、安全性を維持したまま実行時間を大幅に改善できた。
+* 平均時間は約27%、最大時間は約50%、95%ileは約45%短縮した。
+* cache hit率は61.65%で、固定マクロDijkstraの重複実行が大きなボトルネックだったことを確認した。
+* 遅延キャッシュ方式は既存tie-breakと操作列復元を維持しやすく、安全な高速化として有効だった。
+* 一方、キャッシュ後もDijkstra実行は1 seed平均約1,592回、最大4,013回残っている。
+* 今後さらに探索量を増やす場合は、全開始状態前計算、目的位置ごとの逆向き最短路、向き4状態DP、差分評価を検討する。
+* このキャッシュを固定マクロ前提SA・大近傍・交互最適化の共通基盤として採用する。
+* 次はmacro_greedy順序を起点とした固定マクロ前提探索を追加し、貪欲初期解からの改善余地を確認する。
+
+
 ## 2026-06-06 TODO: 固定マクロ前提で初期タスク順序を生成する
 
 ### 変更内容
