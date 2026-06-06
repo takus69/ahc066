@@ -49,6 +49,9 @@ const ENABLE_FIXED_MACRO_ORDER_DP: bool = true;
 const FIXED_MACRO_ORDER_DP_VERSION: &str = "full_recompute_4dir_canonical_v1";
 const ENABLE_FIXED_MACRO_TRANSITION_MATRIX: bool = true;
 const FIXED_MACRO_TRANSITION_MATRIX_VERSION: &str = "lazy_flat_4x4_canonical_v1";
+const ENABLE_FIXED_MACRO_SWAP_DELTA: bool = true;
+const FIXED_MACRO_SWAP_DELTA_VERSION: &str = "prefix_recompute_suffix_v1";
+const FIXED_MACRO_SWAP_DELTA_VERIFY_INTERVAL: usize = 16;
 const MACRO_RESELECT_SOURCE: &str = "macro_greedy_search_best";
 const MACRO_GREEDY_SEARCH_ITER: usize = 20;
 const MACRO_GREEDY_SEARCH_VERSION: &str = "hc20_swap4_insert6_v1";
@@ -589,6 +592,17 @@ struct FixedMacroTransitionMatrixStats {
     build_path_query_count: usize,
 }
 
+#[derive(Clone, Debug, Default)]
+struct FixedMacroSwapDeltaStats {
+    eval_count: usize,
+    recomputed_task_count: usize,
+    full_task_count: usize,
+    match_count: usize,
+    mismatch_count: usize,
+    fallback_count: usize,
+    accept_count: usize,
+}
+
 struct Solver {
     rng: StdRng,
     start: Instant,
@@ -617,6 +631,7 @@ struct Solver {
     fixed_macro_order_dp_stats: RefCell<FixedMacroOrderDpStats>,
     fixed_macro_transition_matrices: RefCell<HashMap<u64, Rc<FixedMacroTransitionMatrix>>>,
     fixed_macro_transition_matrix_stats: RefCell<FixedMacroTransitionMatrixStats>,
+    fixed_macro_swap_delta_stats: RefCell<FixedMacroSwapDeltaStats>,
     multi_macro_analysis: MultiMacroAnalysis,
 }
 
@@ -658,6 +673,7 @@ impl Solver {
             fixed_macro_order_dp_stats: RefCell::new(FixedMacroOrderDpStats::default()),
             fixed_macro_transition_matrices: RefCell::new(HashMap::new()),
             fixed_macro_transition_matrix_stats: RefCell::new(FixedMacroTransitionMatrixStats::default()),
+            fixed_macro_swap_delta_stats: RefCell::new(FixedMacroSwapDeltaStats::default()),
             multi_macro_analysis: MultiMacroAnalysis::default(),
         }
     }
@@ -1982,7 +1998,7 @@ impl Solver {
     fn make_swap_insert_neighbor(
         rng: &mut StdRng,
         order: &[usize],
-    ) -> (Vec<usize>, bool) {
+    ) -> (Vec<usize>, bool, usize, usize) {
         let n = order.len();
         let mut next_order = order.to_vec();
         let is_swap = rng.gen_range(0..SA_SWAP_PROB_DEN) < SA_SWAP_PROB_NUM;
@@ -1997,7 +2013,7 @@ impl Solver {
             let value = next_order.remove(i);
             next_order.insert(j, value);
         }
-        (next_order, is_swap)
+        (next_order, is_swap, i, j)
     }
 
     fn analyze_fixed_order_search(&mut self, order: &[usize], graph: &[Vec<usize>]) -> Option<Vec<char>> {
@@ -2068,6 +2084,7 @@ impl Solver {
         let mut best_eval = self.evaluate_candidate(&best_candidate);
         let mut best_dp_eval = self.evaluate_fixed_macro_order_dp(&best_order, &transition_matrix);
         best_dp_eval = self.validate_fixed_macro_order_dp(best_dp_eval, best_eval);
+        let mut best_prefix = self.build_fixed_macro_order_prefix(&best_order, &transition_matrix);
         let mut improve_count = 0usize;
         let mut swap_try_count = 0usize;
         let mut insert_try_count = 0usize;
@@ -2105,7 +2122,7 @@ impl Solver {
         let n = best_order.len();
         if n >= 2 {
             for _ in 0..FIXED_ORDER_SEARCH_ITER {
-                let (next_order, is_swap) =
+                let (next_order, is_swap, swap_i, swap_j) =
                     Self::make_swap_insert_neighbor(&mut self.rng, &best_order);
                 if is_swap {
                     swap_try_count += 1;
@@ -2113,7 +2130,31 @@ impl Solver {
                     insert_try_count += 1;
                 }
 
-                let mut dp_eval = self.evaluate_fixed_macro_order_dp(&next_order, &transition_matrix);
+                let (mut dp_eval, mut candidate_prefix) = if is_swap && ENABLE_FIXED_MACRO_SWAP_DELTA {
+                    self.evaluate_fixed_macro_swap_delta(
+                        &next_order,
+                        swap_i.min(swap_j),
+                        &best_prefix,
+                        &transition_matrix,
+                    )
+                } else {
+                    (
+                        self.evaluate_fixed_macro_order_dp(&next_order, &transition_matrix),
+                        Vec::new(),
+                    )
+                };
+                if is_swap && ENABLE_FIXED_MACRO_SWAP_DELTA {
+                    let (verified_eval, fell_back) = self.verify_fixed_macro_swap_delta(
+                        &next_order,
+                        dp_eval,
+                        &transition_matrix,
+                    );
+                    dp_eval = verified_eval;
+                    if fell_back {
+                        candidate_prefix =
+                            self.build_fixed_macro_order_prefix(&next_order, &transition_matrix);
+                    }
+                }
                 if dp_eval.safe && dp_eval.output_cost < best_dp_eval.output_cost {
                     let candidate = self.build_fixed_macro_candidate(&next_order, macro_ops, graph);
                     let eval = self.evaluate_candidate(&candidate);
@@ -2128,6 +2169,7 @@ impl Solver {
                         swap_gain += gain;
                         swap_max_gain = swap_max_gain.max(gain);
                         last_improve_neighbor = "swap".to_string();
+                        self.fixed_macro_swap_delta_stats.borrow_mut().accept_count += 1;
                     } else {
                         insert_improve_count += 1;
                         insert_accept_count += 1;
@@ -2139,6 +2181,11 @@ impl Solver {
                     best_candidate = candidate;
                     best_eval = eval;
                     best_dp_eval = dp_eval;
+                    best_prefix = if is_swap && ENABLE_FIXED_MACRO_SWAP_DELTA {
+                        candidate_prefix
+                    } else {
+                        self.build_fixed_macro_order_prefix(&best_order, &transition_matrix)
+                    };
                     improve_count += 1;
                 }
             }
@@ -2340,10 +2387,12 @@ impl Solver {
             let mut current_dp_eval =
                 self.evaluate_fixed_macro_order_dp(&current_order, &transition_matrix);
             current_dp_eval = self.validate_fixed_macro_order_dp(current_dp_eval, current_eval);
+            let mut current_prefix =
+                self.build_fixed_macro_order_prefix(&current_order, &transition_matrix);
 
             if current_order.len() >= 2 {
                 for _ in 0..MACRO_GREEDY_SEARCH_ITER {
-                    let (next_order, is_swap) =
+                    let (next_order, is_swap, swap_i, swap_j) =
                         Self::make_swap_insert_neighbor(&mut search_rng, &current_order);
                     if is_swap {
                         swap_try_count += 1;
@@ -2351,8 +2400,31 @@ impl Solver {
                         insert_try_count += 1;
                     }
 
-                    let mut dp_eval =
-                        self.evaluate_fixed_macro_order_dp(&next_order, &transition_matrix);
+                    let (mut dp_eval, mut candidate_prefix) = if is_swap && ENABLE_FIXED_MACRO_SWAP_DELTA {
+                        self.evaluate_fixed_macro_swap_delta(
+                            &next_order,
+                            swap_i.min(swap_j),
+                            &current_prefix,
+                            &transition_matrix,
+                        )
+                    } else {
+                        (
+                            self.evaluate_fixed_macro_order_dp(&next_order, &transition_matrix),
+                            Vec::new(),
+                        )
+                    };
+                    if is_swap && ENABLE_FIXED_MACRO_SWAP_DELTA {
+                        let (verified_eval, fell_back) = self.verify_fixed_macro_swap_delta(
+                            &next_order,
+                            dp_eval,
+                            &transition_matrix,
+                        );
+                        dp_eval = verified_eval;
+                        if fell_back {
+                            candidate_prefix =
+                                self.build_fixed_macro_order_prefix(&next_order, &transition_matrix);
+                        }
+                    }
                     if dp_eval.safe && dp_eval.output_cost < current_dp_eval.output_cost {
                         let candidate =
                             self.build_fixed_macro_candidate(&next_order, seed.macro_ops, graph);
@@ -2366,6 +2438,7 @@ impl Solver {
                             swap_improve_count += 1;
                             swap_gain += gain;
                             swap_max_gain = swap_max_gain.max(gain);
+                            self.fixed_macro_swap_delta_stats.borrow_mut().accept_count += 1;
                         } else {
                             insert_improve_count += 1;
                             insert_gain += gain;
@@ -2375,6 +2448,11 @@ impl Solver {
                         current_candidate = candidate;
                         current_eval = eval;
                         current_dp_eval = dp_eval;
+                        current_prefix = if is_swap && ENABLE_FIXED_MACRO_SWAP_DELTA {
+                            candidate_prefix
+                        } else {
+                            self.build_fixed_macro_order_prefix(&current_order, &transition_matrix)
+                        };
                         total_improve_count += 1;
                     }
                 }
@@ -2735,6 +2813,102 @@ impl Solver {
         }
     }
 
+    fn fixed_macro_order_prefix_base(
+        &self,
+        matrix: &FixedMacroTransitionMatrix,
+    ) -> FixedMacroOrderDpEvaluation {
+        FixedMacroOrderDpEvaluation {
+            output_cost: matrix.macro_output_cost,
+            expanded_cost: matrix.macro_expanded_cost,
+            final_dir: RIGHT,
+            reachable: true,
+            safe: matrix.macro_output_cost <= self.input.t
+                && matrix.macro_expanded_cost <= self.input.t,
+        }
+    }
+
+    fn advance_fixed_macro_order_dp(
+        &self,
+        current: FixedMacroOrderDpEvaluation,
+        previous_task: Option<usize>,
+        task: usize,
+        matrix: &FixedMacroTransitionMatrix,
+    ) -> FixedMacroOrderDpEvaluation {
+        if !current.reachable {
+            return current;
+        }
+
+        let mut best_dir = 0usize;
+        let mut best = FixedMacroTransitionCost {
+            output_cost: usize::MAX,
+            expanded_cost: usize::MAX,
+            reachable: false,
+        };
+        for end_dir in 0..4 {
+            let cost = if let Some(from_task) = previous_task {
+                let index = FixedMacroTransitionMatrix::between_index(
+                    self.input.m,
+                    from_task,
+                    task,
+                    current.final_dir,
+                    end_dir,
+                );
+                matrix.between[index]
+            } else {
+                matrix.initial[FixedMacroTransitionMatrix::initial_index(task, end_dir)]
+            };
+            if cost.reachable
+                && (!best.reachable
+                    || (cost.output_cost, cost.expanded_cost)
+                        < (best.output_cost, best.expanded_cost))
+            {
+                best = cost;
+                best_dir = end_dir;
+            }
+        }
+        self.fixed_macro_transition_matrix_stats.borrow_mut().lookup_count += 4;
+
+        if !best.reachable
+            || current.output_cost > usize::MAX - best.output_cost
+            || current.expanded_cost > usize::MAX - best.expanded_cost
+        {
+            return FixedMacroOrderDpEvaluation {
+                final_dir: current.final_dir,
+                ..FixedMacroOrderDpEvaluation::default()
+            };
+        }
+
+        let output_cost = current.output_cost + best.output_cost;
+        let expanded_cost = current.expanded_cost + best.expanded_cost;
+        FixedMacroOrderDpEvaluation {
+            output_cost,
+            expanded_cost,
+            final_dir: best_dir,
+            reachable: true,
+            safe: output_cost <= self.input.t && expanded_cost <= self.input.t,
+        }
+    }
+
+    fn build_fixed_macro_order_prefix(
+        &self,
+        order: &[usize],
+        matrix: &FixedMacroTransitionMatrix,
+    ) -> Vec<FixedMacroOrderDpEvaluation> {
+        let mut prefix = Vec::with_capacity(order.len() + 1);
+        prefix.push(self.fixed_macro_order_prefix_base(matrix));
+        for index in 0..order.len() {
+            let previous_task = if index == 0 { None } else { Some(order[index - 1]) };
+            let next = self.advance_fixed_macro_order_dp(
+                prefix[index],
+                previous_task,
+                order[index],
+                matrix,
+            );
+            prefix.push(next);
+        }
+        prefix
+    }
+
     fn evaluate_fixed_macro_order_dp(
         &self,
         order: &[usize],
@@ -2746,64 +2920,67 @@ impl Solver {
             return FixedMacroOrderDpEvaluation::default();
         }
 
-        let mut output_cost = matrix.macro_output_cost;
-        let mut expanded_cost = matrix.macro_expanded_cost;
-        let mut final_dir = RIGHT;
-        let mut previous_task: Option<usize> = None;
-        let mut lookup_count = 0usize;
+        self.build_fixed_macro_order_prefix(order, matrix)
+            .last()
+            .copied()
+            .unwrap_or_default()
+    }
 
-        for &task in order {
-            let mut best_dir = 0usize;
-            let mut best = FixedMacroTransitionCost {
-                output_cost: usize::MAX,
-                expanded_cost: usize::MAX,
-                reachable: false,
+    fn evaluate_fixed_macro_swap_delta(
+        &self,
+        swapped_order: &[usize],
+        start: usize,
+        current_prefix: &[FixedMacroOrderDpEvaluation],
+        matrix: &FixedMacroTransitionMatrix,
+    ) -> (FixedMacroOrderDpEvaluation, Vec<FixedMacroOrderDpEvaluation>) {
+        let mut stats = self.fixed_macro_swap_delta_stats.borrow_mut();
+        stats.eval_count += 1;
+        stats.full_task_count += swapped_order.len();
+        stats.recomputed_task_count += swapped_order.len().saturating_sub(start);
+        drop(stats);
+
+        let mut prefix = Vec::with_capacity(swapped_order.len() + 1);
+        prefix.extend_from_slice(&current_prefix[..=start]);
+        for index in start..swapped_order.len() {
+            let previous_task = if index == 0 {
+                None
+            } else {
+                Some(swapped_order[index - 1])
             };
-            for end_dir in 0..4 {
-                let cost = if let Some(from_task) = previous_task {
-                    let index = FixedMacroTransitionMatrix::between_index(
-                        self.input.m,
-                        from_task,
-                        task,
-                        final_dir,
-                        end_dir,
-                    );
-                    matrix.between[index]
-                } else {
-                    matrix.initial[FixedMacroTransitionMatrix::initial_index(task, end_dir)]
-                };
-                lookup_count += 1;
-                if cost.reachable
-                    && (!best.reachable
-                        || (cost.output_cost, cost.expanded_cost)
-                            < (best.output_cost, best.expanded_cost))
-                {
-                    best = cost;
-                    best_dir = end_dir;
-                }
-            }
+            let next = self.advance_fixed_macro_order_dp(
+                prefix[index],
+                previous_task,
+                swapped_order[index],
+                matrix,
+            );
+            prefix.push(next);
+        }
+        let eval = prefix.last().copied().unwrap_or_default();
+        (eval, prefix)
+    }
 
-            if !best.reachable {
-                self.fixed_macro_transition_matrix_stats.borrow_mut().lookup_count += lookup_count;
-                return FixedMacroOrderDpEvaluation {
-                    final_dir,
-                    ..FixedMacroOrderDpEvaluation::default()
-                };
-            }
-            output_cost += best.output_cost;
-            expanded_cost += best.expanded_cost;
-            final_dir = best_dir;
-            previous_task = Some(task);
+    fn verify_fixed_macro_swap_delta(
+        &self,
+        order: &[usize],
+        delta_eval: FixedMacroOrderDpEvaluation,
+        matrix: &FixedMacroTransitionMatrix,
+    ) -> (FixedMacroOrderDpEvaluation, bool) {
+        let eval_count = self.fixed_macro_swap_delta_stats.borrow().eval_count;
+        let should_verify = FIXED_MACRO_SWAP_DELTA_VERIFY_INTERVAL > 0
+            && eval_count % FIXED_MACRO_SWAP_DELTA_VERIFY_INTERVAL == 0;
+        if !should_verify {
+            return (delta_eval, false);
         }
 
-        self.fixed_macro_transition_matrix_stats.borrow_mut().lookup_count += lookup_count;
-
-        FixedMacroOrderDpEvaluation {
-            output_cost,
-            expanded_cost,
-            final_dir,
-            reachable: true,
-            safe: output_cost <= self.input.t && expanded_cost <= self.input.t,
+        let full_eval = self.evaluate_fixed_macro_order_dp(order, matrix);
+        let mut stats = self.fixed_macro_swap_delta_stats.borrow_mut();
+        if delta_eval == full_eval {
+            stats.match_count += 1;
+            (delta_eval, false)
+        } else {
+            stats.mismatch_count += 1;
+            stats.fallback_count += 1;
+            (full_eval, true)
         }
     }
 
@@ -3528,6 +3705,7 @@ impl Solver {
         let fixed_macro_order_dp_stats = self.fixed_macro_order_dp_stats.borrow();
         let fixed_macro_transition_matrix_stats =
             self.fixed_macro_transition_matrix_stats.borrow();
+        let fixed_macro_swap_delta_stats = self.fixed_macro_swap_delta_stats.borrow();
         let fixed_macro_cache_macro_count = fixed_macro_cache.len();
         let fixed_macro_cache_start_state_count: usize =
             fixed_macro_cache.values().map(HashMap::len).sum();
@@ -3541,7 +3719,7 @@ impl Solver {
         };
 
         eprintln!(
-            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"sa_iter_limit":{},"local_search_pass_limit":{},"route_bias_selected":{},"fixed_macro_selected":{},"fixed_macro_selected_gain":{},"fixed_macro_selected_name":"{}","candidate_baseline_score":{},"candidate_fixed_macro_score":{},"candidate_baseline_completed":{},"candidate_fixed_macro_completed":{},"candidate_baseline_A":{},"candidate_fixed_macro_A":{},"candidate_baseline_expanded":{},"candidate_fixed_macro_expanded":{},"candidate_baseline_slack":{},"candidate_fixed_macro_slack":{},"candidate_current_score":{},"candidate_route_bias_score":{},"candidate_current_completed":{},"candidate_route_bias_completed":{},"fixed_macro_candidate_count":{},"fixed_macro_new_candidate_selected":{},"fixed_macro_selected_def_len":{},"fixed_macro_selected_use_count":{},"fixed_order_search_enabled":{},"fixed_order_search_selected":{},"fixed_order_search_score":{},"fixed_order_search_gain":{},"fixed_order_search_eval_macro":"{}","fixed_order_search_iter":{},"fixed_order_search_improve_count":{},"fixed_order_search_skipped":{},"fixed_order_search_skip_reason":"{}","fixed_order_search_condition_fixed_score":{},"fixed_order_search_condition_fixed_gain":{},"fixed_order_search_run_count_flag":{},"fixed_order_search_condition_passed":{},"fixed_order_search_gate_version":"{}","fixed_order_swap_try_count":{},"fixed_order_insert_try_count":{},"fixed_order_swap_improve_count":{},"fixed_order_insert_improve_count":{},"fixed_order_swap_accept_count":{},"fixed_order_insert_accept_count":{},"fixed_order_swap_gain":{},"fixed_order_insert_gain":{},"fixed_order_swap_max_gain":{},"fixed_order_insert_max_gain":{},"fixed_order_last_improve_neighbor":"{}","candidate_fixed_order_score":{},"candidate_fixed_order_completed":{},"candidate_fixed_order_A":{},"candidate_fixed_order_expanded":{},"candidate_fixed_order_slack":{},"macro_greedy_enabled":{},"macro_greedy_candidate_count":{},"macro_greedy_candidate_set_version":"{}","macro_greedy_selected":{},"macro_greedy_best_macro":"{}","macro_greedy_score":{},"macro_greedy_gain":{},"candidate_macro_greedy_score":{},"candidate_macro_greedy_completed":{},"candidate_macro_greedy_A":{},"candidate_macro_greedy_expanded":{},"candidate_macro_greedy_slack":{},"macro_greedy_order_diff_count":{},"macro_greedy_order_same_position_count":{},"macro_greedy_best_macro_use_count":{},"macro_greedy_best_macro_def_len":{},"macro_greedy_best_expanded":{},"macro_greedy_best_slack":{},"macro_greedy_search_enabled":{},"macro_greedy_search_version":"{}","macro_greedy_search_iter":{},"macro_greedy_search_selected":{},"macro_greedy_search_best_macro":"{}","macro_greedy_search_score":{},"macro_greedy_search_gain":{},"macro_greedy_search_improve_count":{},"candidate_macro_greedy_search_score":{},"candidate_macro_greedy_search_completed":{},"candidate_macro_greedy_search_A":{},"candidate_macro_greedy_search_expanded":{},"candidate_macro_greedy_search_slack":{},"macro_greedy_search_swap_try_count":{},"macro_greedy_search_insert_try_count":{},"macro_greedy_search_swap_improve_count":{},"macro_greedy_search_insert_improve_count":{},"macro_greedy_search_swap_gain":{},"macro_greedy_search_insert_gain":{},"macro_greedy_search_swap_max_gain":{},"macro_greedy_search_insert_max_gain":{},"macro_greedy_search_improved_macro_count":{},"macro_greedy_search_best_initial_score":{},"macro_greedy_search_best_final_score":{},"macro_greedy_search_best_order_diff_count":{},"macro_greedy_search_best_macro_use_count":{},"macro_reselect_enabled":{},"macro_reselect_source":"{}","macro_reselect_initial_macro":"{}","macro_reselect_best_macro":"{}","macro_reselect_macro_changed":{},"macro_reselect_score":{},"macro_reselect_gain":{},"macro_reselect_selected":{},"macro_reselect_candidate_count":{},"candidate_macro_reselect_score":{},"candidate_macro_reselect_completed":{},"candidate_macro_reselect_A":{},"candidate_macro_reselect_expanded":{},"candidate_macro_reselect_slack":{},"fixed_macro_order_dp_enabled":{},"fixed_macro_order_dp_version":"{}","fixed_macro_order_dp_eval_count":{},"fixed_macro_order_dp_match_count":{},"fixed_macro_order_dp_mismatch_count":{},"fixed_macro_order_dp_fallback_count":{},"fixed_macro_order_dp_transition_query_count":{},"fixed_macro_transition_matrix_enabled":{},"fixed_macro_transition_matrix_version":"{}","fixed_macro_transition_matrix_build_count":{},"fixed_macro_transition_matrix_reuse_count":{},"fixed_macro_transition_matrix_entry_count":{},"fixed_macro_transition_matrix_lookup_count":{},"fixed_macro_transition_matrix_build_path_query_count":{},"fixed_macro_cache_enabled":{},"fixed_macro_cache_version":"{}","fixed_macro_cache_macro_count":{},"fixed_macro_cache_dijkstra_run_count":{},"fixed_macro_cache_hit_count":{},"fixed_macro_cache_miss_count":{},"fixed_macro_cache_start_state_count":{},"fixed_macro_cache_path_query_count":{},"fixed_macro_cache_reconstructed_path_count":{},"fixed_macro_cache_fallback_count":{},"fixed_macro_cache_total_state_count":{},"fixed_macro_cache_peak_entries":{}}}"#,
+            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"sa_iter_limit":{},"local_search_pass_limit":{},"route_bias_selected":{},"fixed_macro_selected":{},"fixed_macro_selected_gain":{},"fixed_macro_selected_name":"{}","candidate_baseline_score":{},"candidate_fixed_macro_score":{},"candidate_baseline_completed":{},"candidate_fixed_macro_completed":{},"candidate_baseline_A":{},"candidate_fixed_macro_A":{},"candidate_baseline_expanded":{},"candidate_fixed_macro_expanded":{},"candidate_baseline_slack":{},"candidate_fixed_macro_slack":{},"candidate_current_score":{},"candidate_route_bias_score":{},"candidate_current_completed":{},"candidate_route_bias_completed":{},"fixed_macro_candidate_count":{},"fixed_macro_new_candidate_selected":{},"fixed_macro_selected_def_len":{},"fixed_macro_selected_use_count":{},"fixed_order_search_enabled":{},"fixed_order_search_selected":{},"fixed_order_search_score":{},"fixed_order_search_gain":{},"fixed_order_search_eval_macro":"{}","fixed_order_search_iter":{},"fixed_order_search_improve_count":{},"fixed_order_search_skipped":{},"fixed_order_search_skip_reason":"{}","fixed_order_search_condition_fixed_score":{},"fixed_order_search_condition_fixed_gain":{},"fixed_order_search_run_count_flag":{},"fixed_order_search_condition_passed":{},"fixed_order_search_gate_version":"{}","fixed_order_swap_try_count":{},"fixed_order_insert_try_count":{},"fixed_order_swap_improve_count":{},"fixed_order_insert_improve_count":{},"fixed_order_swap_accept_count":{},"fixed_order_insert_accept_count":{},"fixed_order_swap_gain":{},"fixed_order_insert_gain":{},"fixed_order_swap_max_gain":{},"fixed_order_insert_max_gain":{},"fixed_order_last_improve_neighbor":"{}","candidate_fixed_order_score":{},"candidate_fixed_order_completed":{},"candidate_fixed_order_A":{},"candidate_fixed_order_expanded":{},"candidate_fixed_order_slack":{},"macro_greedy_enabled":{},"macro_greedy_candidate_count":{},"macro_greedy_candidate_set_version":"{}","macro_greedy_selected":{},"macro_greedy_best_macro":"{}","macro_greedy_score":{},"macro_greedy_gain":{},"candidate_macro_greedy_score":{},"candidate_macro_greedy_completed":{},"candidate_macro_greedy_A":{},"candidate_macro_greedy_expanded":{},"candidate_macro_greedy_slack":{},"macro_greedy_order_diff_count":{},"macro_greedy_order_same_position_count":{},"macro_greedy_best_macro_use_count":{},"macro_greedy_best_macro_def_len":{},"macro_greedy_best_expanded":{},"macro_greedy_best_slack":{},"macro_greedy_search_enabled":{},"macro_greedy_search_version":"{}","macro_greedy_search_iter":{},"macro_greedy_search_selected":{},"macro_greedy_search_best_macro":"{}","macro_greedy_search_score":{},"macro_greedy_search_gain":{},"macro_greedy_search_improve_count":{},"candidate_macro_greedy_search_score":{},"candidate_macro_greedy_search_completed":{},"candidate_macro_greedy_search_A":{},"candidate_macro_greedy_search_expanded":{},"candidate_macro_greedy_search_slack":{},"macro_greedy_search_swap_try_count":{},"macro_greedy_search_insert_try_count":{},"macro_greedy_search_swap_improve_count":{},"macro_greedy_search_insert_improve_count":{},"macro_greedy_search_swap_gain":{},"macro_greedy_search_insert_gain":{},"macro_greedy_search_swap_max_gain":{},"macro_greedy_search_insert_max_gain":{},"macro_greedy_search_improved_macro_count":{},"macro_greedy_search_best_initial_score":{},"macro_greedy_search_best_final_score":{},"macro_greedy_search_best_order_diff_count":{},"macro_greedy_search_best_macro_use_count":{},"macro_reselect_enabled":{},"macro_reselect_source":"{}","macro_reselect_initial_macro":"{}","macro_reselect_best_macro":"{}","macro_reselect_macro_changed":{},"macro_reselect_score":{},"macro_reselect_gain":{},"macro_reselect_selected":{},"macro_reselect_candidate_count":{},"candidate_macro_reselect_score":{},"candidate_macro_reselect_completed":{},"candidate_macro_reselect_A":{},"candidate_macro_reselect_expanded":{},"candidate_macro_reselect_slack":{},"fixed_macro_order_dp_enabled":{},"fixed_macro_order_dp_version":"{}","fixed_macro_order_dp_eval_count":{},"fixed_macro_order_dp_match_count":{},"fixed_macro_order_dp_mismatch_count":{},"fixed_macro_order_dp_fallback_count":{},"fixed_macro_order_dp_transition_query_count":{},"fixed_macro_transition_matrix_enabled":{},"fixed_macro_transition_matrix_version":"{}","fixed_macro_transition_matrix_build_count":{},"fixed_macro_transition_matrix_reuse_count":{},"fixed_macro_transition_matrix_entry_count":{},"fixed_macro_transition_matrix_lookup_count":{},"fixed_macro_transition_matrix_build_path_query_count":{},"fixed_macro_swap_delta_enabled":{},"fixed_macro_swap_delta_version":"{}","fixed_macro_swap_delta_eval_count":{},"fixed_macro_swap_delta_recomputed_task_count":{},"fixed_macro_swap_delta_full_task_count":{},"fixed_macro_swap_delta_match_count":{},"fixed_macro_swap_delta_mismatch_count":{},"fixed_macro_swap_delta_fallback_count":{},"fixed_macro_swap_delta_accept_count":{},"fixed_macro_cache_enabled":{},"fixed_macro_cache_version":"{}","fixed_macro_cache_macro_count":{},"fixed_macro_cache_dijkstra_run_count":{},"fixed_macro_cache_hit_count":{},"fixed_macro_cache_miss_count":{},"fixed_macro_cache_start_state_count":{},"fixed_macro_cache_path_query_count":{},"fixed_macro_cache_reconstructed_path_count":{},"fixed_macro_cache_fallback_count":{},"fixed_macro_cache_total_state_count":{},"fixed_macro_cache_peak_entries":{}}}"#,
             score,
             completed_count,
             self.input.m,
@@ -3676,6 +3854,15 @@ impl Solver {
             fixed_macro_transition_matrix_stats.entry_count,
             fixed_macro_transition_matrix_stats.lookup_count,
             fixed_macro_transition_matrix_stats.build_path_query_count,
+            ENABLE_FIXED_MACRO_SWAP_DELTA,
+            FIXED_MACRO_SWAP_DELTA_VERSION,
+            fixed_macro_swap_delta_stats.eval_count,
+            fixed_macro_swap_delta_stats.recomputed_task_count,
+            fixed_macro_swap_delta_stats.full_task_count,
+            fixed_macro_swap_delta_stats.match_count,
+            fixed_macro_swap_delta_stats.mismatch_count,
+            fixed_macro_swap_delta_stats.fallback_count,
+            fixed_macro_swap_delta_stats.accept_count,
             ENABLE_FIXED_MACRO_PATH_CACHE,
             FIXED_MACRO_PATH_CACHE_VERSION,
             fixed_macro_cache_macro_count,

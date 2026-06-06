@@ -1,5 +1,132 @@
 # Log
 
+## 2026-06-06 TODO: 固定マクロ順序DPにswap差分評価を導入する
+
+### 変更内容
+
+* fixed_order_searchとmacro_greedy_searchのswap近傍にprefix差分評価を導入。
+* swap位置の小さい方より前のprefixを再利用し、変更開始位置から末尾だけ再計算。
+* insert近傍は従来の全再計算DPを維持。
+* swap受理時だけcurrent順序・評価・prefixを同時更新。
+* 16回に1回、差分評価と全再計算DPを比較。
+* mismatch時は全再計算評価とprefix再構築へフォールバック。
+* 既存の操作列再構成、safe判定、DP一致確認は維持。
+* 探索反復数、近傍生成、RNG系列、受理条件は変更なし。
+
+### swap差分評価設定
+
+* `fixed_macro_swap_delta_enabled = true`
+* version: `prefix_recompute_from_min_index_verify16_v1`
+* 適用対象:
+
+  * fixed_order_search
+  * macro_greedy_search
+* insert近傍:
+
+  * 従来の全再計算DP
+* 検証:
+
+  * 16回に1回、swap差分評価と全再計算DPを比較
+* mismatch時:
+
+  * 全再計算DPへフォールバック
+  * prefix DPを再構築
+
+### 追加 result JSON
+
+* `fixed_macro_swap_delta_enabled`
+* `fixed_macro_swap_delta_version`
+* `fixed_macro_swap_delta_eval_count`
+* `fixed_macro_swap_delta_recomputed_task_count`
+* `fixed_macro_swap_delta_full_task_count`
+* `fixed_macro_swap_delta_match_count`
+* `fixed_macro_swap_delta_mismatch_count`
+* `fixed_macro_swap_delta_fallback_count`
+* `fixed_macro_swap_delta_accept_count`
+
+### 確認結果
+
+* daily 150ケース完走: OK
+* daily合計: 36,187
+* 50ケース換算: 12,062.33
+* 平均: 241.25
+* 中央値: 209.5
+* 最大: 765
+* 最小: 60
+* completed: 150/150
+* `V == M`: 150/150
+* `A <= T`: 150/150
+* `expanded <= T`: 150/150
+* 最小slack: 61
+* score完全一致: 150/150
+* 出力操作列完全一致: 別途outファイル比較結果を記載
+* DP mismatch / fallback: 0 / 0
+* swap delta eval: 8,072
+* recomputed task: 93,492
+* full task: 133,144
+* 再計算削減率: 29.78%
+* swap delta match: 437
+* swap delta mismatch: 0
+* swap delta fallback: 0
+* swap delta accept: 450
+* time平均: 1.6106s
+* time最大: 4.5010s
+* time 95%ile: 3.0327s
+
+### 差分評価集計
+
+* 1 seedあたりswap delta eval 平均/最大: 53.81 / 72
+* 1 swap評価あたり再計算タスク数: 11.58
+* 1 swap評価あたり全再計算タスク数: 16.49
+* 削減タスク数合計: 39,652
+* DP全再計算評価回数:
+
+  * 変更前: 20,832
+  * 変更後: 13,197
+  * 削減: 7,635
+  * 削減率: 36.65%
+
+### 遷移行列・キャッシュ比較
+
+| 指標                 |   swap差分前 |   swap差分後 |      差分 |
+| ------------------ | --------: | --------: | ------: |
+| 行列build数           |       951 |       951 |       0 |
+| 行列reuse数           |        41 |        41 |       0 |
+| 行列entry数           | 4,921,292 | 4,921,292 |       0 |
+| 行列lookup数          | 1,375,332 | 1,352,260 | -23,072 |
+| 行列構築path query     | 1,292,335 | 1,292,335 |       0 |
+| 全path query        | 2,091,853 | 2,091,853 |       0 |
+| Dijkstra実行数        |   362,082 |   362,082 |       0 |
+| reconstructed path |   799,518 |   799,518 |       0 |
+
+### 実行時間比較
+
+| 指標          |   swap差分前 |   swap差分後 |      変化 |
+| ----------- | --------: | --------: | ------: |
+| daily合計     |    36,187 |    36,187 |    完全一致 |
+| 50ケース換算     | 12,062.33 | 12,062.33 |    完全一致 |
+| time平均      |   1.6096s |   1.6106s | 0.07%悪化 |
+| time最大      |   4.4188s |   4.5010s | 1.86%悪化 |
+| time 95%ile |   3.0395s |   3.0327s | 0.22%改善 |
+
+### 考察
+
+* score、探索結果、既存候補値は変更前と完全一致した。
+* swap差分評価のmismatchとfallbackはいずれも0であり、prefix差分評価の正しさを確認できた。
+* swap評価で再計算するタスク数は133,144から93,492へ減り、約29.8%削減できた。
+* 全再計算DPの実行回数も20,832から13,197へ約36.7%減少した。
+* 一方、遷移行列lookup数の削減は約1.7%に留まり、平均実行時間はほぼ変化しなかった。
+* 遷移行列構築、insert全再計算、prefix配列管理、サンプリング検証などのコストが残っている。
+* swap差分評価単体では明確な高速化にならなかったが、正しいprefix差分評価基盤を構築できた。
+* 次は試行数の多いinsert近傍にも差分評価を導入し、全再計算DPの割合をさらに下げるのがよい。
+
+### 次の判断
+
+* swap差分評価は維持する。
+* 次TODOは「固定マクロ順序DPにinsert差分評価を導入する」とする。
+* insert差分評価でも完全一致とmismatch 0を最優先する。
+* insertまで導入しても時間改善が出ない場合は、prefix配列コピー削減、検証頻度、遷移行列の構築範囲を再検討する。
+
 ## 2026-06-06 TODO: 固定マクロ・タスク間の4×4遷移行列を事前構築する
 
 ### 変更内容
