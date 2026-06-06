@@ -1,6 +1,6 @@
 use proconio::input;
 use rand::{rngs::StdRng, Rng, SeedableRng};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
 use std::rc::Rc;
@@ -62,9 +62,9 @@ const FIXED_MACRO_SEGMENT_RELOCATE_VERSION: &str = "len2_4_prefix_recompute_suff
 const FIXED_MACRO_SEGMENT_RELOCATE_MIN_LEN: usize = 2;
 const FIXED_MACRO_SEGMENT_RELOCATE_MAX_LEN: usize = 4;
 const FIXED_MACRO_SEGMENT_RELOCATE_VERIFY_INTERVAL: usize = 16;
-const FIXED_ORDER_NEIGHBOR_WEIGHT_SWAP: usize = 3;
+const FIXED_ORDER_NEIGHBOR_WEIGHT_SWAP: usize = 4;
 const FIXED_ORDER_NEIGHBOR_WEIGHT_INSERT: usize = 4;
-const FIXED_ORDER_NEIGHBOR_WEIGHT_SEGMENT_RELOCATE: usize = 3;
+const FIXED_ORDER_NEIGHBOR_WEIGHT_SEGMENT_RELOCATE: usize = 2;
 const FIXED_ORDER_NEIGHBOR_WEIGHT_TOTAL: usize = FIXED_ORDER_NEIGHBOR_WEIGHT_SWAP
     + FIXED_ORDER_NEIGHBOR_WEIGHT_INSERT
     + FIXED_ORDER_NEIGHBOR_WEIGHT_SEGMENT_RELOCATE;
@@ -686,6 +686,9 @@ struct Solver {
     fixed_macro_swap_delta_stats: RefCell<FixedMacroSwapDeltaStats>,
     fixed_macro_insert_delta_stats: RefCell<FixedMacroInsertDeltaStats>,
     fixed_macro_segment_relocate_stats: RefCell<FixedMacroSegmentRelocateStats>,
+    fixed_macro_swap_delta_eval_serial: Cell<usize>,
+    fixed_macro_insert_delta_eval_serial: Cell<usize>,
+    fixed_macro_segment_relocate_eval_serial: Cell<usize>,
     multi_macro_analysis: MultiMacroAnalysis,
 }
 
@@ -730,6 +733,9 @@ impl Solver {
             fixed_macro_swap_delta_stats: RefCell::new(FixedMacroSwapDeltaStats::default()),
             fixed_macro_insert_delta_stats: RefCell::new(FixedMacroInsertDeltaStats::default()),
             fixed_macro_segment_relocate_stats: RefCell::new(FixedMacroSegmentRelocateStats::default()),
+            fixed_macro_swap_delta_eval_serial: Cell::new(0),
+            fixed_macro_insert_delta_eval_serial: Cell::new(0),
+            fixed_macro_segment_relocate_eval_serial: Cell::new(0),
             multi_macro_analysis: MultiMacroAnalysis::default(),
         }
     }
@@ -2848,8 +2854,8 @@ impl Solver {
             self.fixed_macro_order_dp_stats
                 .borrow_mut()
                 .transition_query_count += 1;
-            self.fixed_macro_cache_stats.borrow_mut().path_query_count += 1;
         }
+        self.fixed_macro_cache_stats.borrow_mut().path_query_count += 1;
 
         let macro_key = Self::fixed_macro_cache_key(macro_ops);
         let start_state = start_pos * 4 + start_dir;
@@ -3154,13 +3160,13 @@ impl Solver {
         current_prefix: &[FixedMacroOrderDpEvaluation],
         matrix: &FixedMacroTransitionMatrix,
     ) -> (FixedMacroOrderDpEvaluation, Vec<FixedMacroOrderDpEvaluation>) {
-        if ENABLE_DETAILED_ANALYSIS_LOG || ENABLE_DELTA_SAMPLING_VERIFY {
+        let eval_serial = self.fixed_macro_swap_delta_eval_serial.get() + 1;
+        self.fixed_macro_swap_delta_eval_serial.set(eval_serial);
+        if ENABLE_DETAILED_ANALYSIS_LOG {
             let mut stats = self.fixed_macro_swap_delta_stats.borrow_mut();
             stats.eval_count += 1;
-            if ENABLE_DETAILED_ANALYSIS_LOG {
-                stats.full_task_count += swapped_order.len();
-                stats.recomputed_task_count += swapped_order.len().saturating_sub(start);
-            }
+            stats.full_task_count += swapped_order.len();
+            stats.recomputed_task_count += swapped_order.len().saturating_sub(start);
         }
 
         let mut prefix = Vec::with_capacity(swapped_order.len() + 1);
@@ -3189,10 +3195,10 @@ impl Solver {
         delta_eval: FixedMacroOrderDpEvaluation,
         matrix: &FixedMacroTransitionMatrix,
     ) -> (FixedMacroOrderDpEvaluation, bool) {
-        let eval_count = self.fixed_macro_swap_delta_stats.borrow().eval_count;
+        let eval_serial = self.fixed_macro_swap_delta_eval_serial.get();
         let should_verify = ENABLE_DELTA_SAMPLING_VERIFY
             && FIXED_MACRO_SWAP_DELTA_VERIFY_INTERVAL > 0
-            && eval_count % FIXED_MACRO_SWAP_DELTA_VERIFY_INTERVAL == 0;
+            && eval_serial % FIXED_MACRO_SWAP_DELTA_VERIFY_INTERVAL == 0;
         if !should_verify {
             return (delta_eval, false);
         }
@@ -3216,13 +3222,13 @@ impl Solver {
         current_prefix: &[FixedMacroOrderDpEvaluation],
         matrix: &FixedMacroTransitionMatrix,
     ) -> (FixedMacroOrderDpEvaluation, Vec<FixedMacroOrderDpEvaluation>) {
-        if ENABLE_DETAILED_ANALYSIS_LOG || ENABLE_DELTA_SAMPLING_VERIFY {
+        let eval_serial = self.fixed_macro_segment_relocate_eval_serial.get() + 1;
+        self.fixed_macro_segment_relocate_eval_serial.set(eval_serial);
+        if ENABLE_DETAILED_ANALYSIS_LOG {
             let mut stats = self.fixed_macro_segment_relocate_stats.borrow_mut();
             stats.eval_count += 1;
-            if ENABLE_DETAILED_ANALYSIS_LOG {
-                stats.full_task_count += relocated_order.len();
-                stats.recomputed_task_count += relocated_order.len().saturating_sub(start);
-            }
+            stats.full_task_count += relocated_order.len();
+            stats.recomputed_task_count += relocated_order.len().saturating_sub(start);
         }
 
         let mut prefix = Vec::with_capacity(relocated_order.len() + 1);
@@ -3244,10 +3250,10 @@ impl Solver {
         delta_eval: FixedMacroOrderDpEvaluation,
         matrix: &FixedMacroTransitionMatrix,
     ) -> (FixedMacroOrderDpEvaluation, bool) {
-        let eval_count = self.fixed_macro_segment_relocate_stats.borrow().eval_count;
+        let eval_serial = self.fixed_macro_segment_relocate_eval_serial.get();
         let should_verify = ENABLE_DELTA_SAMPLING_VERIFY
             && FIXED_MACRO_SEGMENT_RELOCATE_VERIFY_INTERVAL > 0
-            && eval_count % FIXED_MACRO_SEGMENT_RELOCATE_VERIFY_INTERVAL == 0;
+            && eval_serial % FIXED_MACRO_SEGMENT_RELOCATE_VERIFY_INTERVAL == 0;
         if !should_verify {
             return (delta_eval, false);
         }
@@ -3271,13 +3277,13 @@ impl Solver {
         current_prefix: &[FixedMacroOrderDpEvaluation],
         matrix: &FixedMacroTransitionMatrix,
     ) -> (FixedMacroOrderDpEvaluation, Vec<FixedMacroOrderDpEvaluation>) {
-        if ENABLE_DETAILED_ANALYSIS_LOG || ENABLE_DELTA_SAMPLING_VERIFY {
+        let eval_serial = self.fixed_macro_insert_delta_eval_serial.get() + 1;
+        self.fixed_macro_insert_delta_eval_serial.set(eval_serial);
+        if ENABLE_DETAILED_ANALYSIS_LOG {
             let mut stats = self.fixed_macro_insert_delta_stats.borrow_mut();
             stats.eval_count += 1;
-            if ENABLE_DETAILED_ANALYSIS_LOG {
-                stats.full_task_count += inserted_order.len();
-                stats.recomputed_task_count += inserted_order.len().saturating_sub(start);
-            }
+            stats.full_task_count += inserted_order.len();
+            stats.recomputed_task_count += inserted_order.len().saturating_sub(start);
         }
 
         let mut prefix = Vec::with_capacity(inserted_order.len() + 1);
@@ -3306,10 +3312,10 @@ impl Solver {
         delta_eval: FixedMacroOrderDpEvaluation,
         matrix: &FixedMacroTransitionMatrix,
     ) -> (FixedMacroOrderDpEvaluation, bool) {
-        let eval_count = self.fixed_macro_insert_delta_stats.borrow().eval_count;
+        let eval_serial = self.fixed_macro_insert_delta_eval_serial.get();
         let should_verify = ENABLE_DELTA_SAMPLING_VERIFY
             && FIXED_MACRO_INSERT_DELTA_VERIFY_INTERVAL > 0
-            && eval_count % FIXED_MACRO_INSERT_DELTA_VERIFY_INTERVAL == 0;
+            && eval_serial % FIXED_MACRO_INSERT_DELTA_VERIFY_INTERVAL == 0;
         if !should_verify {
             return (delta_eval, false);
         }
@@ -4047,21 +4053,9 @@ impl Solver {
         let fixed_macro_order_dp_stats = self.fixed_macro_order_dp_stats.borrow();
         let fixed_macro_transition_matrix_stats =
             self.fixed_macro_transition_matrix_stats.borrow();
-        let fixed_macro_swap_delta_stats = if ENABLE_DETAILED_ANALYSIS_LOG || ENABLE_DELTA_SAMPLING_VERIFY {
-            self.fixed_macro_swap_delta_stats.borrow().clone()
-        } else {
-            FixedMacroSwapDeltaStats::default()
-        };
-        let fixed_macro_insert_delta_stats = if ENABLE_DETAILED_ANALYSIS_LOG || ENABLE_DELTA_SAMPLING_VERIFY {
-            self.fixed_macro_insert_delta_stats.borrow().clone()
-        } else {
-            FixedMacroInsertDeltaStats::default()
-        };
-        let fixed_macro_segment_relocate_stats = if ENABLE_DETAILED_ANALYSIS_LOG || ENABLE_DELTA_SAMPLING_VERIFY {
-            self.fixed_macro_segment_relocate_stats.borrow().clone()
-        } else {
-            FixedMacroSegmentRelocateStats::default()
-        };
+        let fixed_macro_swap_delta_stats = self.fixed_macro_swap_delta_stats.borrow();
+        let fixed_macro_insert_delta_stats = self.fixed_macro_insert_delta_stats.borrow();
+        let fixed_macro_segment_relocate_stats = self.fixed_macro_segment_relocate_stats.borrow();
         let fixed_macro_cache_macro_count = fixed_macro_cache.len();
         let fixed_macro_cache_start_state_count: usize =
             fixed_macro_cache.values().map(HashMap::len).sum();
