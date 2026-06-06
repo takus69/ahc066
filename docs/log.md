@@ -1,5 +1,164 @@
 # Log
 
+## 2026-06-06 TODO: 固定マクロ前提探索にsegment relocate近傍を導入する
+
+### 変更内容
+
+* fixed_order_searchとmacro_greedy_searchにsegment relocate近傍を追加。
+* 連続区間長を2〜4に限定。
+* 区間削除後の配列に対して挿入位置を選択。
+* 近傍比率をswap : insert : segment relocate = 3 : 4 : 3へ変更。
+* 総探索反復数は維持。
+* 候補順序とcurrent順序の最初の差分位置からprefix DPを再計算。
+* 16回に1回、差分評価と全再計算DPを比較。
+* mismatch時は全再計算DPとprefix再構築へフォールバック。
+* 改善時のみ受理し、既存の再構成・safe判定・一致確認を維持。
+
+### segment relocate設定
+
+* 区間長: 2〜4
+* 近傍比率:
+
+  * swap: 30%
+  * insert: 40%
+  * segment relocate: 30%
+* 総探索反復数: 変更なし
+* 受理条件: 厳密改善時のみ
+* 適用対象:
+
+  * fixed_order_search
+  * macro_greedy_search
+* 差分評価:
+
+  * current順序と候補順序の最初の相違位置から再計算
+* 検証:
+
+  * 16回に1回、全再計算DPと比較
+
+### 追加 result JSON
+
+* `fixed_macro_segment_relocate_enabled`
+* `fixed_macro_segment_relocate_version`
+* `fixed_macro_segment_relocate_min_len`
+* `fixed_macro_segment_relocate_max_len`
+* `fixed_macro_segment_relocate_try_count`
+* `fixed_macro_segment_relocate_improve_count`
+* `fixed_macro_segment_relocate_accept_count`
+* `fixed_macro_segment_relocate_gain`
+* `fixed_macro_segment_relocate_max_gain`
+* `fixed_macro_segment_relocate_eval_count`
+* `fixed_macro_segment_relocate_recomputed_task_count`
+* `fixed_macro_segment_relocate_full_task_count`
+* `fixed_macro_segment_relocate_match_count`
+* `fixed_macro_segment_relocate_mismatch_count`
+* `fixed_macro_segment_relocate_fallback_count`
+* 区間長2・3・4別try / improve / gain
+
+### 確認結果
+
+* daily 150ケース完走: OK
+* daily合計: 36,192
+* 50ケース換算: 12,064.00
+* 平均: 241.28
+* 中央値: 209.5
+* 最大: 774
+* 最小: 60
+* completed: 150/150
+* `V == M`: 150/150
+* `A <= T`: 150/150
+* `expanded <= T`: 150/150
+* 最小slack: 61
+* segment try: 6,008
+* segment improve: 723
+* segment accept: 369
+* segment gain合計: 1,041
+* segment最大1回gain: 16
+* mismatch / fallback: 0 / 0
+* time平均 / 最大 / 95%ile:
+
+  * 1.6051s / 4.4558s / 3.0762s
+
+### 前版とのscore比較
+
+* 変更前daily: 36,187
+* 変更後daily: 36,192
+* 差分: +5
+* 改善seed: 28/150
+* 同値seed: 97/150
+* 悪化seed: 25/150
+* 最大改善: 5
+* 最大悪化: 9
+
+### segment relocate集計
+
+* improve / try: 12.03%
+* accept / try: 6.14%
+* gain / try: 0.1733
+* gain / accept: 2.82
+* 差分評価再計算タスク: 72,885
+* 全再計算相当タスク: 99,420
+* 再計算削減率: 26.69%
+* サンプリングmatch: 310
+* mismatch: 0
+* fallback: 0
+
+### 区間長別結果
+
+| 長さ |   try | improve | gain | improve / try | gain / try |
+| -: | ----: | ------: | ---: | ------------: | ---------: |
+|  2 | 1,857 |     220 |  306 |        11.85% |     0.1648 |
+|  3 | 2,117 |     269 |  362 |        12.71% |     0.1710 |
+|  4 | 2,034 |     234 |  373 |        11.50% |     0.1834 |
+
+### 既存近傍の試行数変化
+
+| 近傍                         |    変更前 |   変更後 |
+| -------------------------- | -----: | ----: |
+| fixed_order swap           |    757 |   591 |
+| fixed_order insert         |  1,123 |   686 |
+| macro_greedy_search swap   |  7,315 | 5,695 |
+| macro_greedy_search insert | 10,645 | 6,860 |
+
+### 既存近傍のgain変化
+
+| 近傍                         |   変更前 |   変更後 |      差 |
+| -------------------------- | ----: | ----: | -----: |
+| fixed_order swap           |    51 |    20 |    -31 |
+| fixed_order insert         |    58 |    43 |    -15 |
+| macro_greedy_search swap   | 1,517 | 1,012 |   -505 |
+| macro_greedy_search insert | 1,923 | 1,340 |   -583 |
+| segment relocate           |     - | 1,041 | +1,041 |
+
+### 候補別比較
+
+| 候補                            |  変更前合計 |  変更後合計 |   差 |
+| ----------------------------- | -----: | -----: | --: |
+| candidate_fixed_order         | 36,405 | 36,412 |  +7 |
+| candidate_macro_greedy_search | 37,524 | 37,522 |  -2 |
+| candidate_macro_reselect      | 37,331 | 37,303 | -28 |
+| 最終score                       | 36,187 | 36,192 |  +5 |
+
+### 考察
+
+* segment relocateは6,008回中723回でDP上の改善を検出し、正式受理369回、gain合計1,041となった。
+* 最大1回gainは16であり、swap / insertでは得にくい大きな構造変更を実現できている。
+* 区間長2〜4のすべてで改善があり、現時点では区間長を削減する根拠はない。
+* 区間長3は改善頻度、区間長4はgain / tryが最も高かった。
+* mismatchとfallbackは0で、segment relocate差分評価は正しく動作した。
+* 一方、総反復数を維持したままsegmentへ30%割り当てたため、既存swap / insertの試行数とgainが大きく減少した。
+* segment gain 1,041に対し、既存近傍gainの減少は合計1,134であり、現在の30%配分では既存近傍の機会損失を回収できなかった。
+* dailyは36,187から36,192へ5悪化した。改善28 seed、悪化25 seedであり、異なる探索領域には入っているが全体としてはわずかにマイナスだった。
+* macro_reselect候補は合計28改善しており、segment relocateで得た順序は別マクロへの再選択と相性がよい可能性がある。
+* segment relocate自体は有望なため撤退せず、比率を30%から20%へ下げて再比較するのがよい。
+
+### 次の判断
+
+* segment relocate近傍は維持する。
+* 次TODOは近傍比率を`swap : insert : segment relocate = 4 : 4 : 2`へ変更する。
+* 総探索反復数と区間長2〜4は維持する。
+* 比率調整後にdailyが改善すれば、新比率を採用する。
+* 改善しない場合はsegment relocateをmacro_greedy_searchだけへ限定する案、または悪化許容SAへ進む案を検討する。
+
 ## 2026-06-06 TODO: 固定マクロ順序DPにinsert差分評価を導入する
 
 ### 変更内容
