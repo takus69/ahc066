@@ -51,6 +51,7 @@ const ENABLE_FIXED_MACRO_TRANSITION_MATRIX: bool = true;
 const FIXED_MACRO_TRANSITION_MATRIX_VERSION: &str = "lazy_flat_4x4_canonical_v1";
 const ENABLE_DELTA_SAMPLING_VERIFY: bool = false;
 const ENABLE_DETAILED_ANALYSIS_LOG: bool = false;
+const ENABLE_STAGE_TIMING_LOG: bool = true;
 const ENABLE_FIXED_MACRO_SWAP_DELTA: bool = true;
 const FIXED_MACRO_SWAP_DELTA_VERSION: &str = "prefix_recompute_suffix_v1";
 const FIXED_MACRO_SWAP_DELTA_VERIFY_INTERVAL: usize = 16;
@@ -637,6 +638,25 @@ struct FixedMacroInsertDeltaStats {
     accept_count: usize,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct StageTimingStats {
+    total_us: u64,
+    precompute_us: u64,
+    a_order_search_us: u64,
+    a_normal_candidate_us: u64,
+    a_route_bias_us: u64,
+    b_fixed_macro_45_us: u64,
+    b_fixed_order_search_us: u64,
+    c_macro_greedy_build_us: u64,
+    c_transition_matrix_us: u64,
+    c_macro_greedy_search_us: u64,
+    c_macro_reselect_us: u64,
+    fixed_macro_dijkstra_us: u64,
+    fixed_macro_path_reconstruct_us: u64,
+    transition_matrix_build_us: u64,
+    final_select_us: u64,
+}
+
 #[derive(Clone, Debug, Default)]
 struct FixedMacroSegmentRelocateStats {
     try_count: usize,
@@ -689,6 +709,7 @@ struct Solver {
     fixed_macro_swap_delta_eval_serial: Cell<usize>,
     fixed_macro_insert_delta_eval_serial: Cell<usize>,
     fixed_macro_segment_relocate_eval_serial: Cell<usize>,
+    stage_timing_stats: RefCell<StageTimingStats>,
     multi_macro_analysis: MultiMacroAnalysis,
 }
 
@@ -736,15 +757,24 @@ impl Solver {
             fixed_macro_swap_delta_eval_serial: Cell::new(0),
             fixed_macro_insert_delta_eval_serial: Cell::new(0),
             fixed_macro_segment_relocate_eval_serial: Cell::new(0),
+            stage_timing_stats: RefCell::new(StageTimingStats::default()),
             multi_macro_analysis: MultiMacroAnalysis::default(),
         }
     }
 
     fn solve(&mut self) {
+        let solve_start = Instant::now();
+
+        let stage_start = Instant::now();
         let graph = self.build_graph();
         let parents = self.build_all_parents(&graph);
         let distances = self.build_all_distances(&graph);
+        if ENABLE_STAGE_TIMING_LOG {
+            self.stage_timing_stats.borrow_mut().precompute_us +=
+                stage_start.elapsed().as_micros() as u64;
+        }
 
+        let stage_start = Instant::now();
         let mut order = self.build_greedy_order(&parents);
         let initial_cost = self.order_cost(&order, &parents);
         self.local_search_stats = LocalSearchStats {
@@ -771,13 +801,30 @@ impl Solver {
             order = annealed_order;
             self.simulated_annealing_stats = stats;
         }
+        if ENABLE_STAGE_TIMING_LOG {
+            self.stage_timing_stats.borrow_mut().a_order_search_us +=
+                stage_start.elapsed().as_micros() as u64;
+        }
 
+        let stage_start = Instant::now();
         self.answer = self.build_answer_from_order(&order, &parents);
         let basic_answer = self.answer.clone();
+        if ENABLE_STAGE_TIMING_LOG {
+            self.stage_timing_stats.borrow_mut().a_normal_candidate_us +=
+                stage_start.elapsed().as_micros() as u64;
+        }
+
+        let stage_start = Instant::now();
         let route_bias_answer = self.build_answer_from_order_route_bias(&order, &distances, &graph);
+        if ENABLE_STAGE_TIMING_LOG {
+            self.stage_timing_stats.borrow_mut().a_route_bias_us +=
+                stage_start.elapsed().as_micros() as u64;
+        }
+
         if ENABLE_EXTRA_ANALYSIS {
             self.analyze_multi_macro_candidates(&basic_answer);
         }
+        let stage_start = Instant::now();
         self.apply_best_macro_if_safe();
         if ENABLE_EXTRA_ANALYSIS {
             self.analyze_macro2_candidates();
@@ -786,22 +833,67 @@ impl Solver {
             self.analyze_r_only_candidates(&basic_answer);
         }
         let current_candidate = self.answer.clone();
+        if ENABLE_STAGE_TIMING_LOG {
+            self.stage_timing_stats.borrow_mut().a_normal_candidate_us +=
+                stage_start.elapsed().as_micros() as u64;
+        }
+
+        let stage_start = Instant::now();
         let route_bias_candidate = self.analyze_route_bias_candidates(&route_bias_answer);
         self.select_best_candidate(current_candidate, route_bias_candidate);
         let baseline_candidate = self.answer.clone();
+        if ENABLE_STAGE_TIMING_LOG {
+            self.stage_timing_stats.borrow_mut().a_route_bias_us +=
+                stage_start.elapsed().as_micros() as u64;
+        }
+
+        let stage_start = Instant::now();
         let fixed_macro_candidate = self.analyze_fixed_macro_candidates(&order, &graph);
+        if ENABLE_STAGE_TIMING_LOG {
+            self.stage_timing_stats.borrow_mut().b_fixed_macro_45_us +=
+                stage_start.elapsed().as_micros() as u64;
+        }
+
+        let stage_start = Instant::now();
         let fixed_order_candidate = self.analyze_fixed_order_search(&order, &graph);
+        if ENABLE_STAGE_TIMING_LOG {
+            self.stage_timing_stats.borrow_mut().b_fixed_order_search_us +=
+                stage_start.elapsed().as_micros() as u64;
+        }
+
+        let transition_before_c = self.stage_timing_stats.borrow().transition_matrix_build_us;
+        let stage_start = Instant::now();
         let (macro_greedy_candidate, macro_greedy_seeds) =
             self.analyze_macro_greedy_candidates(&order, &graph);
+        if ENABLE_STAGE_TIMING_LOG {
+            self.stage_timing_stats.borrow_mut().c_macro_greedy_build_us +=
+                stage_start.elapsed().as_micros() as u64;
+        }
+
+        let stage_start = Instant::now();
         let macro_greedy_search_result =
             self.analyze_macro_greedy_search(&macro_greedy_seeds, &graph);
+        if ENABLE_STAGE_TIMING_LOG {
+            let mut timing = self.stage_timing_stats.borrow_mut();
+            timing.c_macro_greedy_search_us += stage_start.elapsed().as_micros() as u64;
+            timing.c_transition_matrix_us +=
+                timing.transition_matrix_build_us.saturating_sub(transition_before_c);
+        }
+
+        let stage_start = Instant::now();
         let macro_reselect_candidate = self.analyze_macro_reselect(
             macro_greedy_search_result.as_ref(),
             &graph,
         );
+        if ENABLE_STAGE_TIMING_LOG {
+            self.stage_timing_stats.borrow_mut().c_macro_reselect_us +=
+                stage_start.elapsed().as_micros() as u64;
+        }
         let macro_greedy_search_candidate = macro_greedy_search_result
             .as_ref()
             .map(|result| result.candidate.clone());
+
+        let stage_start = Instant::now();
         self.select_best_fixed_macro_candidate(
             baseline_candidate,
             fixed_macro_candidate,
@@ -810,6 +902,11 @@ impl Solver {
             macro_greedy_search_candidate,
             macro_reselect_candidate,
         );
+        if ENABLE_STAGE_TIMING_LOG {
+            let mut timing = self.stage_timing_stats.borrow_mut();
+            timing.final_select_us += stage_start.elapsed().as_micros() as u64;
+            timing.total_us = solve_start.elapsed().as_micros() as u64;
+        }
     }
 
     fn build_greedy_order(&self, parents: &[Vec<Option<usize>>]) -> Vec<usize> {
@@ -2923,6 +3020,7 @@ impl Solver {
         macro_ops: &[char],
         graph: &[Vec<usize>],
     ) -> FixedMacroTransitionMatrix {
+        let timing_start = Instant::now();
         let m = self.input.m;
         let unreachable = FixedMacroTransitionCost {
             output_cost: usize::MAX,
@@ -2996,12 +3094,17 @@ impl Solver {
             }
         }
 
-        FixedMacroTransitionMatrix {
+        let matrix = FixedMacroTransitionMatrix {
             macro_output_cost: macro_ops.len() + 2,
             macro_expanded_cost: macro_ops.len(),
             initial,
             between,
+        };
+        if ENABLE_STAGE_TIMING_LOG {
+            self.stage_timing_stats.borrow_mut().transition_matrix_build_us +=
+                timing_start.elapsed().as_micros() as u64;
         }
+        matrix
     }
 
     fn best_fixed_macro_end_dir(costs: &[(usize, usize); 4]) -> usize {
@@ -3490,6 +3593,7 @@ impl Solver {
         macro_ops: &[char],
         graph: &[Vec<usize>],
     ) -> FixedMacroDijkstraResult {
+        let timing_start = Instant::now();
         let cell_count = self.input.n * self.input.n;
         let state_count = cell_count * 4;
         let start_state = start_pos * 4 + start_dir;
@@ -3528,7 +3632,12 @@ impl Solver {
             }
         }
 
-        FixedMacroDijkstraResult { dist, prev }
+        let result = FixedMacroDijkstraResult { dist, prev };
+        if ENABLE_STAGE_TIMING_LOG {
+            self.stage_timing_stats.borrow_mut().fixed_macro_dijkstra_us +=
+                timing_start.elapsed().as_micros() as u64;
+        }
+        result
     }
 
     fn reconstruct_fixed_macro_path(
@@ -3538,6 +3647,7 @@ impl Solver {
         target: usize,
         result: &FixedMacroDijkstraResult,
     ) -> (Vec<char>, usize, usize) {
+        let timing_start = Instant::now();
         let start_state = start_pos * 4 + start_dir;
         let mut best_state = target * 4;
         for dir in 1..4 {
@@ -3556,7 +3666,12 @@ impl Solver {
         }
         ops.reverse();
 
-        (ops, target, best_state % 4)
+        let path = (ops, target, best_state % 4);
+        if ENABLE_STAGE_TIMING_LOG {
+            self.stage_timing_stats.borrow_mut().fixed_macro_path_reconstruct_us +=
+                timing_start.elapsed().as_micros() as u64;
+        }
+        path
     }
 
     fn apply_fixed_macro_to_state(
@@ -4056,6 +4171,16 @@ impl Solver {
         let fixed_macro_swap_delta_stats = self.fixed_macro_swap_delta_stats.borrow();
         let fixed_macro_insert_delta_stats = self.fixed_macro_insert_delta_stats.borrow();
         let fixed_macro_segment_relocate_stats = self.fixed_macro_segment_relocate_stats.borrow();
+        let stage_timing = self.stage_timing_stats.borrow();
+        let time_a_total_us = stage_timing.a_order_search_us
+            + stage_timing.a_normal_candidate_us
+            + stage_timing.a_route_bias_us;
+        let time_b_total_us =
+            stage_timing.b_fixed_macro_45_us + stage_timing.b_fixed_order_search_us;
+        // c_transition_matrix_us is a diagnostic subset of C build/search stage times.
+        let time_c_total_us = stage_timing.c_macro_greedy_build_us
+            + stage_timing.c_macro_greedy_search_us
+            + stage_timing.c_macro_reselect_us;
         let fixed_macro_cache_macro_count = fixed_macro_cache.len();
         let fixed_macro_cache_start_state_count: usize =
             fixed_macro_cache.values().map(HashMap::len).sum();
@@ -4069,7 +4194,7 @@ impl Solver {
         };
 
         eprintln!(
-            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"sa_iter_limit":{},"local_search_pass_limit":{},"route_bias_selected":{},"fixed_macro_selected":{},"fixed_macro_selected_gain":{},"fixed_macro_selected_name":"{}","candidate_baseline_score":{},"candidate_fixed_macro_score":{},"candidate_baseline_completed":{},"candidate_fixed_macro_completed":{},"candidate_baseline_A":{},"candidate_fixed_macro_A":{},"candidate_baseline_expanded":{},"candidate_fixed_macro_expanded":{},"candidate_baseline_slack":{},"candidate_fixed_macro_slack":{},"candidate_current_score":{},"candidate_route_bias_score":{},"candidate_current_completed":{},"candidate_route_bias_completed":{},"fixed_macro_candidate_count":{},"fixed_macro_new_candidate_selected":{},"fixed_macro_selected_def_len":{},"fixed_macro_selected_use_count":{},"fixed_order_search_enabled":{},"fixed_order_search_selected":{},"fixed_order_search_score":{},"fixed_order_search_gain":{},"fixed_order_search_eval_macro":"{}","fixed_order_search_iter":{},"fixed_order_search_improve_count":{},"fixed_order_search_skipped":{},"fixed_order_search_skip_reason":"{}","fixed_order_search_condition_fixed_score":{},"fixed_order_search_condition_fixed_gain":{},"fixed_order_search_run_count_flag":{},"fixed_order_search_condition_passed":{},"fixed_order_search_gate_version":"{}","fixed_order_swap_try_count":{},"fixed_order_insert_try_count":{},"fixed_order_swap_improve_count":{},"fixed_order_insert_improve_count":{},"fixed_order_swap_accept_count":{},"fixed_order_insert_accept_count":{},"fixed_order_swap_gain":{},"fixed_order_insert_gain":{},"fixed_order_swap_max_gain":{},"fixed_order_insert_max_gain":{},"fixed_order_last_improve_neighbor":"{}","candidate_fixed_order_score":{},"candidate_fixed_order_completed":{},"candidate_fixed_order_A":{},"candidate_fixed_order_expanded":{},"candidate_fixed_order_slack":{},"macro_greedy_enabled":{},"macro_greedy_candidate_count":{},"macro_greedy_candidate_set_version":"{}","macro_greedy_selected":{},"macro_greedy_best_macro":"{}","macro_greedy_score":{},"macro_greedy_gain":{},"candidate_macro_greedy_score":{},"candidate_macro_greedy_completed":{},"candidate_macro_greedy_A":{},"candidate_macro_greedy_expanded":{},"candidate_macro_greedy_slack":{},"macro_greedy_order_diff_count":{},"macro_greedy_order_same_position_count":{},"macro_greedy_best_macro_use_count":{},"macro_greedy_best_macro_def_len":{},"macro_greedy_best_expanded":{},"macro_greedy_best_slack":{},"macro_greedy_search_enabled":{},"macro_greedy_search_version":"{}","macro_greedy_search_iter":{},"macro_greedy_search_selected":{},"macro_greedy_search_best_macro":"{}","macro_greedy_search_score":{},"macro_greedy_search_gain":{},"macro_greedy_search_improve_count":{},"candidate_macro_greedy_search_score":{},"candidate_macro_greedy_search_completed":{},"candidate_macro_greedy_search_A":{},"candidate_macro_greedy_search_expanded":{},"candidate_macro_greedy_search_slack":{},"macro_greedy_search_swap_try_count":{},"macro_greedy_search_insert_try_count":{},"macro_greedy_search_swap_improve_count":{},"macro_greedy_search_insert_improve_count":{},"macro_greedy_search_swap_gain":{},"macro_greedy_search_insert_gain":{},"macro_greedy_search_swap_max_gain":{},"macro_greedy_search_insert_max_gain":{},"macro_greedy_search_improved_macro_count":{},"macro_greedy_search_best_initial_score":{},"macro_greedy_search_best_final_score":{},"macro_greedy_search_best_order_diff_count":{},"macro_greedy_search_best_macro_use_count":{},"macro_reselect_enabled":{},"macro_reselect_source":"{}","macro_reselect_initial_macro":"{}","macro_reselect_best_macro":"{}","macro_reselect_macro_changed":{},"macro_reselect_score":{},"macro_reselect_gain":{},"macro_reselect_selected":{},"macro_reselect_candidate_count":{},"candidate_macro_reselect_score":{},"candidate_macro_reselect_completed":{},"candidate_macro_reselect_A":{},"candidate_macro_reselect_expanded":{},"candidate_macro_reselect_slack":{},"fixed_macro_order_dp_enabled":{},"fixed_macro_order_dp_version":"{}","fixed_macro_order_dp_eval_count":{},"fixed_macro_order_dp_match_count":{},"fixed_macro_order_dp_mismatch_count":{},"fixed_macro_order_dp_fallback_count":{},"fixed_macro_order_dp_transition_query_count":{},"fixed_macro_transition_matrix_enabled":{},"fixed_macro_transition_matrix_version":"{}","fixed_macro_transition_matrix_build_count":{},"fixed_macro_transition_matrix_reuse_count":{},"fixed_macro_transition_matrix_entry_count":{},"fixed_macro_transition_matrix_lookup_count":{},"fixed_macro_transition_matrix_build_path_query_count":{},"fixed_macro_swap_delta_enabled":{},"fixed_macro_swap_delta_version":"{}","fixed_macro_swap_delta_eval_count":{},"fixed_macro_swap_delta_recomputed_task_count":{},"fixed_macro_swap_delta_full_task_count":{},"fixed_macro_swap_delta_match_count":{},"fixed_macro_swap_delta_mismatch_count":{},"fixed_macro_swap_delta_fallback_count":{},"fixed_macro_swap_delta_accept_count":{},"fixed_macro_insert_delta_enabled":{},"fixed_macro_insert_delta_version":"{}","fixed_macro_insert_delta_eval_count":{},"fixed_macro_insert_delta_recomputed_task_count":{},"fixed_macro_insert_delta_full_task_count":{},"fixed_macro_insert_delta_match_count":{},"fixed_macro_insert_delta_mismatch_count":{},"fixed_macro_insert_delta_fallback_count":{},"fixed_macro_insert_delta_accept_count":{},"fixed_macro_segment_relocate_enabled":{},"fixed_macro_segment_relocate_version":"{}","fixed_macro_segment_relocate_min_len":{},"fixed_macro_segment_relocate_max_len":{},"fixed_macro_segment_relocate_try_count":{},"fixed_macro_segment_relocate_improve_count":{},"fixed_macro_segment_relocate_accept_count":{},"fixed_macro_segment_relocate_gain":{},"fixed_macro_segment_relocate_max_gain":{},"fixed_macro_segment_relocate_eval_count":{},"fixed_macro_segment_relocate_recomputed_task_count":{},"fixed_macro_segment_relocate_full_task_count":{},"fixed_macro_segment_relocate_match_count":{},"fixed_macro_segment_relocate_mismatch_count":{},"fixed_macro_segment_relocate_fallback_count":{},"fixed_macro_segment_relocate_len2_try_count":{},"fixed_macro_segment_relocate_len3_try_count":{},"fixed_macro_segment_relocate_len4_try_count":{},"fixed_macro_segment_relocate_len2_improve_count":{},"fixed_macro_segment_relocate_len3_improve_count":{},"fixed_macro_segment_relocate_len4_improve_count":{},"fixed_macro_segment_relocate_len2_gain":{},"fixed_macro_segment_relocate_len3_gain":{},"fixed_macro_segment_relocate_len4_gain":{},"fixed_macro_cache_enabled":{},"fixed_macro_cache_version":"{}","fixed_macro_cache_macro_count":{},"fixed_macro_cache_dijkstra_run_count":{},"fixed_macro_cache_hit_count":{},"fixed_macro_cache_miss_count":{},"fixed_macro_cache_start_state_count":{},"fixed_macro_cache_path_query_count":{},"fixed_macro_cache_reconstructed_path_count":{},"fixed_macro_cache_fallback_count":{},"fixed_macro_cache_total_state_count":{},"fixed_macro_cache_peak_entries":{}}}"#,
+            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"sa_iter_limit":{},"local_search_pass_limit":{},"route_bias_selected":{},"fixed_macro_selected":{},"fixed_macro_selected_gain":{},"fixed_macro_selected_name":"{}","candidate_baseline_score":{},"candidate_fixed_macro_score":{},"candidate_baseline_completed":{},"candidate_fixed_macro_completed":{},"candidate_baseline_A":{},"candidate_fixed_macro_A":{},"candidate_baseline_expanded":{},"candidate_fixed_macro_expanded":{},"candidate_baseline_slack":{},"candidate_fixed_macro_slack":{},"candidate_current_score":{},"candidate_route_bias_score":{},"candidate_current_completed":{},"candidate_route_bias_completed":{},"fixed_macro_candidate_count":{},"fixed_macro_new_candidate_selected":{},"fixed_macro_selected_def_len":{},"fixed_macro_selected_use_count":{},"fixed_order_search_enabled":{},"fixed_order_search_selected":{},"fixed_order_search_score":{},"fixed_order_search_gain":{},"fixed_order_search_eval_macro":"{}","fixed_order_search_iter":{},"fixed_order_search_improve_count":{},"fixed_order_search_skipped":{},"fixed_order_search_skip_reason":"{}","fixed_order_search_condition_fixed_score":{},"fixed_order_search_condition_fixed_gain":{},"fixed_order_search_run_count_flag":{},"fixed_order_search_condition_passed":{},"fixed_order_search_gate_version":"{}","fixed_order_swap_try_count":{},"fixed_order_insert_try_count":{},"fixed_order_swap_improve_count":{},"fixed_order_insert_improve_count":{},"fixed_order_swap_accept_count":{},"fixed_order_insert_accept_count":{},"fixed_order_swap_gain":{},"fixed_order_insert_gain":{},"fixed_order_swap_max_gain":{},"fixed_order_insert_max_gain":{},"fixed_order_last_improve_neighbor":"{}","candidate_fixed_order_score":{},"candidate_fixed_order_completed":{},"candidate_fixed_order_A":{},"candidate_fixed_order_expanded":{},"candidate_fixed_order_slack":{},"macro_greedy_enabled":{},"macro_greedy_candidate_count":{},"macro_greedy_candidate_set_version":"{}","macro_greedy_selected":{},"macro_greedy_best_macro":"{}","macro_greedy_score":{},"macro_greedy_gain":{},"candidate_macro_greedy_score":{},"candidate_macro_greedy_completed":{},"candidate_macro_greedy_A":{},"candidate_macro_greedy_expanded":{},"candidate_macro_greedy_slack":{},"macro_greedy_order_diff_count":{},"macro_greedy_order_same_position_count":{},"macro_greedy_best_macro_use_count":{},"macro_greedy_best_macro_def_len":{},"macro_greedy_best_expanded":{},"macro_greedy_best_slack":{},"macro_greedy_search_enabled":{},"macro_greedy_search_version":"{}","macro_greedy_search_iter":{},"macro_greedy_search_selected":{},"macro_greedy_search_best_macro":"{}","macro_greedy_search_score":{},"macro_greedy_search_gain":{},"macro_greedy_search_improve_count":{},"candidate_macro_greedy_search_score":{},"candidate_macro_greedy_search_completed":{},"candidate_macro_greedy_search_A":{},"candidate_macro_greedy_search_expanded":{},"candidate_macro_greedy_search_slack":{},"macro_greedy_search_swap_try_count":{},"macro_greedy_search_insert_try_count":{},"macro_greedy_search_swap_improve_count":{},"macro_greedy_search_insert_improve_count":{},"macro_greedy_search_swap_gain":{},"macro_greedy_search_insert_gain":{},"macro_greedy_search_swap_max_gain":{},"macro_greedy_search_insert_max_gain":{},"macro_greedy_search_improved_macro_count":{},"macro_greedy_search_best_initial_score":{},"macro_greedy_search_best_final_score":{},"macro_greedy_search_best_order_diff_count":{},"macro_greedy_search_best_macro_use_count":{},"macro_reselect_enabled":{},"macro_reselect_source":"{}","macro_reselect_initial_macro":"{}","macro_reselect_best_macro":"{}","macro_reselect_macro_changed":{},"macro_reselect_score":{},"macro_reselect_gain":{},"macro_reselect_selected":{},"macro_reselect_candidate_count":{},"candidate_macro_reselect_score":{},"candidate_macro_reselect_completed":{},"candidate_macro_reselect_A":{},"candidate_macro_reselect_expanded":{},"candidate_macro_reselect_slack":{},"fixed_macro_order_dp_enabled":{},"fixed_macro_order_dp_version":"{}","fixed_macro_order_dp_eval_count":{},"fixed_macro_order_dp_match_count":{},"fixed_macro_order_dp_mismatch_count":{},"fixed_macro_order_dp_fallback_count":{},"fixed_macro_order_dp_transition_query_count":{},"fixed_macro_transition_matrix_enabled":{},"fixed_macro_transition_matrix_version":"{}","fixed_macro_transition_matrix_build_count":{},"fixed_macro_transition_matrix_reuse_count":{},"fixed_macro_transition_matrix_entry_count":{},"fixed_macro_transition_matrix_lookup_count":{},"fixed_macro_transition_matrix_build_path_query_count":{},"fixed_macro_swap_delta_enabled":{},"fixed_macro_swap_delta_version":"{}","fixed_macro_swap_delta_eval_count":{},"fixed_macro_swap_delta_recomputed_task_count":{},"fixed_macro_swap_delta_full_task_count":{},"fixed_macro_swap_delta_match_count":{},"fixed_macro_swap_delta_mismatch_count":{},"fixed_macro_swap_delta_fallback_count":{},"fixed_macro_swap_delta_accept_count":{},"fixed_macro_insert_delta_enabled":{},"fixed_macro_insert_delta_version":"{}","fixed_macro_insert_delta_eval_count":{},"fixed_macro_insert_delta_recomputed_task_count":{},"fixed_macro_insert_delta_full_task_count":{},"fixed_macro_insert_delta_match_count":{},"fixed_macro_insert_delta_mismatch_count":{},"fixed_macro_insert_delta_fallback_count":{},"fixed_macro_insert_delta_accept_count":{},"fixed_macro_segment_relocate_enabled":{},"fixed_macro_segment_relocate_version":"{}","fixed_macro_segment_relocate_min_len":{},"fixed_macro_segment_relocate_max_len":{},"fixed_macro_segment_relocate_try_count":{},"fixed_macro_segment_relocate_improve_count":{},"fixed_macro_segment_relocate_accept_count":{},"fixed_macro_segment_relocate_gain":{},"fixed_macro_segment_relocate_max_gain":{},"fixed_macro_segment_relocate_eval_count":{},"fixed_macro_segment_relocate_recomputed_task_count":{},"fixed_macro_segment_relocate_full_task_count":{},"fixed_macro_segment_relocate_match_count":{},"fixed_macro_segment_relocate_mismatch_count":{},"fixed_macro_segment_relocate_fallback_count":{},"fixed_macro_segment_relocate_len2_try_count":{},"fixed_macro_segment_relocate_len3_try_count":{},"fixed_macro_segment_relocate_len4_try_count":{},"fixed_macro_segment_relocate_len2_improve_count":{},"fixed_macro_segment_relocate_len3_improve_count":{},"fixed_macro_segment_relocate_len4_improve_count":{},"fixed_macro_segment_relocate_len2_gain":{},"fixed_macro_segment_relocate_len3_gain":{},"fixed_macro_segment_relocate_len4_gain":{},"fixed_macro_cache_enabled":{},"fixed_macro_cache_version":"{}","fixed_macro_cache_macro_count":{},"fixed_macro_cache_dijkstra_run_count":{},"fixed_macro_cache_hit_count":{},"fixed_macro_cache_miss_count":{},"fixed_macro_cache_start_state_count":{},"fixed_macro_cache_path_query_count":{},"fixed_macro_cache_reconstructed_path_count":{},"fixed_macro_cache_fallback_count":{},"fixed_macro_cache_total_state_count":{},"fixed_macro_cache_peak_entries":{},"time_total_us":{},"time_precompute_us":{},"time_a_order_search_us":{},"time_a_normal_candidate_us":{},"time_a_route_bias_us":{},"time_a_total_us":{},"time_b_fixed_macro_45_us":{},"time_b_fixed_order_search_us":{},"time_b_total_us":{},"time_c_macro_greedy_build_us":{},"time_c_transition_matrix_us":{},"time_c_macro_greedy_search_us":{},"time_c_macro_reselect_us":{},"time_c_total_us":{},"time_fixed_macro_dijkstra_us":{},"time_fixed_macro_path_reconstruct_us":{},"time_transition_matrix_build_us":{},"time_final_select_us":{}}}"#,
             score,
             completed_count,
             self.input.m,
@@ -4258,6 +4383,24 @@ impl Solver {
             fixed_macro_cache_stats.fallback_count,
             fixed_macro_cache_total_state_count,
             fixed_macro_cache_stats.peak_entries,
+            stage_timing.total_us,
+            stage_timing.precompute_us,
+            stage_timing.a_order_search_us,
+            stage_timing.a_normal_candidate_us,
+            stage_timing.a_route_bias_us,
+            time_a_total_us,
+            stage_timing.b_fixed_macro_45_us,
+            stage_timing.b_fixed_order_search_us,
+            time_b_total_us,
+            stage_timing.c_macro_greedy_build_us,
+            stage_timing.c_transition_matrix_us,
+            stage_timing.c_macro_greedy_search_us,
+            stage_timing.c_macro_reselect_us,
+            time_c_total_us,
+            stage_timing.fixed_macro_dijkstra_us,
+            stage_timing.fixed_macro_path_reconstruct_us,
+            stage_timing.transition_matrix_build_us,
+            stage_timing.final_select_us,
         );
     }
 
@@ -4275,3 +4418,4 @@ fn main() {
     solver.ans();
     solver.result();
 }
+
