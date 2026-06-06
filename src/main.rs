@@ -49,6 +49,8 @@ const ENABLE_FIXED_MACRO_ORDER_DP: bool = true;
 const FIXED_MACRO_ORDER_DP_VERSION: &str = "full_recompute_4dir_canonical_v1";
 const ENABLE_FIXED_MACRO_TRANSITION_MATRIX: bool = true;
 const FIXED_MACRO_TRANSITION_MATRIX_VERSION: &str = "lazy_flat_4x4_canonical_v1";
+const ENABLE_DELTA_SAMPLING_VERIFY: bool = false;
+const ENABLE_DETAILED_ANALYSIS_LOG: bool = false;
 const ENABLE_FIXED_MACRO_SWAP_DELTA: bool = true;
 const FIXED_MACRO_SWAP_DELTA_VERSION: &str = "prefix_recompute_suffix_v1";
 const FIXED_MACRO_SWAP_DELTA_VERIFY_INTERVAL: usize = 16;
@@ -60,9 +62,9 @@ const FIXED_MACRO_SEGMENT_RELOCATE_VERSION: &str = "len2_4_prefix_recompute_suff
 const FIXED_MACRO_SEGMENT_RELOCATE_MIN_LEN: usize = 2;
 const FIXED_MACRO_SEGMENT_RELOCATE_MAX_LEN: usize = 4;
 const FIXED_MACRO_SEGMENT_RELOCATE_VERIFY_INTERVAL: usize = 16;
-const FIXED_ORDER_NEIGHBOR_WEIGHT_SWAP: usize = 4;
+const FIXED_ORDER_NEIGHBOR_WEIGHT_SWAP: usize = 3;
 const FIXED_ORDER_NEIGHBOR_WEIGHT_INSERT: usize = 4;
-const FIXED_ORDER_NEIGHBOR_WEIGHT_SEGMENT_RELOCATE: usize = 2;
+const FIXED_ORDER_NEIGHBOR_WEIGHT_SEGMENT_RELOCATE: usize = 3;
 const FIXED_ORDER_NEIGHBOR_WEIGHT_TOTAL: usize = FIXED_ORDER_NEIGHBOR_WEIGHT_SWAP
     + FIXED_ORDER_NEIGHBOR_WEIGHT_INSERT
     + FIXED_ORDER_NEIGHBOR_WEIGHT_SEGMENT_RELOCATE;
@@ -2224,10 +2226,12 @@ impl Solver {
                     FixedOrderNeighborKind::Swap => swap_try_count += 1,
                     FixedOrderNeighborKind::Insert => insert_try_count += 1,
                     FixedOrderNeighborKind::SegmentRelocate => {
-                        let mut stats = self.fixed_macro_segment_relocate_stats.borrow_mut();
-                        stats.try_count += 1;
-                        if segment_len < stats.len_try_count.len() {
-                            stats.len_try_count[segment_len] += 1;
+                        if ENABLE_DETAILED_ANALYSIS_LOG {
+                            let mut stats = self.fixed_macro_segment_relocate_stats.borrow_mut();
+                            stats.try_count += 1;
+                            if segment_len < stats.len_try_count.len() {
+                                stats.len_try_count[segment_len] += 1;
+                            }
                         }
                     }
                 }
@@ -2279,7 +2283,9 @@ impl Solver {
                     }
                 }
                 if dp_eval.safe && dp_eval.output_cost < best_dp_eval.output_cost {
-                    if neighbor_kind == FixedOrderNeighborKind::SegmentRelocate {
+                    if ENABLE_DETAILED_ANALYSIS_LOG
+                        && neighbor_kind == FixedOrderNeighborKind::SegmentRelocate
+                    {
                         let mut stats = self.fixed_macro_segment_relocate_stats.borrow_mut();
                         stats.improve_count += 1;
                         if segment_len < stats.len_improve_count.len() {
@@ -2300,23 +2306,29 @@ impl Solver {
                             swap_gain += gain;
                             swap_max_gain = swap_max_gain.max(gain);
                             last_improve_neighbor = "swap".to_string();
-                            self.fixed_macro_swap_delta_stats.borrow_mut().accept_count += 1;
+                            if ENABLE_DETAILED_ANALYSIS_LOG {
+                                self.fixed_macro_swap_delta_stats.borrow_mut().accept_count += 1;
+                            }
                         }
                         FixedOrderNeighborKind::Insert => {
                             insert_improve_count += 1;
                             insert_accept_count += 1;
-                            self.fixed_macro_insert_delta_stats.borrow_mut().accept_count += 1;
+                            if ENABLE_DETAILED_ANALYSIS_LOG {
+                                self.fixed_macro_insert_delta_stats.borrow_mut().accept_count += 1;
+                            }
                             insert_gain += gain;
                             insert_max_gain = insert_max_gain.max(gain);
                             last_improve_neighbor = "insert".to_string();
                         }
                         FixedOrderNeighborKind::SegmentRelocate => {
-                            let mut stats = self.fixed_macro_segment_relocate_stats.borrow_mut();
-                            stats.accept_count += 1;
-                            stats.gain += gain;
-                            stats.max_gain = stats.max_gain.max(gain);
-                            if segment_len < stats.len_gain.len() {
-                                stats.len_gain[segment_len] += gain;
+                            if ENABLE_DETAILED_ANALYSIS_LOG {
+                                let mut stats = self.fixed_macro_segment_relocate_stats.borrow_mut();
+                                stats.accept_count += 1;
+                                stats.gain += gain;
+                                stats.max_gain = stats.max_gain.max(gain);
+                                if segment_len < stats.len_gain.len() {
+                                    stats.len_gain[segment_len] += gain;
+                                }
                             }
                             last_improve_neighbor = "segment_relocate".to_string();
                         }
@@ -2542,10 +2554,12 @@ impl Solver {
                         FixedOrderNeighborKind::Swap => swap_try_count += 1,
                         FixedOrderNeighborKind::Insert => insert_try_count += 1,
                         FixedOrderNeighborKind::SegmentRelocate => {
-                            let mut stats = self.fixed_macro_segment_relocate_stats.borrow_mut();
-                            stats.try_count += 1;
-                            if segment_len < stats.len_try_count.len() {
-                                stats.len_try_count[segment_len] += 1;
+                            if ENABLE_DETAILED_ANALYSIS_LOG {
+                                let mut stats = self.fixed_macro_segment_relocate_stats.borrow_mut();
+                                stats.try_count += 1;
+                                if segment_len < stats.len_try_count.len() {
+                                    stats.len_try_count[segment_len] += 1;
+                                }
                             }
                         }
                     }
@@ -2597,7 +2611,9 @@ impl Solver {
                         }
                     }
                     if dp_eval.safe && dp_eval.output_cost < current_dp_eval.output_cost {
-                        if neighbor_kind == FixedOrderNeighborKind::SegmentRelocate {
+                        if ENABLE_DETAILED_ANALYSIS_LOG
+                            && neighbor_kind == FixedOrderNeighborKind::SegmentRelocate
+                        {
                             let mut stats = self.fixed_macro_segment_relocate_stats.borrow_mut();
                             stats.improve_count += 1;
                             if segment_len < stats.len_improve_count.len() {
@@ -2617,23 +2633,29 @@ impl Solver {
                                 swap_improve_count += 1;
                                 swap_gain += gain;
                                 swap_max_gain = swap_max_gain.max(gain);
-                                self.fixed_macro_swap_delta_stats.borrow_mut().accept_count += 1;
+                                if ENABLE_DETAILED_ANALYSIS_LOG {
+                                    self.fixed_macro_swap_delta_stats.borrow_mut().accept_count += 1;
+                                }
                             }
                             FixedOrderNeighborKind::Insert => {
                                 insert_improve_count += 1;
-                                self.fixed_macro_insert_delta_stats.borrow_mut().accept_count += 1;
+                                if ENABLE_DETAILED_ANALYSIS_LOG {
+                                    self.fixed_macro_insert_delta_stats.borrow_mut().accept_count += 1;
+                                }
                                 insert_gain += gain;
                                 insert_max_gain = insert_max_gain.max(gain);
                             }
                             FixedOrderNeighborKind::SegmentRelocate => {
-                                let mut stats = self.fixed_macro_segment_relocate_stats.borrow_mut();
-                                stats.improve_count += 1;
-                                stats.accept_count += 1;
-                                stats.gain += gain;
-                                stats.max_gain = stats.max_gain.max(gain);
-                                if segment_len < stats.len_improve_count.len() {
-                                    stats.len_improve_count[segment_len] += 1;
-                                    stats.len_gain[segment_len] += gain;
+                                if ENABLE_DETAILED_ANALYSIS_LOG {
+                                    let mut stats = self.fixed_macro_segment_relocate_stats.borrow_mut();
+                                    stats.improve_count += 1;
+                                    stats.accept_count += 1;
+                                    stats.gain += gain;
+                                    stats.max_gain = stats.max_gain.max(gain);
+                                    if segment_len < stats.len_improve_count.len() {
+                                        stats.len_improve_count[segment_len] += 1;
+                                        stats.len_gain[segment_len] += gain;
+                                    }
                                 }
                             }
                         }
@@ -2822,10 +2844,12 @@ impl Solver {
         macro_ops: &[char],
         graph: &[Vec<usize>],
     ) -> [(usize, usize); 4] {
-        self.fixed_macro_order_dp_stats
-            .borrow_mut()
-            .transition_query_count += 1;
-        self.fixed_macro_cache_stats.borrow_mut().path_query_count += 1;
+        if ENABLE_DETAILED_ANALYSIS_LOG {
+            self.fixed_macro_order_dp_stats
+                .borrow_mut()
+                .transition_query_count += 1;
+            self.fixed_macro_cache_stats.borrow_mut().path_query_count += 1;
+        }
 
         let macro_key = Self::fixed_macro_cache_key(macro_ops);
         let start_state = start_pos * 4 + start_dir;
@@ -3059,7 +3083,9 @@ impl Solver {
                 best_dir = end_dir;
             }
         }
-        self.fixed_macro_transition_matrix_stats.borrow_mut().lookup_count += 4;
+        if ENABLE_DETAILED_ANALYSIS_LOG {
+            self.fixed_macro_transition_matrix_stats.borrow_mut().lookup_count += 4;
+        }
 
         if !best.reachable
             || current.output_cost > usize::MAX - best.output_cost
@@ -3107,7 +3133,9 @@ impl Solver {
         order: &[usize],
         matrix: &FixedMacroTransitionMatrix,
     ) -> FixedMacroOrderDpEvaluation {
-        self.fixed_macro_order_dp_stats.borrow_mut().eval_count += 1;
+        if ENABLE_DETAILED_ANALYSIS_LOG {
+            self.fixed_macro_order_dp_stats.borrow_mut().eval_count += 1;
+        }
 
         if !ENABLE_FIXED_MACRO_ORDER_DP || !ENABLE_FIXED_MACRO_TRANSITION_MATRIX {
             return FixedMacroOrderDpEvaluation::default();
@@ -3126,11 +3154,14 @@ impl Solver {
         current_prefix: &[FixedMacroOrderDpEvaluation],
         matrix: &FixedMacroTransitionMatrix,
     ) -> (FixedMacroOrderDpEvaluation, Vec<FixedMacroOrderDpEvaluation>) {
-        let mut stats = self.fixed_macro_swap_delta_stats.borrow_mut();
-        stats.eval_count += 1;
-        stats.full_task_count += swapped_order.len();
-        stats.recomputed_task_count += swapped_order.len().saturating_sub(start);
-        drop(stats);
+        if ENABLE_DETAILED_ANALYSIS_LOG || ENABLE_DELTA_SAMPLING_VERIFY {
+            let mut stats = self.fixed_macro_swap_delta_stats.borrow_mut();
+            stats.eval_count += 1;
+            if ENABLE_DETAILED_ANALYSIS_LOG {
+                stats.full_task_count += swapped_order.len();
+                stats.recomputed_task_count += swapped_order.len().saturating_sub(start);
+            }
+        }
 
         let mut prefix = Vec::with_capacity(swapped_order.len() + 1);
         prefix.extend_from_slice(&current_prefix[..=start]);
@@ -3159,7 +3190,8 @@ impl Solver {
         matrix: &FixedMacroTransitionMatrix,
     ) -> (FixedMacroOrderDpEvaluation, bool) {
         let eval_count = self.fixed_macro_swap_delta_stats.borrow().eval_count;
-        let should_verify = FIXED_MACRO_SWAP_DELTA_VERIFY_INTERVAL > 0
+        let should_verify = ENABLE_DELTA_SAMPLING_VERIFY
+            && FIXED_MACRO_SWAP_DELTA_VERIFY_INTERVAL > 0
             && eval_count % FIXED_MACRO_SWAP_DELTA_VERIFY_INTERVAL == 0;
         if !should_verify {
             return (delta_eval, false);
@@ -3184,11 +3216,14 @@ impl Solver {
         current_prefix: &[FixedMacroOrderDpEvaluation],
         matrix: &FixedMacroTransitionMatrix,
     ) -> (FixedMacroOrderDpEvaluation, Vec<FixedMacroOrderDpEvaluation>) {
-        let mut stats = self.fixed_macro_segment_relocate_stats.borrow_mut();
-        stats.eval_count += 1;
-        stats.full_task_count += relocated_order.len();
-        stats.recomputed_task_count += relocated_order.len().saturating_sub(start);
-        drop(stats);
+        if ENABLE_DETAILED_ANALYSIS_LOG || ENABLE_DELTA_SAMPLING_VERIFY {
+            let mut stats = self.fixed_macro_segment_relocate_stats.borrow_mut();
+            stats.eval_count += 1;
+            if ENABLE_DETAILED_ANALYSIS_LOG {
+                stats.full_task_count += relocated_order.len();
+                stats.recomputed_task_count += relocated_order.len().saturating_sub(start);
+            }
+        }
 
         let mut prefix = Vec::with_capacity(relocated_order.len() + 1);
         prefix.extend_from_slice(&current_prefix[..=start]);
@@ -3210,7 +3245,8 @@ impl Solver {
         matrix: &FixedMacroTransitionMatrix,
     ) -> (FixedMacroOrderDpEvaluation, bool) {
         let eval_count = self.fixed_macro_segment_relocate_stats.borrow().eval_count;
-        let should_verify = FIXED_MACRO_SEGMENT_RELOCATE_VERIFY_INTERVAL > 0
+        let should_verify = ENABLE_DELTA_SAMPLING_VERIFY
+            && FIXED_MACRO_SEGMENT_RELOCATE_VERIFY_INTERVAL > 0
             && eval_count % FIXED_MACRO_SEGMENT_RELOCATE_VERIFY_INTERVAL == 0;
         if !should_verify {
             return (delta_eval, false);
@@ -3235,11 +3271,14 @@ impl Solver {
         current_prefix: &[FixedMacroOrderDpEvaluation],
         matrix: &FixedMacroTransitionMatrix,
     ) -> (FixedMacroOrderDpEvaluation, Vec<FixedMacroOrderDpEvaluation>) {
-        let mut stats = self.fixed_macro_insert_delta_stats.borrow_mut();
-        stats.eval_count += 1;
-        stats.full_task_count += inserted_order.len();
-        stats.recomputed_task_count += inserted_order.len().saturating_sub(start);
-        drop(stats);
+        if ENABLE_DETAILED_ANALYSIS_LOG || ENABLE_DELTA_SAMPLING_VERIFY {
+            let mut stats = self.fixed_macro_insert_delta_stats.borrow_mut();
+            stats.eval_count += 1;
+            if ENABLE_DETAILED_ANALYSIS_LOG {
+                stats.full_task_count += inserted_order.len();
+                stats.recomputed_task_count += inserted_order.len().saturating_sub(start);
+            }
+        }
 
         let mut prefix = Vec::with_capacity(inserted_order.len() + 1);
         prefix.extend_from_slice(&current_prefix[..=start]);
@@ -3268,7 +3307,8 @@ impl Solver {
         matrix: &FixedMacroTransitionMatrix,
     ) -> (FixedMacroOrderDpEvaluation, bool) {
         let eval_count = self.fixed_macro_insert_delta_stats.borrow().eval_count;
-        let should_verify = FIXED_MACRO_INSERT_DELTA_VERIFY_INTERVAL > 0
+        let should_verify = ENABLE_DELTA_SAMPLING_VERIFY
+            && FIXED_MACRO_INSERT_DELTA_VERIFY_INTERVAL > 0
             && eval_count % FIXED_MACRO_INSERT_DELTA_VERIFY_INTERVAL == 0;
         if !should_verify {
             return (delta_eval, false);
@@ -4007,9 +4047,21 @@ impl Solver {
         let fixed_macro_order_dp_stats = self.fixed_macro_order_dp_stats.borrow();
         let fixed_macro_transition_matrix_stats =
             self.fixed_macro_transition_matrix_stats.borrow();
-        let fixed_macro_swap_delta_stats = self.fixed_macro_swap_delta_stats.borrow();
-        let fixed_macro_insert_delta_stats = self.fixed_macro_insert_delta_stats.borrow();
-        let fixed_macro_segment_relocate_stats = self.fixed_macro_segment_relocate_stats.borrow();
+        let fixed_macro_swap_delta_stats = if ENABLE_DETAILED_ANALYSIS_LOG || ENABLE_DELTA_SAMPLING_VERIFY {
+            self.fixed_macro_swap_delta_stats.borrow().clone()
+        } else {
+            FixedMacroSwapDeltaStats::default()
+        };
+        let fixed_macro_insert_delta_stats = if ENABLE_DETAILED_ANALYSIS_LOG || ENABLE_DELTA_SAMPLING_VERIFY {
+            self.fixed_macro_insert_delta_stats.borrow().clone()
+        } else {
+            FixedMacroInsertDeltaStats::default()
+        };
+        let fixed_macro_segment_relocate_stats = if ENABLE_DETAILED_ANALYSIS_LOG || ENABLE_DELTA_SAMPLING_VERIFY {
+            self.fixed_macro_segment_relocate_stats.borrow().clone()
+        } else {
+            FixedMacroSegmentRelocateStats::default()
+        };
         let fixed_macro_cache_macro_count = fixed_macro_cache.len();
         let fixed_macro_cache_start_state_count: usize =
             fixed_macro_cache.values().map(HashMap::len).sum();

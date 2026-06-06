@@ -15,38 +15,6 @@
 
 ## 未完了TODO
 
-### 固定マクロ前提探索に区間大近傍を導入する
-
-目的:
-
-- 単一タスクのswap / insertだけでは、マクロを使いやすいタスクのまとまりを形成しにくい。
-- 探索空間を広げ、局所解を大きく変える。
-
-実装内容:
-
-- 初回は以下のうち1〜2種類のみ追加する。
-  - 連続区間を別位置へ移動するsegment relocate
-  - 連続区間を反転するsegment reverse
-- 区間長は2〜4タスク程度から始める。
-- pickupとdeliveryを1タスクとして扱い、タスク内部の順序は壊さない。
-- 評価関数は固定マクロ適用後scoreを使う。
-- 初回は改善時のみ受理し、悪化許容は入れない。
-
-追加 result JSON 候補:
-
-- `fixed_order_segment_relocate_try_count`
-- `fixed_order_segment_relocate_improve_count`
-- `fixed_order_segment_relocate_gain`
-- `fixed_order_segment_reverse_try_count`
-- `fixed_order_segment_reverse_improve_count`
-- `fixed_order_segment_reverse_gain`
-
-確認観点:
-
-- 大近傍の試行あたり改善率とgain。
-- swap / insertでは得られなかった大きな改善seed。
-- 実行時間。
-
 ### マクロ適用後scoreによる悪化許容探索を導入する
 
 目的:
@@ -304,6 +272,37 @@
 ---
 
 ## 完了TODO
+
+### 固定マクロ前提探索に区間大近傍を導入する
+
+目的:
+
+- 単一タスクのswap / insertだけでは、マクロを使いやすいタスクのまとまりを形成しにくい。
+- 探索空間を広げ、局所解を大きく変える。
+
+実装内容:
+
+- 初回は以下のうち1〜2種類のみ追加する。
+  - 連続区間を別位置へ移動するsegment relocate
+  - 連続区間を反転するsegment reverse
+- 区間長は2〜4タスク程度から始める。
+- pickupとdeliveryを1タスクとして扱い、タスク内部の順序は壊さない。
+- 評価関数は固定マクロ適用後scoreを使う。
+- 初回は改善時のみ受理し、悪化許容は入れない。
+
+追加 result JSON 候補:
+
+- `fixed_order_segment_relocate_try_count`
+- `fixed_order_segment_relocate_improve_count`
+- `fixed_order_segment_relocate_gain`
+- `fixed_order_segment_reverse_try_count`
+- `fixed_order_segment_reverse_improve_count`
+- `fixed_order_segment_reverse_gain`
+
+確認観点:
+
+- 大近傍の試行あたり改善率とgain。
+- swap / insertでは得られなかった大きな改善seed。
 
 ### swap / insert / 区間近傍の差分評価を導入する
 
