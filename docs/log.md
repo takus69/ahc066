@@ -1,5 +1,141 @@
 # Log
 
+## 2026-06-06 TODO: 固定マクロ順序DPにinsert差分評価を導入する
+
+### 変更内容
+
+* fixed_order_searchとmacro_greedy_searchのinsert近傍にprefix差分評価を導入。
+* 現行insertの`remove(from)`後に`insert(to)`する仕様を維持。
+* 再計算開始位置を`min(from, to)`とし、それ以前のcurrent prefixを再利用。
+* swap近傍は既存swap差分評価を維持。
+* insert受理時だけcurrent順序・Candidate・DP評価・prefixを同時更新。
+* 16回に1回、insert差分評価と全再計算DPを比較。
+* mismatch時は全再計算DPとprefix全再構築へフォールバック。
+* 探索反復数、近傍生成、RNG系列、受理条件は変更なし。
+
+### insert差分評価設定
+
+* `fixed_macro_insert_delta_enabled = true`
+* 適用対象:
+
+  * fixed_order_search
+  * macro_greedy_search
+* 再計算開始位置:
+
+  * `min(from, to)`
+* 検証:
+
+  * 16回に1回、差分評価と全再計算DPを比較
+* mismatch時:
+
+  * 全再計算DPへフォールバック
+  * prefix DPを全再構築
+
+### 追加 result JSON
+
+* `fixed_macro_insert_delta_enabled`
+* `fixed_macro_insert_delta_version`
+* `fixed_macro_insert_delta_eval_count`
+* `fixed_macro_insert_delta_recomputed_task_count`
+* `fixed_macro_insert_delta_full_task_count`
+* `fixed_macro_insert_delta_match_count`
+* `fixed_macro_insert_delta_mismatch_count`
+* `fixed_macro_insert_delta_fallback_count`
+* `fixed_macro_insert_delta_accept_count`
+
+### 確認結果
+
+* daily 150ケース完走: OK
+* daily合計: 36,187
+* 50ケース換算: 12,062.33
+* 平均: 241.25
+* 中央値: 209.5
+* 最大: 765
+* 最小: 60
+* completed: 150/150
+* `V == M`: 150/150
+* `A <= T`: 150/150
+* `expanded <= T`: 150/150
+* 最小slack: 61
+* score完全一致: 150/150
+* 出力操作列完全一致: 別途outファイル比較結果を記載
+* DP mismatch / fallback: 0 / 0
+* swap delta mismatch / fallback: 0 / 0
+* insert delta eval: 11,768
+* insert recomputed task: 134,520
+* insert full task: 194,316
+* insert再計算削減率: 30.77%
+* insert match: 667
+* insert mismatch: 0
+* insert fallback: 0
+* insert accept: 676
+* time平均: 1.6376s
+* time最大: 4.6165s
+* time 95%ile: 3.1464s
+
+### insert差分評価集計
+
+* 1 seedあたりinsert delta eval 平均/最大: 78.45 / 101
+* 1 insert評価あたり再計算タスク数: 11.43
+* 1 insert評価あたり全再計算タスク数: 16.51
+* 削減タスク数合計: 59,796
+* 再計算削減率: 30.77%
+
+### swap・insert差分評価合計
+
+| 近傍     |   評価回数 |  再計算タスク |  全再計算相当 |    削減率 |
+| ------ | -----: | ------: | ------: | -----: |
+| swap   |  8,072 |  93,492 | 133,144 | 29.78% |
+| insert | 11,768 | 134,520 | 194,316 | 30.77% |
+| 合計     | 19,840 | 228,012 | 327,460 | 30.37% |
+
+### DP・遷移行列比較
+
+| 指標                 | insert差分前 | insert差分後 |       差分 |
+| ------------------ | --------: | --------: | -------: |
+| 全再計算DP回数           |    13,197 |     2,096 |  -11,101 |
+| 全再計算DP削減率          |         - |         - |   84.12% |
+| 行列lookup数          | 1,352,260 | 1,116,104 | -236,156 |
+| 行列lookup削減率        |         - |         - |   17.46% |
+| 行列build数           |       951 |       951 |        0 |
+| 行列entry数           | 4,921,292 | 4,921,292 |        0 |
+| 行列構築path query     | 1,292,335 | 1,292,335 |        0 |
+| 全path query        | 2,091,853 | 2,091,853 |        0 |
+| Dijkstra実行数        |   362,082 |   362,082 |        0 |
+| reconstructed path |   799,518 |   799,518 |        0 |
+
+### 実行時間比較
+
+| 指標          | insert差分前 | insert差分後 |      変化 |
+| ----------- | --------: | --------: | ------: |
+| daily合計     |    36,187 |    36,187 |    完全一致 |
+| 50ケース換算     | 12,062.33 | 12,062.33 |    完全一致 |
+| time平均      |   1.6106s |   1.6376s | 1.67%悪化 |
+| time最大      |   4.5010s |   4.6165s | 2.57%悪化 |
+| time 95%ile |   3.0327s |   3.1464s | 3.75%悪化 |
+
+### 考察
+
+* score、探索結果、既存候補値は変更前と完全一致した。
+* insert差分評価のmismatchとfallbackはいずれも0で、`remove(from)`後に`insert(to)`する現行仕様との整合を確認できた。
+* insert評価で再計算するタスク数は194,316から134,520へ減り、約30.8%削減できた。
+* swapとinsertを合わせると、再計算タスク数を約30.4%削減した。
+* 全再計算DP回数は13,197から2,096へ約84.1%削減した。
+* 遷移行列lookup数も約17.5%削減した。
+* 一方、平均・最大・95%ileの実行時間はいずれも小幅に悪化した。
+* 探索反復数が20と少なく、差分評価による削減よりprefix配列管理・コピー・サンプリング検証などの固定費が大きいと考えられる。
+* 遷移行列構築やDijkstra実行数は変化しておらず、現在の全体時間では近傍評価以外の比重も大きい。
+* insert差分評価は現HC20の高速化にはつながらなかったが、今後探索量を増やすための正しい差分評価基盤として利用できる。
+* 次は微細な高速化を続けず、segment relocateなどの区間大近傍でスコア改善を狙う。
+
+### 次の判断
+
+* insert差分評価は、将来の探索強化基盤として維持する。
+* 次TODOは「固定マクロ前提探索にsegment relocate近傍を導入する」とする。
+* 初回は区間長2〜4、改善時のみ受理、既存の総反復数を増やさない設計を優先する。
+* segment relocateの寄与を確認してからsegment reverseや悪化許容SAへ進む。
+* 差分評価導入版を提出候補にするかは、実行時間リスクを踏まえて別途判断する。
+
 ## 2026-06-06 TODO: 固定マクロ順序DPにswap差分評価を導入する
 
 ### 変更内容
