@@ -1,5 +1,158 @@
 # Log
 
+## 2026-06-06 TODO: macro_greedy順序に固定マクロ前提探索を適用する
+
+### 変更内容
+
+* macro_greedy対象6マクロそれぞれの貪欲順序を初期解として保持。
+* 各マクロについて、同じ固定マクロを評価関数にしたswap / insert山登りを20反復実行。
+* 改善時のみ受理し、6マクロの探索後候補中の最良を `macro_greedy_search` 候補として追加。
+* 既存fixed_order_searchとswap / insert近傍生成処理を共通化。
+* 新探索は既存RNGのcloneを使い、既存候補の乱数系列を維持。
+* 固定マクロDijkstra遅延キャッシュを探索中も共通利用。
+* 最終候補比較ではmacro_greedyの後に追加し、厳密改善時のみ採用。
+
+### 探索設定
+
+* `ENABLE_MACRO_GREEDY_SEARCH = true`
+* `MACRO_GREEDY_SEARCH_ITER = 20`
+* `MACRO_GREEDY_SEARCH_VERSION = "hc20_swap4_insert6_v1"`
+* swap / insert比率: 4:6
+* 受理条件:
+
+  * `eval.safe`
+  * `eval.score < current_eval.score`
+* 対象マクロ数: 6
+* 最大近傍評価数: 120
+
+### 追加 result JSON
+
+* `macro_greedy_search_enabled`
+* `macro_greedy_search_version`
+* `macro_greedy_search_iter`
+* `macro_greedy_search_selected`
+* `macro_greedy_search_best_macro`
+* `macro_greedy_search_score`
+* `macro_greedy_search_gain`
+* `macro_greedy_search_improve_count`
+* `candidate_macro_greedy_search_score`
+* `candidate_macro_greedy_search_completed`
+* `candidate_macro_greedy_search_A`
+* `candidate_macro_greedy_search_expanded`
+* `candidate_macro_greedy_search_slack`
+* `macro_greedy_search_swap_try_count`
+* `macro_greedy_search_insert_try_count`
+* `macro_greedy_search_swap_improve_count`
+* `macro_greedy_search_insert_improve_count`
+* `macro_greedy_search_swap_gain`
+* `macro_greedy_search_insert_gain`
+* `macro_greedy_search_swap_max_gain`
+* `macro_greedy_search_insert_max_gain`
+* `macro_greedy_search_improved_macro_count`
+* `macro_greedy_search_best_initial_score`
+* `macro_greedy_search_best_final_score`
+* `macro_greedy_search_best_order_diff_count`
+* `macro_greedy_search_best_macro_use_count`
+
+### 確認結果
+
+* `cargo build --release` => OK
+* quick seedでpanicなし => OK
+* stdout提出形式 => OK
+* stderr JSON => OK
+* daily 150ケース完走 => OK
+* completed: 150/150
+* `V == M`: 150/150
+* `A <= T`: 150/150
+* `expanded <= T`: 150/150
+* 最小slack: 61
+* daily合計: 36,207
+* 50ケース換算: 12,069.00
+* 平均: 241.38
+* 中央値: 209.5
+* 最大: 765
+* 最小: 60
+* macro_greedy_search採用seed数: 20/150
+* 最終候補としてのgain 合計/平均/最大: 59 / 2.95 / 9
+* macro_greedyに対するsearch gain 合計/平均/最大: 414 / 2.76 / 19
+* improve count 合計/平均/最大: 1,078 / 7.19 / 22
+* improved macro count 合計/平均/最大: 608 / 4.05 / 6
+* swap try: 7,315
+* insert try: 10,645
+* swap improve: 429
+* insert improve: 649
+* swap gain: 1,517
+* insert gain: 1,923
+* time 平均/最大/95%ile: 1.5843s / 4.1076s / 2.4854s
+* cache path query: 1,202,620
+* cache hit: 960,609
+* cache miss: 242,011
+* Dijkstra実行数: 242,011
+* cache hit率: 79.88%
+* fallback: 0
+
+### 既存候補完全一致
+
+* `candidate_baseline_score`: 150/150
+* `candidate_fixed_macro_score`: 150/150
+* `candidate_fixed_order_score`: 150/150
+* `candidate_macro_greedy_score`: 150/150
+* `macro_greedy_best_macro`: 150/150
+* `macro_greedy_order_diff_count`: 150/150
+* fixed_order_search関連項目: 150/150
+* 最終score悪化seed: 0/150
+
+### 比較
+
+| 指標                            | cache導入後macro_greedy | macro_greedy_search追加 |
+| ----------------------------- | -------------------: | --------------------: |
+| daily合計                       |               36,266 |                36,207 |
+| 50ケース換算                       |            12,088.67 |             12,069.00 |
+| macro_greedy_search採用数        |                    - |                20/150 |
+| 最終gain合計                      |                    - |                    59 |
+| macro_greedyに対するsearch gain合計 |                    - |                   414 |
+| time平均                        |              1.5790s |               1.5843s |
+| time最大                        |              3.8569s |               4.1076s |
+| time 95%ile                   |              2.6795s |               2.4854s |
+| Dijkstra実行数                   |              238,862 |               242,011 |
+| cache hit率                    |               61.65% |                79.88% |
+
+### 近傍別集計
+
+| 指標             |   swap | insert |
+| -------------- | -----: | -----: |
+| try            |  7,315 | 10,645 |
+| improve        |    429 |    649 |
+| gain           |  1,517 |  1,923 |
+| improve / try  |  5.86% |  6.10% |
+| gain / try     | 0.2074 | 0.1806 |
+| gain / improve |   3.54 |   2.96 |
+
+### マクロ分布
+
+| macro         | 探索後最良seed数 | 最終採用seed数 | 最終gain合計 |
+| ------------- | ---------: | --------: | -------: |
+| `FFFFFFFFLFF` |         23 |         3 |       12 |
+| `FFFFFFRFF`   |         28 |         4 |       12 |
+| `FFFFFFFFRFF` |         31 |         2 |        7 |
+| `FFFFFFLFF`   |         22 |         5 |       14 |
+| `FFFFFFRF`    |         18 |         1 |        1 |
+| `FFFFFFLF`    |         28 |         5 |       13 |
+
+### 考察
+
+* macro_greedy順序への固定マクロ前提探索は有効だった。
+* dailyは36,266から36,207へ59改善し、20/150 seedで最終採用された。
+* macro_greedy候補自身に対しては、search gain合計414の改善が得られた。
+* 1 seed平均で6マクロ中約4マクロが20反復だけで改善している。
+* macro_greedy順序は良い初期解だが、swap / insert近傍に対して局所最適ではない。
+* swapは改善1回あたりgainが大きく、insertは改善頻度がやや高い。両方とも有効。
+* 特定マクロだけに改善が集中しておらず、現時点では対象6マクロを維持する。
+* path queryは約58万増えたが、Dijkstra実行数の増加は3,149回に留まり、キャッシュが追加探索をほぼ吸収した。
+* 平均時間はほぼ維持できており、キャッシュは探索強化基盤として有効。
+* seed 50と149では試行数が100であり、他seedの120と異なるため、1マクロ分が探索対象外になった理由を確認する。
+* 次は探索後順序に対して固定マクロ候補を再評価し、順序とマクロの片方向最適化を解消する。
+
 ## 2026-06-06 TODO: 固定マクロごとの状態間最短路を前計算する
 
 ### 変更内容
@@ -118,7 +271,6 @@
 * 今後さらに探索量を増やす場合は、全開始状態前計算、目的位置ごとの逆向き最短路、向き4状態DP、差分評価を検討する。
 * このキャッシュを固定マクロ前提SA・大近傍・交互最適化の共通基盤として採用する。
 * 次はmacro_greedy順序を起点とした固定マクロ前提探索を追加し、貪欲初期解からの改善余地を確認する。
-
 
 ## 2026-06-06 TODO: 固定マクロ前提で初期タスク順序を生成する
 

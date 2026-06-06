@@ -16,7 +16,6 @@
 ## 未完了TODO
 
 
-
 ### fixed_order_search 後に固定マクロを再選択する
 
 目的:
