@@ -1,5 +1,146 @@
 # Log
 
+## 2026-06-06 TODO: 固定マクロ順序評価を向き4状態DPへ分離する
+
+### 変更内容
+
+* fixed_order_searchとmacro_greedy_searchの近傍評価を、操作列を構築しない固定マクロ順序コスト評価へ変更。
+* 各移動について、既存Dijkstraキャッシュの目的位置・終了方向4通りのコストを参照。
+* 出力操作数、展開後基本操作数、終了方向tie-breakを現行処理と一致させた。
+* DP上で改善した近傍だけ既存処理で操作列を再構成し、evaluate_candidateでsafe確認。
+* DP評価と既存評価が不一致の場合は既存評価へフォールバック。
+* 探索反復数、近傍生成、RNG系列、候補生成順序、最終比較は変更なし。
+* swap / insert差分評価、prefix / suffix DP、区間合成は未実装。
+
+### DP設定
+
+* `ENABLE_FIXED_MACRO_ORDER_DP = true`
+* `FIXED_MACRO_ORDER_DP_VERSION = "full_recompute_4dir_canonical_v1"`
+* 適用対象:
+
+  * fixed_order_search
+  * macro_greedy_search
+* 評価方式:
+
+  * 全タスク列を先頭から再計算
+  * 各移動で終了方向4通りを比較
+  * 第1比較: 出力操作数
+  * 第2比較: 展開後基本操作数
+  * 完全同点: 小さい方向番号
+* 最終候補:
+
+  * 既存build_fixed_macro_candidateで再構成
+  * 既存evaluate_candidateでsafe確認
+
+### 追加 result JSON
+
+* `fixed_macro_order_dp_enabled`
+* `fixed_macro_order_dp_version`
+* `fixed_macro_order_dp_eval_count`
+* `fixed_macro_order_dp_match_count`
+* `fixed_macro_order_dp_mismatch_count`
+* `fixed_macro_order_dp_fallback_count`
+* `fixed_macro_order_dp_transition_query_count`
+
+### ビルド・quick確認
+
+* `cargo build --release` => OK
+* quick seedでpanicなし => OK
+* stdout提出形式 => OK
+* stderr JSON => OK
+* DP mismatch count: 0
+* DP fallback count: 0
+
+### daily確認
+
+* daily 150ケース完走 => OK
+* completed: 150/150
+* `V == M`: 150/150
+* `A <= T`: 150/150
+* `expanded <= T`: 150/150
+* 最小slack: 61
+* daily合計: 36,187
+* 50ケース換算: 12,062.33
+* 平均: 241.25
+* 中央値: 209.5
+* 最大: 765
+* 最小: 60
+* time平均: 1.7185s
+* time最大: 4.2811s
+* time 95%ile: 2.9714s
+
+### 変更前との完全一致
+
+* 最終score: 150/150
+* 最終出力操作列: 別途outファイル比較結果を記載
+* `candidate_baseline_score`: 150/150
+* `candidate_fixed_macro_score`: 150/150
+* `candidate_fixed_order_score`: 150/150
+* `candidate_macro_greedy_score`: 150/150
+* `candidate_macro_greedy_search_score`: 150/150
+* `candidate_macro_reselect_score`: 150/150
+* fixed_order_search関連項目: 150/150
+* macro_greedy_search関連項目: 150/150
+* macro_reselect関連項目: 150/150
+* 各候補completed / A / expanded / slack: 150/150
+* DP mismatch合計: 0
+* DP fallback合計: 0
+
+### DP集計
+
+* DP評価回数: 20,832
+* DP遷移参照回数: 687,666
+* 既存評価との検証回数: 2,118
+* match数: 2,118
+* mismatch数: 0
+* fallback数: 0
+* 1 seedあたりDP評価回数 平均/最大: 138.88 / 147
+* 1 DP評価あたり遷移参照数: 33.01
+
+### キャッシュ比較
+
+| 指標                 |       変更前 |       変更後 |       差分 |
+| ------------------ | --------: | --------: | -------: |
+| path query         | 1,420,330 | 1,487,184 |  +66,854 |
+| cache hit          | 1,126,606 | 1,193,460 |  +66,854 |
+| cache miss         |   293,724 |   293,724 |        0 |
+| Dijkstra実行数        |   293,724 |   293,724 |        0 |
+| reconstructed path | 1,420,330 |   799,518 | -620,812 |
+| cache hit率         |    79.32% |    80.25% |  +0.93pt |
+| fallback           |         0 |         0 |        0 |
+
+### 実行時間比較
+
+| 指標          |       変更前 |       変更後 |   削減率 |
+| ----------- | --------: | --------: | ----: |
+| daily合計     |    36,187 |    36,187 |  完全一致 |
+| 50ケース換算     | 12,062.33 | 12,062.33 |  完全一致 |
+| time平均      |   1.6675s |   1.7185s | -3.1% |
+| time最大      |   4.1535s |   4.2811s | -3.1% |
+| time 95%ile |   2.9392s |   2.9714s | -1.1% |
+
+※削減率が負であるため、実行時間は悪化した。
+
+### 考察
+
+* score、探索結果、候補値は変更前と完全一致した。
+* DP mismatch、fallbackはいずれも0であり、現行評価と同じ結果を返す順序評価基盤を構築できた。
+* DP上で改善した2,118候補だけを既存評価で再構成・検証し、すべて一致した。
+* 操作列再構成数は620,812回、約43.7%削減できた。
+* 一方、全再計算DPでは各近傍評価で順序全体を走査し、終了方向4通りのコストを参照するため、path queryが66,854増加した。
+* cache missとDijkstra実行数は増えておらず、追加参照はすべてcache hitだった。
+* 操作列復元削減の効果より、4方向DPとキャッシュ参照のオーバーヘッドが大きく、平均時間は約3.1%悪化した。
+* 今回の全再計算DP単体では高速化にならなかったが、順序コスト評価と最終操作列再構成を分離できた点は、差分評価へ進む基盤として有効。
+* 次は差分評価へ直接進む前に、固定マクロ・タスク間の4×4遷移行列を事前構築し、探索中のDijkstraキャッシュ照会を配列参照へ置き換えるのがよい。
+
+### 次の判断
+
+* 今回のDP実装は、正しさと評価分離の基盤として維持する。
+* 高速化版としては現状採用根拠が弱いため、提出候補判断は行わない。
+* 次TODOは「固定マクロ・タスク間の4×4遷移行列を事前構築する」とする。
+* 遷移行列化で完全一致と高速化を確認した後、swap / insert差分評価へ進む。
+* 真の大域4状態最適化は、現行探索結果を変更する別戦略として引き続き分離する。
+
 ## 2026-06-06 TODO: 探索後順序に対して固定マクロを再選択する
 
 ### 変更内容
