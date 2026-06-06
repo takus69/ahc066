@@ -19,6 +19,10 @@ const SA_SWAP_PROB_NUM: usize = 4;
 const SA_SWAP_PROB_DEN: usize = 10;
 const FIXED_ORDER_SEARCH_ITER: usize = 20;
 const ENABLE_FIXED_ORDER_SEARCH: bool = true;
+const ENABLE_CONDITIONAL_FIXED_ORDER_SEARCH: bool = true;
+const FIXED_ORDER_SEARCH_MIN_FIXED_SCORE: usize = 180;
+const FIXED_ORDER_SEARCH_MIN_FIXED_GAIN: isize = 40;
+const FIXED_ORDER_SEARCH_GATE_VERSION: &str = "fixed_score_ge_180_or_fixed_gain_ge_40";
 const MACRO_MIN_LEN: usize = 2;
 const MACRO_MAX_LEN: usize = 30;
 const ENABLE_EXTRA_ANALYSIS: bool = false;
@@ -385,6 +389,13 @@ struct FixedOrderSearchStats {
     a: usize,
     expanded: usize,
     slack: isize,
+    skipped: bool,
+    skip_reason: String,
+    condition_fixed_score: usize,
+    condition_fixed_gain: isize,
+    run_count_flag: usize,
+    condition_passed: bool,
+    gate_version: String,
 }
 
 struct Solver {
@@ -1748,19 +1759,62 @@ impl Solver {
     }
 
     fn analyze_fixed_order_search(&mut self, order: &[usize], graph: &[Vec<usize>]) -> Option<Vec<char>> {
+        let condition_fixed_score = self.fixed_macro_analysis.best_score;
+        let condition_fixed_gain = self.fixed_macro_analysis.gain_vs_current;
+        let gate_version = FIXED_ORDER_SEARCH_GATE_VERSION.to_string();
+
         if !ENABLE_FIXED_ORDER_SEARCH || self.fixed_macro_analysis.best_name.is_empty() {
             self.fixed_order_search_stats = FixedOrderSearchStats {
                 enabled: ENABLE_FIXED_ORDER_SEARCH,
+                skipped: true,
+                skip_reason: if ENABLE_FIXED_ORDER_SEARCH {
+                    "no_fixed_macro".to_string()
+                } else {
+                    "disabled".to_string()
+                },
+                condition_fixed_score,
+                condition_fixed_gain,
+                gate_version,
                 ..FixedOrderSearchStats::default()
             };
             return None;
         }
 
         let eval_macro = self.fixed_macro_analysis.best_name.clone();
+        let condition_passed = !ENABLE_CONDITIONAL_FIXED_ORDER_SEARCH
+            || condition_fixed_score >= FIXED_ORDER_SEARCH_MIN_FIXED_SCORE
+            || condition_fixed_gain >= FIXED_ORDER_SEARCH_MIN_FIXED_GAIN;
+
+        if !condition_passed {
+            self.fixed_order_search_stats = FixedOrderSearchStats {
+                enabled: true,
+                eval_macro,
+                score: self.fixed_macro_analysis.best_score,
+                completed: self.fixed_macro_analysis.best_completed,
+                a: self.fixed_macro_analysis.best_a,
+                expanded: self.fixed_macro_analysis.best_expanded,
+                slack: self.fixed_macro_analysis.best_slack,
+                skipped: true,
+                skip_reason: "condition_not_met".to_string(),
+                condition_fixed_score,
+                condition_fixed_gain,
+                condition_passed,
+                gate_version,
+                ..FixedOrderSearchStats::default()
+            };
+            return None;
+        }
+
         let Some(macro_ops) = self.find_fixed_macro_ops(&eval_macro) else {
             self.fixed_order_search_stats = FixedOrderSearchStats {
                 enabled: true,
                 eval_macro,
+                skipped: true,
+                skip_reason: "macro_not_found".to_string(),
+                condition_fixed_score,
+                condition_fixed_gain,
+                condition_passed,
+                gate_version,
                 ..FixedOrderSearchStats::default()
             };
             return None;
@@ -1781,6 +1835,12 @@ impl Solver {
                 a: best_eval.a,
                 expanded: best_eval.expanded,
                 slack: best_eval.slack,
+                skipped: true,
+                skip_reason: "initial_candidate_unsafe".to_string(),
+                condition_fixed_score,
+                condition_fixed_gain,
+                condition_passed,
+                gate_version,
                 ..FixedOrderSearchStats::default()
             };
             return None;
@@ -1828,6 +1888,13 @@ impl Solver {
             a: best_eval.a,
             expanded: best_eval.expanded,
             slack: best_eval.slack,
+            skipped: false,
+            skip_reason: "run".to_string(),
+            condition_fixed_score,
+            condition_fixed_gain,
+            run_count_flag: 1,
+            condition_passed,
+            gate_version,
             ..FixedOrderSearchStats::default()
         };
 
@@ -2271,7 +2338,10 @@ impl Solver {
                 slack: self.input.t as isize,
                 safe: false,
             });
-        let select_fixed_order = if fixed_order_eval.safe && existing_eval.safe {
+        let fixed_order_candidate_exists = fixed_order_candidate.is_some();
+        let select_fixed_order = if !fixed_order_candidate_exists {
+            false
+        } else if fixed_order_eval.safe && existing_eval.safe {
             fixed_order_eval.score < existing_eval.score
         } else if fixed_order_eval.safe {
             true
@@ -2315,12 +2385,16 @@ impl Solver {
         };
 
         self.fixed_order_search_stats.selected = select_fixed_order;
-        self.fixed_order_search_stats.gain = existing_eval.score as isize - fixed_order_eval.score as isize;
-        self.fixed_order_search_stats.score = fixed_order_eval.score;
-        self.fixed_order_search_stats.completed = fixed_order_eval.completed;
-        self.fixed_order_search_stats.a = fixed_order_eval.a;
-        self.fixed_order_search_stats.expanded = fixed_order_eval.expanded;
-        self.fixed_order_search_stats.slack = fixed_order_eval.slack;
+        if fixed_order_candidate_exists {
+            self.fixed_order_search_stats.gain = existing_eval.score as isize - fixed_order_eval.score as isize;
+            self.fixed_order_search_stats.score = fixed_order_eval.score;
+            self.fixed_order_search_stats.completed = fixed_order_eval.completed;
+            self.fixed_order_search_stats.a = fixed_order_eval.a;
+            self.fixed_order_search_stats.expanded = fixed_order_eval.expanded;
+            self.fixed_order_search_stats.slack = fixed_order_eval.slack;
+        } else {
+            self.fixed_order_search_stats.gain = 0;
+        }
 
         if select_fixed_order {
             self.answer = fixed_order_candidate.expect("selected fixed order candidate must exist");
@@ -2347,7 +2421,7 @@ impl Solver {
         let route_bias_selection = self.route_bias_selection_stats;
 
         eprintln!(
-            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"sa_iter_limit":{},"local_search_pass_limit":{},"route_bias_selected":{},"fixed_macro_selected":{},"fixed_macro_selected_gain":{},"fixed_macro_selected_name":"{}","candidate_baseline_score":{},"candidate_fixed_macro_score":{},"candidate_baseline_completed":{},"candidate_fixed_macro_completed":{},"candidate_baseline_A":{},"candidate_fixed_macro_A":{},"candidate_baseline_expanded":{},"candidate_fixed_macro_expanded":{},"candidate_baseline_slack":{},"candidate_fixed_macro_slack":{},"candidate_current_score":{},"candidate_route_bias_score":{},"candidate_current_completed":{},"candidate_route_bias_completed":{},"fixed_macro_candidate_count":{},"fixed_macro_new_candidate_selected":{},"fixed_macro_selected_def_len":{},"fixed_macro_selected_use_count":{},"fixed_order_search_enabled":{},"fixed_order_search_selected":{},"fixed_order_search_score":{},"fixed_order_search_gain":{},"fixed_order_search_eval_macro":"{}","fixed_order_search_iter":{},"fixed_order_search_improve_count":{},"candidate_fixed_order_score":{},"candidate_fixed_order_completed":{},"candidate_fixed_order_A":{},"candidate_fixed_order_expanded":{},"candidate_fixed_order_slack":{}}}"#,
+            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"sa_iter_limit":{},"local_search_pass_limit":{},"route_bias_selected":{},"fixed_macro_selected":{},"fixed_macro_selected_gain":{},"fixed_macro_selected_name":"{}","candidate_baseline_score":{},"candidate_fixed_macro_score":{},"candidate_baseline_completed":{},"candidate_fixed_macro_completed":{},"candidate_baseline_A":{},"candidate_fixed_macro_A":{},"candidate_baseline_expanded":{},"candidate_fixed_macro_expanded":{},"candidate_baseline_slack":{},"candidate_fixed_macro_slack":{},"candidate_current_score":{},"candidate_route_bias_score":{},"candidate_current_completed":{},"candidate_route_bias_completed":{},"fixed_macro_candidate_count":{},"fixed_macro_new_candidate_selected":{},"fixed_macro_selected_def_len":{},"fixed_macro_selected_use_count":{},"fixed_order_search_enabled":{},"fixed_order_search_selected":{},"fixed_order_search_score":{},"fixed_order_search_gain":{},"fixed_order_search_eval_macro":"{}","fixed_order_search_iter":{},"fixed_order_search_improve_count":{},"fixed_order_search_skipped":{},"fixed_order_search_skip_reason":"{}","fixed_order_search_condition_fixed_score":{},"fixed_order_search_condition_fixed_gain":{},"fixed_order_search_run_count_flag":{},"fixed_order_search_condition_passed":{},"fixed_order_search_gate_version":"{}","candidate_fixed_order_score":{},"candidate_fixed_order_completed":{},"candidate_fixed_order_A":{},"candidate_fixed_order_expanded":{},"candidate_fixed_order_slack":{}}}"#,
             score,
             completed_count,
             self.input.m,
@@ -2387,6 +2461,13 @@ impl Solver {
             fixed_order_search.eval_macro.as_str(),
             fixed_order_search.iter,
             fixed_order_search.improve_count,
+            fixed_order_search.skipped,
+            fixed_order_search.skip_reason.as_str(),
+            fixed_order_search.condition_fixed_score,
+            fixed_order_search.condition_fixed_gain,
+            fixed_order_search.run_count_flag,
+            fixed_order_search.condition_passed,
+            fixed_order_search.gate_version.as_str(),
             fixed_order_search.score,
             fixed_order_search.completed,
             fixed_order_search.a,

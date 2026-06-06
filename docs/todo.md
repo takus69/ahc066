@@ -15,57 +15,6 @@
 
 ## 未完了TODO
 
-### 固定マクロ前提探索を効きそうなケースに限定して軽量化する
-
-目的:
-
-- 固定マクロ前提タスク順序探索 ITER20 は提出でも有効だったが、提出時間が `1,547 ms` まで増えた。
-- すべての seed / すべての状況で探索するのではなく、効きそうなケースに限定して、改善を維持しながら実行時間を下げる。
-- 次の悪化許容探索や固定マクロ前提SAに進むための時間余裕を作る。
-
-背景:
-
-- 45候補版: local daily `36,513`, submit `12,834`, submit time `1,060 ms`。
-- 固定マクロ前提探索 ITER80: local daily `36,128` まで改善したが提出TLE。
-- 固定マクロ前提探索 ITER20: local daily `36,366`, submit `12,794`, submit time `1,547 ms`。
-- ITER20 は 53/150 seed で採用され、改善幅は submit で -40 と小さいが、固定マクロ前提探索が提出でも効くことは確認できた。
-
-実装内容:
-
-- まずは分析ログを出し、fixed_order_search が効きやすい条件を確認する。
-- 候補条件例:
-  - `candidate_fixed_macro_score` が大きい seed だけ実行する。
-  - `fixed_macro_selected_gain` が大きい seed だけ実行する。
-  - selected macro が特定の強候補の場合だけ実行する。
-  - `candidate_fixed_macro_score - candidate_baseline_score` や `P` 使用回数を条件にする。
-- 初回実装では、条件を1〜2個に絞って試す。
-- `FIXED_ORDER_SEARCH_ITER = 20` は維持する。
-- 条件を満たさない場合は fixed_order_search をスキップし、既存の fixed_macro 候補を使う。
-- safe 候補比較、stdout、result JSON の仕様は維持する。
-
-追加 result JSON 候補:
-
-- `fixed_order_search_skipped`
-- `fixed_order_search_skip_reason`
-- `fixed_order_search_condition_score`
-- `fixed_order_search_run_count_flag`
-
-確認観点:
-
-- daily 合計が ITER20版 `36,366` にどれだけ近いか。
-- 45候補版 `36,513` より改善を維持できるか。
-- 実行時間が ITER20版より改善するか。
-- fixed_order_search 実行 seed 数と採用 seed 数の関係。
-- スキップした seed に、本来改善できた seed が多く含まれていないか。
-- completed 150/150。
-- `V == M`, `A <= T`, `expanded <= T` が全 seed で成立すること。
-
-次の判断:
-
-- 改善を維持しつつ時間が下がれば、新 baseline とする。
-- 条件判定で改善 seed を落としすぎる場合は、条件を緩める。
-- 時間があまり改善しない場合は、近傍数や候補評価の軽量化へ進む。
-
 ### 固定マクロ前提探索の近傍寄与を分析する
 
 目的:
@@ -248,6 +197,57 @@
 ---
 
 ## 完了TODO
+
+### 固定マクロ前提探索を効きそうなケースに限定して軽量化する
+
+目的:
+
+- 固定マクロ前提タスク順序探索 ITER20 は提出でも有効だったが、提出時間が `1,547 ms` まで増えた。
+- すべての seed / すべての状況で探索するのではなく、効きそうなケースに限定して、改善を維持しながら実行時間を下げる。
+- 次の悪化許容探索や固定マクロ前提SAに進むための時間余裕を作る。
+
+背景:
+
+- 45候補版: local daily `36,513`, submit `12,834`, submit time `1,060 ms`。
+- 固定マクロ前提探索 ITER80: local daily `36,128` まで改善したが提出TLE。
+- 固定マクロ前提探索 ITER20: local daily `36,366`, submit `12,794`, submit time `1,547 ms`。
+- ITER20 は 53/150 seed で採用され、改善幅は submit で -40 と小さいが、固定マクロ前提探索が提出でも効くことは確認できた。
+
+実装内容:
+
+- まずは分析ログを出し、fixed_order_search が効きやすい条件を確認する。
+- 候補条件例:
+  - `candidate_fixed_macro_score` が大きい seed だけ実行する。
+  - `fixed_macro_selected_gain` が大きい seed だけ実行する。
+  - selected macro が特定の強候補の場合だけ実行する。
+  - `candidate_fixed_macro_score - candidate_baseline_score` や `P` 使用回数を条件にする。
+- 初回実装では、条件を1〜2個に絞って試す。
+- `FIXED_ORDER_SEARCH_ITER = 20` は維持する。
+- 条件を満たさない場合は fixed_order_search をスキップし、既存の fixed_macro 候補を使う。
+- safe 候補比較、stdout、result JSON の仕様は維持する。
+
+追加 result JSON 候補:
+
+- `fixed_order_search_skipped`
+- `fixed_order_search_skip_reason`
+- `fixed_order_search_condition_score`
+- `fixed_order_search_run_count_flag`
+
+確認観点:
+
+- daily 合計が ITER20版 `36,366` にどれだけ近いか。
+- 45候補版 `36,513` より改善を維持できるか。
+- 実行時間が ITER20版より改善するか。
+- fixed_order_search 実行 seed 数と採用 seed 数の関係。
+- スキップした seed に、本来改善できた seed が多く含まれていないか。
+- completed 150/150。
+- `V == M`, `A <= T`, `expanded <= T` が全 seed で成立すること。
+
+次の判断:
+
+- 改善を維持しつつ時間が下がれば、新 baseline とする。
+- 条件判定で改善 seed を落としすぎる場合は、条件を緩める。
+- 時間があまり改善しない場合は、近傍数や候補評価の軽量化へ進む。
 
 ### 固定マクロ前提タスク順序探索を軽量化する
 

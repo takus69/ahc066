@@ -1,5 +1,98 @@
 # Log
 
+## 2026-06-04 TODO: 固定マクロ前提探索を効きそうなケースに限定して軽量化する
+
+### 変更内容
+
+* fixed_order_search の実行前に、固定マクロ候補の強さによるゲートを追加。
+* 条件は `candidate_fixed_macro_score >= 180 || fixed_macro_selected_gain >= 40` 相当。
+* `FIXED_ORDER_SEARCH_ITER = 20`、safe 候補比較、stdout 提出形式、Solver内部seedは維持。
+* 条件未達の場合は fixed_order_search をスキップし、既存の fixed_macro 候補をそのまま使用。
+* result JSON に fixed_order_search の skip / condition / run flag を追加。
+
+### 追加 result JSON
+
+* `fixed_order_search_skipped`
+* `fixed_order_search_skip_reason`
+* `fixed_order_search_condition_fixed_score`
+* `fixed_order_search_condition_fixed_gain`
+* `fixed_order_search_run_count_flag`
+* `fixed_order_search_condition_passed`
+* `fixed_order_search_gate_version`
+
+### 確認結果
+
+* `cargo build --release` => OK
+* quick seed で stderr JSON を確認 => OK
+* `python .\simulator.py` => OK
+* daily 合計スコア: 36,404
+* 50ケース換算: 12,134.67
+* 平均スコア: 242.69
+* 中央値: 209.5
+* 最大スコア: 765
+* 最小スコア: 60
+* completed: 150/150
+* `V == M`, `A <= T`, `expanded <= T`: 150/150
+* 最小 slack: 45
+* fixed_order_search 実行 seed 数: 94/150
+* fixed_order_search skip seed 数: 56/150
+* fixed_order_search selected seed 数: 41/150
+* fixed_order_search_improve_count 合計/平均/最大: 48 / 0.32 / 3
+* fixed_order_search_gain 合計/平均/最大: 109 / 0.73 / 10
+* `candidate_fixed_macro_score` 合計: 36,514
+* `candidate_fixed_order_score` 合計: 36,405
+* 採用後 score 合計: 36,404
+* 実行時間 平均/最大/95パーセンタイル: 1.4064s / 3.7040s / 2.6711s
+
+### 比較
+
+| 指標                 |     45候補版 |    ITER20 |      条件付き |
+| ------------------ | --------: | --------: | --------: |
+| daily 合計           |    36,513 |    36,366 |    36,404 |
+| 50ケース換算            | 12,171.00 | 12,122.00 | 12,134.67 |
+| 平均                 |    243.42 |    242.44 |    242.69 |
+| 最大                 |       774 |       765 |       765 |
+| fixed_order実行数     |         - |   150/150 |    94/150 |
+| fixed_order採用数     |         - |    53/150 |    41/150 |
+| fixed_order_gain合計 |         - |       146 |       109 |
+| time 平均            |   1.4131s |   1.3958s |   1.4064s |
+| time 最大            |   3.0508s |   3.6319s |   3.7040s |
+| time 95%ile        |   2.3368s |   2.5165s |   2.6711s |
+
+### 条件付き実行の内訳
+
+| 区分                      | seed数 |    平均時間 |    最大時間 |  95%ile |
+| ----------------------- | ----: | ------: | ------: | ------: |
+| fixed_order_search skip |    56 | 0.8838s | 1.3605s | 1.0807s |
+| fixed_order_search run  |    94 | 1.7177s | 3.7040s | 3.0048s |
+
+### 改善が大きい seed
+
+| seed | 採用score | fixed_macro | fixed_order | gain | 評価マクロ         | improve |
+| ---: | ------: | ----------: | ----------: | ---: | ------------- | ------: |
+|   34 |     457 |         467 |         457 |   10 | `FFFFFFFFRFF` |       1 |
+|  130 |     765 |         774 |         765 |    9 | `FFFFFFFFRFF` |       2 |
+|   41 |     192 |         198 |         192 |    6 | `FFFFFFFR`    |       2 |
+|  115 |     227 |         233 |         227 |    6 | `FFFFL`       |       2 |
+|  111 |     286 |         291 |         286 |    5 | `FFFFFFFFLFF` |       3 |
+|   70 |     350 |         354 |         350 |    4 | `FFFFFFFFLFF` |       1 |
+|   74 |     196 |         200 |         196 |    4 | `FFFFFFRFF`   |       1 |
+|  114 |     278 |         282 |         278 |    4 | `FFFFFFRF`    |       1 |
+
+### 考察
+
+* 条件付き実行により、fixed_order_search 実行数は 150/150 から 94/150 へ減った。
+* 一方で、daily 合計は ITER20 の 36,366 から 36,404 へ +38 悪化した。
+* 45候補版 36,513 よりは -109 改善しており、fixed_order_search の効果は一部維持できている。
+* ITER20 の fixed_order_gain 146 のうち、今回の条件付き版では 109 を回収できた。
+* ただし、実行時間は平均・最大・95%ile すべてで ITER20 より悪化した。
+* skip した seed は平均 0.8838s と軽く、run した seed は平均 1.7177s と重い。
+* 今回のゲートは、軽い seed を多く skip し、重い seed を残す傾向があり、軽量化目的には合わなかった。
+* ITER20 で改善が大きかった seed 13, 149, 1, 88 などを条件で落としており、スコア面でも改善漏れが発生した。
+* この条件のまま新 baseline にする価値は低い。
+* 次に同方向を試すなら、実行対象を 70〜80 seed 程度までさらに絞る強いゲートを試す。
+* あるいは、次 TODO の fixed_order_search 近傍寄与分析へ進み、swap / insert の効率を見て近傍評価自体を軽量化する方がよい。
+
 ## 2026-05-30 TODO: 固定マクロ前提タスク順序探索を軽量化する
 
 ### 変更内容
