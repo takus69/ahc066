@@ -15,60 +15,6 @@
 
 ## 未完了TODO
 
-
-### 探索後順序に対して固定マクロを再選択する
-
-目的:
-
-- 現在は、順序を生成・探索した固定マクロを最後まで固定して評価している。
-- 順序変更後には別のマクロが最適になっている可能性があるため、順序とマクロの片方向最適化を解消する。
-- 初回は再選択を1回だけ行い、再選択したマクロでの2回目の順序探索は行わない。
-
-対象:
-
-- 既存fixed_order_search後の順序。
-- macro_greedy_search後の各順序、または6候補中の最良順序。
-- 初回実装では変更範囲と計算量を見て、macro_greedy_search最良順序を優先してよい。
-
-実装内容:
-
-- 探索前または探索中に固定していたマクロを`M0`とする。
-- `M0`固定で順序探索を行い、探索後順序`O1`を得る。
-- `O1`に対して固定マクロ候補セットを再評価し、best macro `M1`を選ぶ。
-- `M1`で操作列を再構成し、safe候補を最終比較へ追加する。
-- 初回はマクロ再選択を1回だけ行う。
-- `M1`固定で2回目の順序探索は行わない。
-- 固定マクロDijkstra遅延キャッシュを再利用する。
-- 既存候補、RNG系列、safe判定、stdout形式は維持する。
-- 同点時は既存候補を優先し、厳密改善時のみ採用する。
-
-追加 result JSON 候補:
-
-- `macro_reselect_enabled`
-- `macro_reselect_source`
-- `macro_reselect_initial_macro`
-- `macro_reselect_best_macro`
-- `macro_reselect_macro_changed`
-- `macro_reselect_score`
-- `macro_reselect_gain`
-- `macro_reselect_selected`
-- `macro_reselect_candidate_count`
-
-確認観点:
-
-- `M0 != M1`となるseed数。
-- 再選択だけで改善するseed数、gain合計、最大gain。
-- fixed_order_search起点とmacro_greedy_search起点のどちらで効くか。
-- 再選択後にさらに順序探索する価値があるか。
-- Dijkstra実行数、cache hit率、実行時間。
-- 既存候補関連項目が変更前と一致すること。
-- completed 150/150。
-- `V == M`, `A <= T`, `expanded <= T`が全seedで成立すること。
-
-次の判断:
-
-- 改善が出れば、`マクロ選択 → 順序探索 → マクロ再選択`の交互最適化を複数回行う。
-- 改善が小さい場合は、向き4状態DPと差分評価を優先する。
 ### 固定マクロ順序評価を向き4状態DPへ分離する
 
 目的:
@@ -400,44 +346,42 @@
 
 ## 完了TODO
 
-### macro_greedy順序に固定マクロ前提探索を適用する
+### fixed_order_search 後に固定マクロを再選択する
 
 目的:
 
-- 固定マクロ前提で生成したmacro_greedy順序を、同じ固定マクロscoreでさらに改善する。
-- 通常距離ベースではない初期解と探索目的関数を一貫させる。
+- 現在は初期順序で最良だった固定マクロを、順序探索中も最後まで固定している。
+- 順序変更後には別マクロが最適になっている可能性があるため、順序とマクロの片方向最適化を解消する。
 
 実装内容:
 
-- macro_greedy対象6マクロそれぞれの貪欲順序を初期解として保持。
-- 各マクロについて、同じ固定マクロを評価関数にしたswap / insert山登りを20反復実行。
-- 改善時のみ受理。
-- 6マクロの探索後候補中の最良を`macro_greedy_search`候補として追加。
-- 既存fixed_order_searchと近傍生成処理を共通化。
-- 既存RNGのcloneを使い、既存候補の乱数系列を維持。
-- 固定マクロDijkstra遅延キャッシュを探索中も共通利用。
+- 現順序でbest macro `M0`を選ぶ。
+- `M0`固定で既存fixed_order_searchを行い、順序`O1`を得る。
+- `O1`に対して固定マクロ候補セットを再評価し、best macro `M1`を選ぶ。
+- 初回は再選択を1回だけ行う。
+- `M1`で再構成した候補をsafe比較に追加する。
+- 初回は`M1`固定で2回目の順序探索までは行わない。
 
-結果:
+追加 result JSON 候補:
 
-- local daily: `36,266 -> 36,207`
-- local 50eq: `12,088.67 -> 12,069.00`
-- macro_greedy_search最終採用: `20/150`
-- 最終gain合計: `59`
-- macro_greedy自身に対するsearch gain合計: `414`
-- improve count合計: `1,078`
-- 1 seed平均で6マクロ中約4マクロが改善。
-- swap改善率: `5.86%`
-- insert改善率: `6.10%`
-- time平均/最大/95%ile: `1.5843s / 4.1076s / 2.4854s`
-- cache hit率: `79.88%`
-- 既存候補関連項目は150/150一致。
-- 最終score悪化seedは0/150。
+- `fixed_order_reselect_enabled`
+- `fixed_order_initial_macro`
+- `fixed_order_reselected_macro`
+- `fixed_order_macro_changed`
+- `fixed_order_reselect_score`
+- `fixed_order_reselect_gain`
+
+確認観点:
+
+- `M0 != M1`となるseed数。
+- 再選択だけで改善するseed数とgain。
+- 実行時間増加。
+- 再選択後にさらに順序探索する価値があるか。
 
 次の判断:
 
-- 固定マクロ前提初期順序と同目的関数での探索は有効。
-- 次は探索後順序に対して固定マクロを再選択し、順序とマクロの片方向最適化を解消する。
-
+- 改善が出れば、`macro選択 → 順序探索`の交互最適化を複数回行う。
+- 改善が小さければ、固定マクロ評価の高速化を先に行う。
 
 ### 固定マクロ状態グラフの最短路を前計算する
 

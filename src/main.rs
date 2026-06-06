@@ -43,6 +43,8 @@ const ENABLE_DETAILED_ROUTE_BIAS_ANALYSIS: bool = false;
 const ENABLE_MACRO_GREEDY_ORDER: bool = true;
 const ENABLE_FIXED_MACRO_PATH_CACHE: bool = true;
 const ENABLE_MACRO_GREEDY_SEARCH: bool = true;
+const ENABLE_MACRO_RESELECT: bool = true;
+const MACRO_RESELECT_SOURCE: &str = "macro_greedy_search_best";
 const MACRO_GREEDY_SEARCH_ITER: usize = 20;
 const MACRO_GREEDY_SEARCH_VERSION: &str = "hc20_swap4_insert6_v1";
 const FIXED_MACRO_PATH_CACHE_VERSION: &str = "lazy_start_state_v1";
@@ -453,6 +455,30 @@ struct MacroGreedySeed {
     eval: CandidateEvaluation,
 }
 
+#[derive(Clone, Debug)]
+struct MacroGreedySearchResult {
+    candidate: Vec<char>,
+    order: Vec<usize>,
+    macro_name: &'static str,
+}
+
+#[derive(Clone, Debug, Default)]
+struct MacroReselectStats {
+    enabled: bool,
+    source: String,
+    initial_macro: String,
+    best_macro: String,
+    macro_changed: bool,
+    score: usize,
+    gain: isize,
+    selected: bool,
+    candidate_count: usize,
+    completed: bool,
+    a: usize,
+    expanded: usize,
+    slack: isize,
+}
+
 #[derive(Clone, Debug, Default)]
 struct MacroGreedySearchStats {
     enabled: bool,
@@ -522,6 +548,7 @@ struct Solver {
     fixed_order_search_stats: FixedOrderSearchStats,
     macro_greedy_stats: MacroGreedyStats,
     macro_greedy_search_stats: MacroGreedySearchStats,
+    macro_reselect_stats: MacroReselectStats,
     fixed_macro_path_cache: RefCell<HashMap<u64, HashMap<usize, FixedMacroDijkstraResult>>>,
     fixed_macro_cache_stats: RefCell<FixedMacroCacheStats>,
     multi_macro_analysis: MultiMacroAnalysis,
@@ -559,6 +586,7 @@ impl Solver {
             fixed_order_search_stats: FixedOrderSearchStats::default(),
             macro_greedy_stats: MacroGreedyStats::default(),
             macro_greedy_search_stats: MacroGreedySearchStats::default(),
+            macro_reselect_stats: MacroReselectStats::default(),
             fixed_macro_path_cache: RefCell::new(HashMap::new()),
             fixed_macro_cache_stats: RefCell::new(FixedMacroCacheStats::default()),
             multi_macro_analysis: MultiMacroAnalysis::default(),
@@ -618,14 +646,22 @@ impl Solver {
         let fixed_order_candidate = self.analyze_fixed_order_search(&order, &graph);
         let (macro_greedy_candidate, macro_greedy_seeds) =
             self.analyze_macro_greedy_candidates(&order, &graph);
-        let macro_greedy_search_candidate =
+        let macro_greedy_search_result =
             self.analyze_macro_greedy_search(&macro_greedy_seeds, &graph);
+        let macro_reselect_candidate = self.analyze_macro_reselect(
+            macro_greedy_search_result.as_ref(),
+            &graph,
+        );
+        let macro_greedy_search_candidate = macro_greedy_search_result
+            .as_ref()
+            .map(|result| result.candidate.clone());
         self.select_best_fixed_macro_candidate(
             baseline_candidate,
             fixed_macro_candidate,
             fixed_order_candidate,
             macro_greedy_candidate,
             macro_greedy_search_candidate,
+            macro_reselect_candidate,
         );
     }
 
@@ -2181,7 +2217,7 @@ impl Solver {
         &mut self,
         seeds: &[MacroGreedySeed],
         graph: &[Vec<usize>],
-    ) -> Option<Vec<char>> {
+    ) -> Option<MacroGreedySearchResult> {
         self.macro_greedy_search_stats = MacroGreedySearchStats {
             enabled: ENABLE_MACRO_GREEDY_SEARCH,
             version: MACRO_GREEDY_SEARCH_VERSION.to_string(),
@@ -2197,6 +2233,7 @@ impl Solver {
         // The search consumes only this clone, so existing candidate RNG streams stay unchanged.
         let mut search_rng = self.rng.clone();
         let mut best_candidate: Option<Vec<char>> = None;
+        let mut best_order: Option<Vec<usize>> = None;
         let mut best_eval: Option<CandidateEvaluation> = None;
         let mut best_name = "";
         let mut best_initial_score = 0usize;
@@ -2268,6 +2305,7 @@ impl Solver {
                 best_use_count = current_candidate.iter().filter(|&&op| op == 'P').count();
                 best_eval = Some(current_eval);
                 best_candidate = Some(current_candidate);
+                best_order = Some(current_order);
             }
 
         }
@@ -2293,6 +2331,67 @@ impl Solver {
             self.macro_greedy_search_stats.best_final_score = eval.score;
             self.macro_greedy_search_stats.best_order_diff_count = best_order_diff_count;
             self.macro_greedy_search_stats.best_macro_use_count = best_use_count;
+        }
+
+        match (best_candidate, best_order) {
+            (Some(candidate), Some(order)) => Some(MacroGreedySearchResult {
+                candidate,
+                order,
+                macro_name: best_name,
+            }),
+            _ => None,
+        }
+    }
+
+    fn analyze_macro_reselect(
+        &mut self,
+        source: Option<&MacroGreedySearchResult>,
+        graph: &[Vec<usize>],
+    ) -> Option<Vec<char>> {
+        self.macro_reselect_stats = MacroReselectStats {
+            enabled: ENABLE_MACRO_RESELECT,
+            source: MACRO_RESELECT_SOURCE.to_string(),
+            candidate_count: if ENABLE_MACRO_RESELECT && source.is_some() {
+                FIXED_MACRO_CANDIDATES.len()
+            } else {
+                0
+            },
+            ..MacroReselectStats::default()
+        };
+
+        if !ENABLE_MACRO_RESELECT {
+            return None;
+        }
+        let source = source?;
+        self.macro_reselect_stats.initial_macro = source.macro_name.to_string();
+        let source_eval = self.evaluate_candidate(&source.candidate);
+
+        let mut best_candidate: Option<Vec<char>> = None;
+        let mut best_eval: Option<CandidateEvaluation> = None;
+        let mut best_name = "";
+
+        for &(name, macro_ops, _) in FIXED_MACRO_CANDIDATES {
+            let candidate = self.build_fixed_macro_candidate(&source.order, macro_ops, graph);
+            let eval = self.evaluate_candidate(&candidate);
+            if !eval.safe {
+                continue;
+            }
+            if best_eval.as_ref().map_or(true, |best| eval.score < best.score) {
+                best_name = name;
+                best_eval = Some(eval);
+                best_candidate = Some(candidate);
+            }
+        }
+
+        if let Some(eval) = best_eval {
+            self.macro_reselect_stats.best_macro = best_name.to_string();
+            self.macro_reselect_stats.macro_changed = best_name != source.macro_name;
+            self.macro_reselect_stats.score = eval.score;
+            self.macro_reselect_stats.gain = source_eval.score as isize - eval.score as isize;
+            self.macro_reselect_stats.completed = eval.completed;
+            self.macro_reselect_stats.a = eval.a;
+            self.macro_reselect_stats.expanded = eval.expanded;
+            self.macro_reselect_stats.slack = eval.slack;
         }
 
         best_candidate
@@ -2820,6 +2919,7 @@ impl Solver {
         fixed_order_candidate: Option<Vec<char>>,
         macro_greedy_candidate: Option<Vec<char>>,
         macro_greedy_search_candidate: Option<Vec<char>>,
+        macro_reselect_candidate: Option<Vec<char>>,
     ) {
         let baseline_eval = self.evaluate_candidate(&baseline_candidate);
         let fixed_eval = fixed_macro_candidate
@@ -2933,6 +3033,36 @@ impl Solver {
             self.macro_greedy_search_stats.slack = macro_greedy_search_eval.slack;
         }
 
+        let existing_after_macro_greedy_search_eval = if select_macro_greedy_search {
+            macro_greedy_search_eval
+        } else {
+            existing_after_macro_greedy_eval
+        };
+        let macro_reselect_eval = macro_reselect_candidate
+            .as_ref()
+            .map(|candidate| self.evaluate_candidate(candidate))
+            .unwrap_or_else(|| CandidateEvaluation {
+                score: self.input.t * self.input.m,
+                a: 0,
+                expanded: 0,
+                completed: false,
+                slack: self.input.t as isize,
+                safe: false,
+            });
+        let macro_reselect_candidate_exists = macro_reselect_candidate.is_some();
+        let select_macro_reselect = macro_reselect_candidate_exists
+            && macro_reselect_eval.safe
+            && (!existing_after_macro_greedy_search_eval.safe
+                || macro_reselect_eval.score < existing_after_macro_greedy_search_eval.score);
+        self.macro_reselect_stats.selected = select_macro_reselect;
+        if macro_reselect_candidate_exists {
+            self.macro_reselect_stats.score = macro_reselect_eval.score;
+            self.macro_reselect_stats.completed = macro_reselect_eval.completed;
+            self.macro_reselect_stats.a = macro_reselect_eval.a;
+            self.macro_reselect_stats.expanded = macro_reselect_eval.expanded;
+            self.macro_reselect_stats.slack = macro_reselect_eval.slack;
+        }
+
         let selected_name = if select_fixed {
             self.fixed_macro_analysis.best_name.clone()
         } else {
@@ -2980,7 +3110,10 @@ impl Solver {
             self.fixed_order_search_stats.gain = 0;
         }
 
-        if select_macro_greedy_search {
+        if select_macro_reselect {
+            self.answer = macro_reselect_candidate
+                .expect("selected macro reselect candidate must exist");
+        } else if select_macro_greedy_search {
             self.answer = macro_greedy_search_candidate
                 .expect("selected macro greedy search candidate must exist");
         } else if select_macro_greedy {
@@ -3009,6 +3142,7 @@ impl Solver {
         let fixed_order_search = &self.fixed_order_search_stats;
         let macro_greedy = &self.macro_greedy_stats;
         let macro_greedy_search = &self.macro_greedy_search_stats;
+        let macro_reselect = &self.macro_reselect_stats;
         let fixed_macro_cache = self.fixed_macro_path_cache.borrow();
         let fixed_macro_cache_stats = self.fixed_macro_cache_stats.borrow();
         let fixed_macro_cache_macro_count = fixed_macro_cache.len();
@@ -3024,7 +3158,7 @@ impl Solver {
         };
 
         eprintln!(
-            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"sa_iter_limit":{},"local_search_pass_limit":{},"route_bias_selected":{},"fixed_macro_selected":{},"fixed_macro_selected_gain":{},"fixed_macro_selected_name":"{}","candidate_baseline_score":{},"candidate_fixed_macro_score":{},"candidate_baseline_completed":{},"candidate_fixed_macro_completed":{},"candidate_baseline_A":{},"candidate_fixed_macro_A":{},"candidate_baseline_expanded":{},"candidate_fixed_macro_expanded":{},"candidate_baseline_slack":{},"candidate_fixed_macro_slack":{},"candidate_current_score":{},"candidate_route_bias_score":{},"candidate_current_completed":{},"candidate_route_bias_completed":{},"fixed_macro_candidate_count":{},"fixed_macro_new_candidate_selected":{},"fixed_macro_selected_def_len":{},"fixed_macro_selected_use_count":{},"fixed_order_search_enabled":{},"fixed_order_search_selected":{},"fixed_order_search_score":{},"fixed_order_search_gain":{},"fixed_order_search_eval_macro":"{}","fixed_order_search_iter":{},"fixed_order_search_improve_count":{},"fixed_order_search_skipped":{},"fixed_order_search_skip_reason":"{}","fixed_order_search_condition_fixed_score":{},"fixed_order_search_condition_fixed_gain":{},"fixed_order_search_run_count_flag":{},"fixed_order_search_condition_passed":{},"fixed_order_search_gate_version":"{}","fixed_order_swap_try_count":{},"fixed_order_insert_try_count":{},"fixed_order_swap_improve_count":{},"fixed_order_insert_improve_count":{},"fixed_order_swap_accept_count":{},"fixed_order_insert_accept_count":{},"fixed_order_swap_gain":{},"fixed_order_insert_gain":{},"fixed_order_swap_max_gain":{},"fixed_order_insert_max_gain":{},"fixed_order_last_improve_neighbor":"{}","candidate_fixed_order_score":{},"candidate_fixed_order_completed":{},"candidate_fixed_order_A":{},"candidate_fixed_order_expanded":{},"candidate_fixed_order_slack":{},"macro_greedy_enabled":{},"macro_greedy_candidate_count":{},"macro_greedy_candidate_set_version":"{}","macro_greedy_selected":{},"macro_greedy_best_macro":"{}","macro_greedy_score":{},"macro_greedy_gain":{},"candidate_macro_greedy_score":{},"candidate_macro_greedy_completed":{},"candidate_macro_greedy_A":{},"candidate_macro_greedy_expanded":{},"candidate_macro_greedy_slack":{},"macro_greedy_order_diff_count":{},"macro_greedy_order_same_position_count":{},"macro_greedy_best_macro_use_count":{},"macro_greedy_best_macro_def_len":{},"macro_greedy_best_expanded":{},"macro_greedy_best_slack":{},"macro_greedy_search_enabled":{},"macro_greedy_search_version":"{}","macro_greedy_search_iter":{},"macro_greedy_search_selected":{},"macro_greedy_search_best_macro":"{}","macro_greedy_search_score":{},"macro_greedy_search_gain":{},"macro_greedy_search_improve_count":{},"candidate_macro_greedy_search_score":{},"candidate_macro_greedy_search_completed":{},"candidate_macro_greedy_search_A":{},"candidate_macro_greedy_search_expanded":{},"candidate_macro_greedy_search_slack":{},"macro_greedy_search_swap_try_count":{},"macro_greedy_search_insert_try_count":{},"macro_greedy_search_swap_improve_count":{},"macro_greedy_search_insert_improve_count":{},"macro_greedy_search_swap_gain":{},"macro_greedy_search_insert_gain":{},"macro_greedy_search_swap_max_gain":{},"macro_greedy_search_insert_max_gain":{},"macro_greedy_search_improved_macro_count":{},"macro_greedy_search_best_initial_score":{},"macro_greedy_search_best_final_score":{},"macro_greedy_search_best_order_diff_count":{},"macro_greedy_search_best_macro_use_count":{},"fixed_macro_cache_enabled":{},"fixed_macro_cache_version":"{}","fixed_macro_cache_macro_count":{},"fixed_macro_cache_dijkstra_run_count":{},"fixed_macro_cache_hit_count":{},"fixed_macro_cache_miss_count":{},"fixed_macro_cache_start_state_count":{},"fixed_macro_cache_path_query_count":{},"fixed_macro_cache_reconstructed_path_count":{},"fixed_macro_cache_fallback_count":{},"fixed_macro_cache_total_state_count":{},"fixed_macro_cache_peak_entries":{}}}"#,
+            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"sa_iter_limit":{},"local_search_pass_limit":{},"route_bias_selected":{},"fixed_macro_selected":{},"fixed_macro_selected_gain":{},"fixed_macro_selected_name":"{}","candidate_baseline_score":{},"candidate_fixed_macro_score":{},"candidate_baseline_completed":{},"candidate_fixed_macro_completed":{},"candidate_baseline_A":{},"candidate_fixed_macro_A":{},"candidate_baseline_expanded":{},"candidate_fixed_macro_expanded":{},"candidate_baseline_slack":{},"candidate_fixed_macro_slack":{},"candidate_current_score":{},"candidate_route_bias_score":{},"candidate_current_completed":{},"candidate_route_bias_completed":{},"fixed_macro_candidate_count":{},"fixed_macro_new_candidate_selected":{},"fixed_macro_selected_def_len":{},"fixed_macro_selected_use_count":{},"fixed_order_search_enabled":{},"fixed_order_search_selected":{},"fixed_order_search_score":{},"fixed_order_search_gain":{},"fixed_order_search_eval_macro":"{}","fixed_order_search_iter":{},"fixed_order_search_improve_count":{},"fixed_order_search_skipped":{},"fixed_order_search_skip_reason":"{}","fixed_order_search_condition_fixed_score":{},"fixed_order_search_condition_fixed_gain":{},"fixed_order_search_run_count_flag":{},"fixed_order_search_condition_passed":{},"fixed_order_search_gate_version":"{}","fixed_order_swap_try_count":{},"fixed_order_insert_try_count":{},"fixed_order_swap_improve_count":{},"fixed_order_insert_improve_count":{},"fixed_order_swap_accept_count":{},"fixed_order_insert_accept_count":{},"fixed_order_swap_gain":{},"fixed_order_insert_gain":{},"fixed_order_swap_max_gain":{},"fixed_order_insert_max_gain":{},"fixed_order_last_improve_neighbor":"{}","candidate_fixed_order_score":{},"candidate_fixed_order_completed":{},"candidate_fixed_order_A":{},"candidate_fixed_order_expanded":{},"candidate_fixed_order_slack":{},"macro_greedy_enabled":{},"macro_greedy_candidate_count":{},"macro_greedy_candidate_set_version":"{}","macro_greedy_selected":{},"macro_greedy_best_macro":"{}","macro_greedy_score":{},"macro_greedy_gain":{},"candidate_macro_greedy_score":{},"candidate_macro_greedy_completed":{},"candidate_macro_greedy_A":{},"candidate_macro_greedy_expanded":{},"candidate_macro_greedy_slack":{},"macro_greedy_order_diff_count":{},"macro_greedy_order_same_position_count":{},"macro_greedy_best_macro_use_count":{},"macro_greedy_best_macro_def_len":{},"macro_greedy_best_expanded":{},"macro_greedy_best_slack":{},"macro_greedy_search_enabled":{},"macro_greedy_search_version":"{}","macro_greedy_search_iter":{},"macro_greedy_search_selected":{},"macro_greedy_search_best_macro":"{}","macro_greedy_search_score":{},"macro_greedy_search_gain":{},"macro_greedy_search_improve_count":{},"candidate_macro_greedy_search_score":{},"candidate_macro_greedy_search_completed":{},"candidate_macro_greedy_search_A":{},"candidate_macro_greedy_search_expanded":{},"candidate_macro_greedy_search_slack":{},"macro_greedy_search_swap_try_count":{},"macro_greedy_search_insert_try_count":{},"macro_greedy_search_swap_improve_count":{},"macro_greedy_search_insert_improve_count":{},"macro_greedy_search_swap_gain":{},"macro_greedy_search_insert_gain":{},"macro_greedy_search_swap_max_gain":{},"macro_greedy_search_insert_max_gain":{},"macro_greedy_search_improved_macro_count":{},"macro_greedy_search_best_initial_score":{},"macro_greedy_search_best_final_score":{},"macro_greedy_search_best_order_diff_count":{},"macro_greedy_search_best_macro_use_count":{},"macro_reselect_enabled":{},"macro_reselect_source":"{}","macro_reselect_initial_macro":"{}","macro_reselect_best_macro":"{}","macro_reselect_macro_changed":{},"macro_reselect_score":{},"macro_reselect_gain":{},"macro_reselect_selected":{},"macro_reselect_candidate_count":{},"candidate_macro_reselect_score":{},"candidate_macro_reselect_completed":{},"candidate_macro_reselect_A":{},"candidate_macro_reselect_expanded":{},"candidate_macro_reselect_slack":{},"fixed_macro_cache_enabled":{},"fixed_macro_cache_version":"{}","fixed_macro_cache_macro_count":{},"fixed_macro_cache_dijkstra_run_count":{},"fixed_macro_cache_hit_count":{},"fixed_macro_cache_miss_count":{},"fixed_macro_cache_start_state_count":{},"fixed_macro_cache_path_query_count":{},"fixed_macro_cache_reconstructed_path_count":{},"fixed_macro_cache_fallback_count":{},"fixed_macro_cache_total_state_count":{},"fixed_macro_cache_peak_entries":{}}}"#,
             score,
             completed_count,
             self.input.m,
@@ -3131,6 +3265,20 @@ impl Solver {
             macro_greedy_search.best_final_score,
             macro_greedy_search.best_order_diff_count,
             macro_greedy_search.best_macro_use_count,
+            macro_reselect.enabled,
+            macro_reselect.source.as_str(),
+            macro_reselect.initial_macro.as_str(),
+            macro_reselect.best_macro.as_str(),
+            macro_reselect.macro_changed,
+            macro_reselect.score,
+            macro_reselect.gain,
+            macro_reselect.selected,
+            macro_reselect.candidate_count,
+            macro_reselect.score,
+            macro_reselect.completed,
+            macro_reselect.a,
+            macro_reselect.expanded,
+            macro_reselect.slack,
             ENABLE_FIXED_MACRO_PATH_CACHE,
             FIXED_MACRO_PATH_CACHE_VERSION,
             fixed_macro_cache_macro_count,

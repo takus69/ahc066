@@ -1,5 +1,183 @@
 # Log
 
+## 2026-06-06 TODO: 探索後順序に対して固定マクロを再選択する
+
+### 変更内容
+
+* macro_greedy_searchの6マクロ中で最良となった探索後順序を保持。
+* 最良順序を固定したまま、既存固定マクロ45候補を1回再評価。
+* 最良マクロM1で操作列を再構成し、safe候補として既存最終比較の最後に追加。
+* 同点では既存候補を優先し、厳密改善時のみ採用。
+* 再選択後の2回目の順序探索、fixed_order_search起点の再選択は実施していない。
+* 固定マクロDijkstra遅延キャッシュを共通利用。
+* 既存RNG系列、Solver内部seed、stdout形式を維持。
+
+### 再選択設定
+
+* `ENABLE_MACRO_RESELECT = true`
+* `macro_reselect_source = "macro_greedy_search_best"`
+* 対象順序数: 1
+* 再評価マクロ数: 45
+* 再選択ラウンド数: 1
+* 再選択後の順序探索: なし
+* 採用条件:
+
+  * safe
+  * 既存最終候補よりscoreが厳密に小さい
+
+### 追加 result JSON
+
+* `macro_reselect_enabled`
+* `macro_reselect_source`
+* `macro_reselect_initial_macro`
+* `macro_reselect_best_macro`
+* `macro_reselect_macro_changed`
+* `macro_reselect_score`
+* `macro_reselect_gain`
+* `macro_reselect_selected`
+* `macro_reselect_candidate_count`
+* `candidate_macro_reselect_score`
+* `candidate_macro_reselect_completed`
+* `candidate_macro_reselect_A`
+* `candidate_macro_reselect_expanded`
+* `candidate_macro_reselect_slack`
+
+### 確認結果
+
+* `cargo build --release` => OK
+* quick seedでpanicなし => OK
+* stdout提出形式 => OK
+* stderr JSON => OK
+* daily 150ケース完走 => OK
+* completed: 150/150
+* `V == M`: 150/150
+* `A <= T`: 150/150
+* `expanded <= T`: 150/150
+* 最小slack: 61
+* daily合計: 36,187
+* 50ケース換算: 12,062.33
+* 平均: 241.25
+* 中央値: 209.5
+* 最大: 765
+* 最小: 60
+* time 平均/最大/95%ile: 1.6675s / 4.1535s / 2.9392s
+
+### 再選択効果
+
+* `M0 != M1` seed数: 56/150
+* `macro_reselect_gain > 0` seed数: 48/150
+* gain合計: 193
+* 改善seed平均gain: 4.02
+* 最大gain: 14
+* 最終採用seed数: 9/150
+* M0とM1が同じseed数: 94/150
+* 再選択候補がmacro_greedy_search候補と同scoreのseed数: 102/150
+* 最終候補としてのgain合計: 20
+* 最終候補としての最大gain: 5
+
+### 主なM0 → M1 組み合わせ
+
+| M0            | M1           | seed数 | gain合計 | 最終採用数 |
+| ------------- | ------------ | ----: | -----: | ----: |
+| `FFFFFFRF`    | `FFFFRF`     |     - |      7 |     2 |
+| `FFFFFFRFF`   | `FFFFFFFRF`  |     - |     13 |     1 |
+| `FFFFFFFFLFF` | `FFFFFFFFFR` |     - |      7 |     1 |
+| `FFFFFFLFF`   | `FFFFLF`     |     - |      7 |     1 |
+| `FFFFFFLF`    | `FFFFFFFLF`  |     - |      4 |     1 |
+| `FFFFFFLF`    | `FFFFFFRF`   |     - |      3 |     1 |
+| `FFFFFFRFF`   | `FFFFRFF`    |     - |      3 |     1 |
+| `FFFFFFLF`    | `FFFFFFFRF`  |     - |      2 |     1 |
+
+### 再選択後マクロ分布
+
+| macro        | 最良seed数 | 改善seed数 | 最終採用数 | gain合計 |
+| ------------ | ------: | ------: | ----: | -----: |
+| `FFFFFFFRF`  |       6 |       5 |     2 |     35 |
+| `FFFFFRF`    |       3 |       3 |     2 |     12 |
+| `FFFFFFFFFR` |       2 |       2 |     1 |      9 |
+| `FFFFFFLFF`  |      19 |       4 |     1 |      8 |
+| `FFFFLF`     |       1 |       1 |     1 |      7 |
+| `FFFFRFF`    |       2 |       2 |     1 |      6 |
+| `FFFFFFFLF`  |       4 |       3 |     1 |      5 |
+
+### 改善が大きいseed
+
+| seed | search score | reselect score | gain | M0            | M1            | 最終採用  |
+| ---: | -----------: | -------------: | ---: | ------------- | ------------- | ----- |
+|   42 |          233 |            219 |   14 | `FFFFFFRFF`   | `FFFFFFFFLFF` | false |
+|   90 |          343 |            329 |   14 | `FFFFFFFFRFF` | `FFFFLFF`     | false |
+|  100 |          173 |            160 |   13 | `FFFFFFRFF`   | `FFFFFFFRF`   | true  |
+|   40 |          207 |            198 |    9 | `FFFFFFLF`    | `FFFFFFFFLF`  | false |
+|   97 |          278 |            270 |    8 | `FFFFFFFFRFF` | `FFFFFFFRF`   | false |
+|   67 |          266 |            258 |    8 | `FFFFFFFFRFF` | `FFFFFFFRF`   | false |
+|  101 |          105 |             98 |    7 | `FFFFFFLFF`   | `FFFFLF`      | true  |
+|  108 |          113 |            106 |    7 | `FFFFFFFFLFF` | `FFFFFFFFFR`  | true  |
+
+### キャッシュ・実行時間
+
+* path query合計: 1,420,330
+* cache hit合計: 1,126,606
+* cache miss合計: 293,724
+* Dijkstra実行数: 293,724
+* cache hit率: 79.32%
+* fallback: 0
+* 変更前time平均: 1.5843s
+* 変更後time平均: 1.6675s
+* 変更前time最大: 4.1076s
+* 変更後time最大: 4.1535s
+* 変更前time 95%ile: 2.4854s
+* 変更後time 95%ile: 2.9392s
+* path query増加: 217,710
+* Dijkstra実行数増加: 51,713
+
+### 既存候補完全一致
+
+* `candidate_baseline_score`: 150/150
+* `candidate_fixed_macro_score`: 150/150
+* `candidate_fixed_order_score`: 150/150
+* `candidate_macro_greedy_score`: 150/150
+* `candidate_macro_greedy_search_score`: 150/150
+* `macro_greedy_best_macro`: 150/150
+* `macro_greedy_search_best_macro`: 150/150
+* macro_greedy_search関連項目: 150/150
+* fixed_order_search関連項目: 150/150
+* 最終score改善seed: 9/150
+* 最終score同値seed: 141/150
+* 最終score悪化seed: 0/150
+
+### 比較
+
+| 指標          | macro_greedy_search |  macro再選択 |
+| ----------- | ------------------: | --------: |
+| daily合計     |              36,207 |    36,187 |
+| 50ケース換算     |           12,069.00 | 12,062.33 |
+| 最終改善seed    |                   - |     9/150 |
+| 最終gain合計    |                   - |        20 |
+| time平均      |             1.5843s |   1.6675s |
+| time最大      |             4.1076s |   4.1535s |
+| time 95%ile |             2.4854s |   2.9392s |
+| path query  |           1,202,620 | 1,420,330 |
+| Dijkstra実行数 |             242,011 |   293,724 |
+| cache hit率  |              79.88% |    79.32% |
+
+### 考察
+
+* 探索後順序に対する固定マクロ再選択は有効だった。
+* 56/150 seedで探索時マクロM0と再選択後マクロM1が異なり、順序変更後に最適マクロが変わる仮説を確認できた。
+* 48/150 seedでmacro_greedy_search候補自体は改善し、候補内gain合計は193、最大gainは14だった。
+* 一方、既存の他候補が既に強いため、最終採用は9/150 seed、daily改善は20に留まった。
+* 長い6マクロは順序生成・探索の誘導には有効だが、探索後順序の最終圧縮では短いマクロや別系統のマクロが最良になる場合がある。
+* 再選択によりDijkstra実行数が51,713回増え、平均時間は約5%、95%ileは約18%悪化した。
+* 改善方向は正しいが、現状の全45候補再評価は費用対効果が高いとはいえない。
+* fixed_order_search起点への単純拡張や複数回交互最適化は、現時点では実行時間リスクに対して改善期待が小さい。
+* 次は向き4状態DPによる順序評価の分離・高速化を優先し、その後に再選択や交互最適化を安価に広げるのがよい。
+
+### 次の判断
+
+* 今回のmacro_reselect候補はdailyを悪化なしで20改善しているため、ローカルベストとして維持してよい。
+* ただし、次TODOはfixed_order_search後順序への再選択ではなく、既存予定どおり「固定マクロ順序評価を向き4状態DPへ分離する」を優先する。
+* DP高速化後に、fixed_order_search起点の再選択、全6探索後順序の再評価、複数回交互最適化を再検討する。
+
 ## 2026-06-06 TODO: macro_greedy順序に固定マクロ前提探索を適用する
 
 ### 変更内容
