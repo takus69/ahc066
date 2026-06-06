@@ -1,4724 +1,560 @@
-use proconio::input;
-use rand::{rngs::StdRng, Rng, SeedableRng};
-use std::cell::{Cell, RefCell};
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, VecDeque};
-use std::rc::Rc;
-use std::time::Instant;
-
-const SOLVER_SEED: u64 = 0;
-const UP: usize = 0;
-const RIGHT: usize = 1;
-const DOWN: usize = 2;
-const LEFT: usize = 3;
-const ENABLE_LOCAL_SEARCH: bool = true;
-const LOCAL_SEARCH_MAX_PASSES: usize = 32;
-const ENABLE_SIMULATED_ANNEALING: bool = true;
-const SA_ITERATIONS: usize = 8000;
-const SA_START_TEMP: f64 = 10.0;
-const SA_END_TEMP: f64 = 0.5;
-const SA_SWAP_PROB_NUM: usize = 4;
-const SA_SWAP_PROB_DEN: usize = 10;
-const FIXED_ORDER_SEARCH_ITER: usize = 20;
-const ENABLE_FIXED_ORDER_SEARCH: bool = true;
-const ENABLE_CONDITIONAL_FIXED_ORDER_SEARCH: bool = true;
-const FIXED_ORDER_SEARCH_MIN_FIXED_SCORE: usize = 180;
-const FIXED_ORDER_SEARCH_MIN_FIXED_GAIN: isize = 40;
-const FIXED_ORDER_SEARCH_GATE_VERSION: &str = "fixed_score_ge_180_or_fixed_gain_ge_40";
-const MACRO_MIN_LEN: usize = 2;
-const MACRO_MAX_LEN: usize = 30;
-const ENABLE_EXTRA_ANALYSIS: bool = false;
-const ENABLE_MULTI_MACRO_ANALYSIS: bool = false;
-const MULTI_MACRO_MAX_PHASES: usize = 4;
-const MULTI_MACRO_TOP_CANDIDATES: usize = 400;
-const MULTI_MACRO_SPLIT_EDGE_LIMIT: usize = 8;
-const MULTI_MACRO_BLOCK_OCC_LIMIT: usize = 6;
-const MULTI_MACRO_MAX_BLOCKS_PER_PATTERN: usize = 32;
-const MACRO2_SWITCH_MAX_EVALS: usize = 80;
-const R_ONLY_PATTERN_FFR: &[char] = &['F', 'F', 'R'];
-const R_ONLY_PATTERN_FFFR: &[char] = &['F', 'F', 'F', 'R'];
-const R_ONLY_PATTERN_FFFFR: &[char] = &['F', 'F', 'F', 'F', 'R'];
-const R_ONLY_PATTERN_FFFFRF: &[char] = &['F', 'F', 'F', 'F', 'R', 'F'];
-const ENABLE_ROUTE_BIAS_ANALYSIS: bool = true;
-const ENABLE_DETAILED_ROUTE_BIAS_ANALYSIS: bool = false;
-const ENABLE_MACRO_GREEDY_ORDER: bool = true;
-const ENABLE_FIXED_MACRO_PATH_CACHE: bool = true;
-const ENABLE_MACRO_GREEDY_SEARCH: bool = true;
-const ENABLE_MACRO_RESELECT: bool = true;
-const ENABLE_FIXED_MACRO_ORDER_DP: bool = true;
-const FIXED_MACRO_ORDER_DP_VERSION: &str = "full_recompute_4dir_canonical_v1";
-const ENABLE_FIXED_MACRO_TRANSITION_MATRIX: bool = true;
-const FIXED_MACRO_TRANSITION_MATRIX_VERSION: &str = "lazy_flat_4x4_canonical_v1";
-const ENABLE_DELTA_SAMPLING_VERIFY: bool = false;
-const ENABLE_DETAILED_ANALYSIS_LOG: bool = false;
-const ENABLE_STAGE_TIMING_LOG: bool = true;
-const ENABLE_FIXED_MACRO_SWAP_DELTA: bool = true;
-const FIXED_MACRO_SWAP_DELTA_VERSION: &str = "prefix_recompute_suffix_v1";
-const FIXED_MACRO_SWAP_DELTA_VERIFY_INTERVAL: usize = 16;
-const ENABLE_FIXED_MACRO_INSERT_DELTA: bool = true;
-const FIXED_MACRO_INSERT_DELTA_VERSION: &str = "prefix_recompute_suffix_v1";
-const FIXED_MACRO_INSERT_DELTA_VERIFY_INTERVAL: usize = 16;
-const ENABLE_FIXED_MACRO_SEGMENT_RELOCATE: bool = true;
-const FIXED_MACRO_SEGMENT_RELOCATE_VERSION: &str = "len2_4_prefix_recompute_suffix_v1";
-const FIXED_MACRO_SEGMENT_RELOCATE_MIN_LEN: usize = 2;
-const FIXED_MACRO_SEGMENT_RELOCATE_MAX_LEN: usize = 4;
-const FIXED_MACRO_SEGMENT_RELOCATE_VERIFY_INTERVAL: usize = 16;
-const FIXED_ORDER_NEIGHBOR_WEIGHT_SWAP: usize = 4;
-const FIXED_ORDER_NEIGHBOR_WEIGHT_INSERT: usize = 4;
-const FIXED_ORDER_NEIGHBOR_WEIGHT_SEGMENT_RELOCATE: usize = 2;
-const FIXED_ORDER_NEIGHBOR_WEIGHT_TOTAL: usize = FIXED_ORDER_NEIGHBOR_WEIGHT_SWAP
-    + FIXED_ORDER_NEIGHBOR_WEIGHT_INSERT
-    + FIXED_ORDER_NEIGHBOR_WEIGHT_SEGMENT_RELOCATE;
-const MACRO_RESELECT_SOURCE: &str = "macro_greedy_search_best";
-const ENABLE_MACRO_UNION: bool = false;
-const MACRO_UNION_VERSION: &str = "disabled_btop6_replacement_v1";
-const MACRO_UNION_TOP_K: usize = 6;
-const ENABLE_MACRO_BTOP6: bool = true;
-const MACRO_BTOP6_VERSION: &str = "b_top6_only_v1";
-const MACRO_GREEDY_SEARCH_ITER: usize = 30000;
-const MACRO_GREEDY_SEARCH_VERSION: &str = "hc20_swap4_insert6_v1";
-const FIXED_MACRO_PATH_CACHE_VERSION: &str = "lazy_start_state_v1";
-const MACRO_GREEDY_CANDIDATE_SET_VERSION: &str = "top6_v1";
-const MACRO_GREEDY_CANDIDATE_NAMES: &[&str] = &[
-    "FFFFFFFFLFF",
-    "FFFFFFRFF",
-    "FFFFFFFFRFF",
-    "FFFFFFLFF",
-    "FFFFFFRF",
-    "FFFFFFLF",
-];
-const FIXED_MACRO_CANDIDATES: &[(&str, &[char], bool)] = &[
-    // Initial candidates
-    ("FF", &['F', 'F'], false),
-    ("FFF", &['F', 'F', 'F'], false),
-    ("FFFF", &['F', 'F', 'F', 'F'], false),
-    ("FFFFFF", &['F', 'F', 'F', 'F', 'F', 'F'], false),
-    ("FFFFFFFF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F'], false),
-    ("FFFR", &['F', 'F', 'F', 'R'], false),
-    ("FFFFR", &['F', 'F', 'F', 'F', 'R'], false),
-    ("FFFFRF", &['F', 'F', 'F', 'F', 'R', 'F'], false),
-    ("FFFFFFR", &['F', 'F', 'F', 'F', 'F', 'F', 'R'], false),
-    ("FFFFFFFFR", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R'], false),
-    ("FFFL", &['F', 'F', 'F', 'L'], false),
-    ("FFFFL", &['F', 'F', 'F', 'F', 'L'], false),
-    ("FFFFLF", &['F', 'F', 'F', 'F', 'L', 'F'], false),
-
-    // Previous derived candidates around strong long-straight + turn primitives
-    ("FFFFFR", &['F', 'F', 'F', 'F', 'F', 'R'], false),
-    ("FFFFFFFR", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'R'], false),
-    ("FFFFFFFFFR", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R'], false),
-    ("FFFFFRF", &['F', 'F', 'F', 'F', 'F', 'R', 'F'], false),
-    ("FFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], false),
-    ("FFFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], false),
-    ("FFFFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], false),
-    ("FFFFFL", &['F', 'F', 'F', 'F', 'F', 'L'], false),
-    ("FFFFFFFL", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'L'], false),
-    ("FFFFFFFFL", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L'], false),
-    ("FFFFFLF", &['F', 'F', 'F', 'F', 'F', 'L', 'F'], false),
-    ("FFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], false),
-    ("FFFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], false),
-    ("FFFFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], false),
-
-    // Newly added short turn + one-step candidates, F^kRF / F^kLF
-    ("FFRF", &['F', 'F', 'R', 'F'], true),
-    ("FFLF", &['F', 'F', 'L', 'F'], true),
-    ("FFFRF", &['F', 'F', 'F', 'R', 'F'], true),
-    ("FFFLF", &['F', 'F', 'F', 'L', 'F'], true),
-
-    // Newly added long turn candidates, F^kR / F^kL
-    ("FFR", &['F', 'F', 'R'], true),
-    ("FFL", &['F', 'F', 'L'], true),
-    ("FFFFFFFFFFR", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R'], true),
-    ("FFFFFFFFFFL", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L'], true),
-
-    // Newly added long turn + one-step candidates, F^kRF / F^kLF
-    ("FFFFFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], true),
-    ("FFFFFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], true),
-    ("FFFFFFFFFFRF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F'], true),
-    ("FFFFFFFFFFLF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F'], true),
-
-    // Newly added turn + two-step candidates, F^kRFF / F^kLFF
-    ("FFFFRFF", &['F', 'F', 'F', 'F', 'R', 'F', 'F'], true),
-    ("FFFFLFF", &['F', 'F', 'F', 'F', 'L', 'F', 'F'], true),
-    ("FFFFFFRFF", &['F', 'F', 'F', 'F', 'F', 'F', 'R', 'F', 'F'], true),
-    ("FFFFFFLFF", &['F', 'F', 'F', 'F', 'F', 'F', 'L', 'F', 'F'], true),
-    ("FFFFFFFFRFF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F', 'F'], true),
-    ("FFFFFFFFLFF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F', 'F'], true),
-];
-
-fn read_input() -> Input {
-    input! {
-        n: usize,
-        m: usize,
-        t: usize,
-        v: [String; n],
-        h: [String; n - 1],
-        bcd: [(usize, usize, usize, usize); m],
-    }
-
-    let tasks = bcd
-        .into_iter()
-        .map(|(b, c, d, e)| Task {
-            ball: b * n + c,
-            basket: d * n + e,
-        })
-        .collect();
-
-    Input { n, m, t, v, h, tasks }
-}
-
-#[derive(Clone, Debug)]
-struct Input {
-    n: usize,
-    m: usize,
-    t: usize,
-    v: Vec<String>,
-    h: Vec<String>,
-    tasks: Vec<Task>,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct Task {
-    ball: usize,
-    basket: usize,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct LocalSearchStats {
-    initial_score: usize,
-    final_score: usize,
-    improve_count: usize,
-    swap_count: usize,
-    insert_count: usize,
-    passes_used: usize,
-}
-
-impl LocalSearchStats {
-    fn gain(&self) -> usize {
-        self.initial_score.saturating_sub(self.final_score)
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct SimulatedAnnealingStats {
-    initial_score: usize,
-    final_score: usize,
-    iter_count: usize,
-    accept_count: usize,
-    improve_count: usize,
-    best_update_count: usize,
-    swap_trial_count: usize,
-    insert_trial_count: usize,
-    swap_accept_count: usize,
-    insert_accept_count: usize,
-    swap_best_update_count: usize,
-    insert_best_update_count: usize,
-}
-
-impl SimulatedAnnealingStats {
-    fn gain(&self) -> usize {
-        self.initial_score.saturating_sub(self.final_score)
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct MacroAnalysis {
-    best_len: usize,
-    best_occ: usize,
-    best_saving: usize,
-    best_start: isize,
-    candidate_count: usize,
-    profitable_count: usize,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct Macro2Analysis {
-    best: MacroAnalysis,
-    contains_macro_op: bool,
-    basic_best: MacroAnalysis,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct Macro2SafeAnalysis {
-    best: MacroAnalysis,
-    region_count: usize,
-    region_len: usize,
-    basic_only: bool,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct Macro2SwitchAnalysis {
-    best_net_saving: isize,
-    best_cut: isize,
-    second_saving: usize,
-    lost_p_saving: usize,
-    best_len: usize,
-    best_occ: usize,
-    candidate_count: usize,
-    profitable_count: usize,
-    eval_count: usize,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct ROnlyAnalysis {
-    l_count: usize,
-    base_len: usize,
-    len_increase: usize,
-    macro_best_len: usize,
-    macro_best_occ: usize,
-    macro_best_saving: usize,
-    output_len_before_macro: usize,
-    output_len_after_macro: usize,
-    actual_saving: usize,
-    gain_vs_current: isize,
-    expanded: usize,
-    slack: isize,
-    completed: bool,
-    pattern_ffr_occ: usize,
-    pattern_fffr_occ: usize,
-    pattern_ffffr_occ: usize,
-    pattern_ffffrf_occ: usize,
-}
-
-
-#[derive(Clone, Copy, Debug, Default)]
-struct RouteBiasAnalysis {
-    enabled: bool,
-    base_len: usize,
-    macro_best_len: usize,
-    macro_best_occ: usize,
-    macro_best_saving: usize,
-    output_len_before_macro: usize,
-    output_len_after_macro: usize,
-    actual_saving: usize,
-    gain_vs_current: isize,
-    completed: bool,
-    expanded: usize,
-    slack: isize,
-    pattern_ffr_occ: usize,
-    pattern_fffr_occ: usize,
-    pattern_ffffr_occ: usize,
-    pattern_ffffrf_occ: usize,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct MultiMacroAnalysis {
-    candidate_count: usize,
-    profitable_count: usize,
-    best_saving: [usize; MULTI_MACRO_MAX_PHASES + 1],
-    best_phase_count: [usize; MULTI_MACRO_MAX_PHASES + 1],
-    best_uses_split_interval: bool,
-    best_max_phase_len: usize,
-    top_candidate_saving: usize,
-}
-
-#[derive(Clone, Debug)]
-struct MacroPhaseCandidate {
-    start_pos: usize,
-    end_pos: usize,
-    pattern_len: usize,
-    saving: usize,
-    uses_split_interval: bool,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct MultiMacroDpState {
-    saving: usize,
-    phase_count: usize,
-    uses_split_interval: bool,
-    max_phase_len: usize,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct MacroApplicationStats {
-    applied: bool,
-    actual_saving: usize,
-    output_len_before: usize,
-    output_len_after: usize,
-    expanded_len_after: usize,
-    apply_occ: usize,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct SimulationResult {
-    completed_count: usize,
-    expanded: usize,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct CandidateEvaluation {
-    score: usize,
-    a: usize,
-    expanded: usize,
-    completed: bool,
-    slack: isize,
-    safe: bool,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct RouteBiasSelectionStats {
-    selected: bool,
-    selected_gain: isize,
-    current_score: usize,
-    route_bias_score: usize,
-    current_completed: bool,
-    route_bias_completed: bool,
-    current_a: usize,
-    route_bias_a: usize,
-    current_expanded: usize,
-    route_bias_expanded: usize,
-    current_slack: isize,
-    route_bias_slack: isize,
-}
-
-#[derive(Clone, Debug)]
-struct FixedMacroAnalysis {
-    best_name: String,
-    best_score: usize,
-    best_a: usize,
-    best_expanded: usize,
-    best_completed: bool,
-    best_slack: isize,
-    gain_vs_current: isize,
-    candidate_count: usize,
-    best_use_count: usize,
-    best_def_len: usize,
-    best_is_new_candidate: bool,
-    ranked_names: Vec<&'static str>,
-}
-
-impl Default for FixedMacroAnalysis {
-    fn default() -> Self {
-        Self {
-            best_name: String::new(),
-            best_score: 0,
-            best_a: 0,
-            best_expanded: 0,
-            best_completed: false,
-            best_slack: 0,
-            gain_vs_current: 0,
-            candidate_count: 0,
-            best_use_count: 0,
-            best_def_len: 0,
-            best_is_new_candidate: false,
-            ranked_names: Vec::new(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-struct FixedMacroSelectionStats {
-    selected: bool,
-    selected_gain: isize,
-    selected_name: String,
-    baseline_score: usize,
-    fixed_macro_score: usize,
-    baseline_completed: bool,
-    fixed_macro_completed: bool,
-    baseline_a: usize,
-    fixed_macro_a: usize,
-    baseline_expanded: usize,
-    fixed_macro_expanded: usize,
-    baseline_slack: isize,
-    fixed_macro_slack: isize,
-    fixed_macro_new_candidate_selected: bool,
-    fixed_macro_selected_def_len: usize,
-    fixed_macro_selected_use_count: usize,
-}
-
-#[derive(Clone, Debug, Default)]
-struct FixedOrderSearchStats {
-    enabled: bool,
-    selected: bool,
-    score: usize,
-    gain: isize,
-    eval_macro: String,
-    iter: usize,
-    improve_count: usize,
-    completed: bool,
-    a: usize,
-    expanded: usize,
-    slack: isize,
-    skipped: bool,
-    skip_reason: String,
-    condition_fixed_score: usize,
-    condition_fixed_gain: isize,
-    run_count_flag: usize,
-    condition_passed: bool,
-    gate_version: String,
-    swap_try_count: usize,
-    insert_try_count: usize,
-    swap_improve_count: usize,
-    insert_improve_count: usize,
-    swap_accept_count: usize,
-    insert_accept_count: usize,
-    swap_gain: usize,
-    insert_gain: usize,
-    swap_max_gain: usize,
-    insert_max_gain: usize,
-    last_improve_neighbor: String,
-}
-
-#[derive(Clone, Debug, Default)]
-struct MacroGreedyStats {
-    enabled: bool,
-    candidate_count: usize,
-    candidate_set_version: String,
-    selected: bool,
-    best_macro: String,
-    score: usize,
-    gain: isize,
-    completed: bool,
-    a: usize,
-    expanded: usize,
-    slack: isize,
-    order_diff_count: usize,
-    order_same_position_count: usize,
-    best_macro_use_count: usize,
-    best_macro_def_len: usize,
-}
-
-#[derive(Clone, Debug)]
-struct MacroGreedySeed {
-    name: &'static str,
-    macro_ops: &'static [char],
-    order: Vec<usize>,
-    candidate: Vec<char>,
-    eval: CandidateEvaluation,
-}
-
-#[derive(Clone, Debug)]
-struct MacroGreedySearchResult {
-    candidate: Vec<char>,
-    order: Vec<usize>,
-    macro_name: &'static str,
-}
-
-#[derive(Clone, Debug, Default)]
-struct MacroReselectStats {
-    enabled: bool,
-    source: String,
-    initial_macro: String,
-    best_macro: String,
-    macro_changed: bool,
-    score: usize,
-    gain: isize,
-    selected: bool,
-    candidate_count: usize,
-    completed: bool,
-    a: usize,
-    expanded: usize,
-    slack: isize,
-}
-
-#[derive(Clone, Debug, Default)]
-struct MacroBTop6Stats {
-    enabled: bool,
-    version: String,
-    candidate_count: usize,
-    macros: String,
-    best_macro: String,
-    best_b_rank: isize,
-    best_score: usize,
-    selected: bool,
-    score: usize,
-    completed: bool,
-    a: usize,
-    expanded: usize,
-    slack: isize,
-    reselect_initial_macro: String,
-    reselect_best_macro: String,
-    reselect_gain: isize,
-    reselect_selected: bool,
-}
-
-#[derive(Clone, Debug, Default)]
-struct MacroUnionStats {
-    enabled: bool,
-    version: String,
-    candidate_count: usize,
-    b_top6_count: usize,
-    fixed6_count: usize,
-    overlap_count: usize,
-    b_only_count: usize,
-    fixed_only_count: usize,
-    b_top6_macros: String,
-    search_macros: String,
-    best_macro: String,
-    best_origin: String,
-    best_b_rank: isize,
-    best_score: usize,
-    selected: bool,
-    best_b_only: bool,
-    best_fixed_only: bool,
-    best_both: bool,
-    selected_b_only: bool,
-    selected_fixed_only: bool,
-    selected_both: bool,
-    score: usize,
-    completed: bool,
-    a: usize,
-    expanded: usize,
-    slack: isize,
-    gain_vs_fixed6: isize,
-    reselect_best_macro: String,
-    reselect_score: usize,
-}
-
-#[derive(Clone, Debug, Default)]
-struct MacroGreedySearchStats {
-    enabled: bool,
-    version: String,
-    iter: usize,
-    selected: bool,
-    best_macro: String,
-    score: usize,
-    gain: isize,
-    improve_count: usize,
-    completed: bool,
-    a: usize,
-    expanded: usize,
-    slack: isize,
-    swap_try_count: usize,
-    insert_try_count: usize,
-    swap_improve_count: usize,
-    insert_improve_count: usize,
-    swap_gain: usize,
-    insert_gain: usize,
-    swap_max_gain: usize,
-    insert_max_gain: usize,
-    improved_macro_count: usize,
-    best_initial_score: usize,
-    best_final_score: usize,
-    best_order_diff_count: usize,
-    best_macro_use_count: usize,
-}
-
-
-#[derive(Clone, Debug)]
-struct FixedMacroDijkstraResult {
-    dist: Vec<(usize, usize)>,
-    prev: Vec<Option<(usize, char)>>,
-}
-
-#[derive(Clone, Debug, Default)]
-struct FixedMacroCacheStats {
-    dijkstra_run_count: usize,
-    hit_count: usize,
-    miss_count: usize,
-    path_query_count: usize,
-    reconstructed_path_count: usize,
-    fallback_count: usize,
-    peak_entries: usize,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct FixedMacroOrderDpEvaluation {
-    output_cost: usize,
-    expanded_cost: usize,
-    final_dir: usize,
-    reachable: bool,
-    safe: bool,
-}
-
-#[derive(Clone, Debug, Default)]
-struct FixedMacroOrderDpStats {
-    eval_count: usize,
-    match_count: usize,
-    mismatch_count: usize,
-    fallback_count: usize,
-    transition_query_count: usize,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct FixedMacroTransitionCost {
-    output_cost: usize,
-    expanded_cost: usize,
-    reachable: bool,
-}
-
-#[derive(Clone, Debug)]
-struct FixedMacroTransitionMatrix {
-    macro_output_cost: usize,
-    macro_expanded_cost: usize,
-    initial: Vec<FixedMacroTransitionCost>,
-    between: Vec<FixedMacroTransitionCost>,
-}
-
-impl FixedMacroTransitionMatrix {
-    fn initial_index(task: usize, end_dir: usize) -> usize {
-        task * 4 + end_dir
-    }
-
-    fn between_index(
-        task_count: usize,
-        from_task: usize,
-        to_task: usize,
-        start_dir: usize,
-        end_dir: usize,
-    ) -> usize {
-        ((((from_task * task_count) + to_task) * 4 + start_dir) * 4) + end_dir
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-struct FixedMacroTransitionMatrixStats {
-    build_count: usize,
-    reuse_count: usize,
-    entry_count: usize,
-    lookup_count: usize,
-    build_path_query_count: usize,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum FixedOrderNeighborKind {
-    Swap,
-    Insert,
-    SegmentRelocate,
-}
-
-#[derive(Clone, Debug, Default)]
-struct FixedMacroSwapDeltaStats {
-    eval_count: usize,
-    recomputed_task_count: usize,
-    full_task_count: usize,
-    match_count: usize,
-    mismatch_count: usize,
-    fallback_count: usize,
-    accept_count: usize,
-}
-
-#[derive(Clone, Debug, Default)]
-struct FixedMacroInsertDeltaStats {
-    eval_count: usize,
-    recomputed_task_count: usize,
-    full_task_count: usize,
-    match_count: usize,
-    mismatch_count: usize,
-    fallback_count: usize,
-    accept_count: usize,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct StageTimingStats {
-    total_us: u64,
-    precompute_us: u64,
-    a_order_search_us: u64,
-    a_normal_candidate_us: u64,
-    a_route_bias_us: u64,
-    b_fixed_macro_45_us: u64,
-    b_fixed_order_search_us: u64,
-    c_macro_greedy_build_us: u64,
-    c_transition_matrix_us: u64,
-    c_macro_greedy_search_us: u64,
-    c_macro_reselect_us: u64,
-    c_macro_union_build_us: u64,
-    c_macro_union_search_us: u64,
-    c_macro_union_total_us: u64,
-    c_btop6_build_us: u64,
-    c_btop6_search_us: u64,
-    c_btop6_reselect_us: u64,
-    c_btop6_total_us: u64,
-    fixed_macro_dijkstra_us: u64,
-    fixed_macro_path_reconstruct_us: u64,
-    transition_matrix_build_us: u64,
-    final_select_us: u64,
-}
-
-#[derive(Clone, Debug, Default)]
-struct FixedMacroSegmentRelocateStats {
-    try_count: usize,
-    improve_count: usize,
-    accept_count: usize,
-    gain: usize,
-    max_gain: usize,
-    eval_count: usize,
-    recomputed_task_count: usize,
-    full_task_count: usize,
-    match_count: usize,
-    mismatch_count: usize,
-    fallback_count: usize,
-    len_try_count: [usize; 5],
-    len_improve_count: [usize; 5],
-    len_gain: [usize; 5],
-}
-
-struct Solver {
-    rng: StdRng,
-    start: Instant,
-    input: Input,
-    pos: usize,
-    dir: usize,
-    answer: Vec<char>,
-    local_search_stats: LocalSearchStats,
-    simulated_annealing_stats: SimulatedAnnealingStats,
-    macro_analysis: MacroAnalysis,
-    macro_application_stats: MacroApplicationStats,
-    macro2_analysis: Macro2Analysis,
-    macro2_safe_analysis: Macro2SafeAnalysis,
-    macro2_switch_analysis: Macro2SwitchAnalysis,
-    r_only_analysis: ROnlyAnalysis,
-    route_bias_analysis: RouteBiasAnalysis,
-    route_bias_selection_stats: RouteBiasSelectionStats,
-    fixed_macro_analysis: FixedMacroAnalysis,
-    fixed_macro_selection_stats: FixedMacroSelectionStats,
-    fixed_order_search_stats: FixedOrderSearchStats,
-    macro_greedy_stats: MacroGreedyStats,
-    macro_greedy_search_stats: MacroGreedySearchStats,
-    macro_reselect_stats: MacroReselectStats,
-    macro_btop6_stats: MacroBTop6Stats,
-    macro_union_stats: MacroUnionStats,
-    fixed_macro_path_cache: RefCell<HashMap<u64, HashMap<usize, FixedMacroDijkstraResult>>>,
-    fixed_macro_cache_stats: RefCell<FixedMacroCacheStats>,
-    fixed_macro_order_dp_stats: RefCell<FixedMacroOrderDpStats>,
-    fixed_macro_transition_matrices: RefCell<HashMap<u64, Rc<FixedMacroTransitionMatrix>>>,
-    fixed_macro_transition_matrix_stats: RefCell<FixedMacroTransitionMatrixStats>,
-    fixed_macro_swap_delta_stats: RefCell<FixedMacroSwapDeltaStats>,
-    fixed_macro_insert_delta_stats: RefCell<FixedMacroInsertDeltaStats>,
-    fixed_macro_segment_relocate_stats: RefCell<FixedMacroSegmentRelocateStats>,
-    fixed_macro_swap_delta_eval_serial: Cell<usize>,
-    fixed_macro_insert_delta_eval_serial: Cell<usize>,
-    fixed_macro_segment_relocate_eval_serial: Cell<usize>,
-    stage_timing_stats: RefCell<StageTimingStats>,
-    multi_macro_analysis: MultiMacroAnalysis,
-}
-
-impl Solver {
-    fn new(seed: u64, start: Instant, input: Input) -> Self {
-        let rng = StdRng::seed_from_u64(seed);
-
-        Self {
-            rng,
-            start,
-            input,
-            pos: 0,
-            dir: RIGHT,
-            answer: Vec::new(),
-            local_search_stats: LocalSearchStats::default(),
-            simulated_annealing_stats: SimulatedAnnealingStats::default(),
-            macro_analysis: MacroAnalysis {
-                best_start: -1,
-                ..MacroAnalysis::default()
-            },
-            macro_application_stats: MacroApplicationStats::default(),
-            macro2_analysis: Macro2Analysis::default(),
-            macro2_safe_analysis: Macro2SafeAnalysis::default(),
-            macro2_switch_analysis: Macro2SwitchAnalysis {
-                best_cut: -1,
-                ..Macro2SwitchAnalysis::default()
-            },
-            r_only_analysis: ROnlyAnalysis::default(),
-            route_bias_analysis: RouteBiasAnalysis::default(),
-            route_bias_selection_stats: RouteBiasSelectionStats::default(),
-            fixed_macro_analysis: FixedMacroAnalysis::default(),
-            fixed_macro_selection_stats: FixedMacroSelectionStats::default(),
-            fixed_order_search_stats: FixedOrderSearchStats::default(),
-            macro_greedy_stats: MacroGreedyStats::default(),
-            macro_greedy_search_stats: MacroGreedySearchStats::default(),
-            macro_reselect_stats: MacroReselectStats::default(),
-            macro_btop6_stats: MacroBTop6Stats::default(),
-            macro_union_stats: MacroUnionStats::default(),
-            fixed_macro_path_cache: RefCell::new(HashMap::new()),
-            fixed_macro_cache_stats: RefCell::new(FixedMacroCacheStats::default()),
-            fixed_macro_order_dp_stats: RefCell::new(FixedMacroOrderDpStats::default()),
-            fixed_macro_transition_matrices: RefCell::new(HashMap::new()),
-            fixed_macro_transition_matrix_stats: RefCell::new(FixedMacroTransitionMatrixStats::default()),
-            fixed_macro_swap_delta_stats: RefCell::new(FixedMacroSwapDeltaStats::default()),
-            fixed_macro_insert_delta_stats: RefCell::new(FixedMacroInsertDeltaStats::default()),
-            fixed_macro_segment_relocate_stats: RefCell::new(FixedMacroSegmentRelocateStats::default()),
-            fixed_macro_swap_delta_eval_serial: Cell::new(0),
-            fixed_macro_insert_delta_eval_serial: Cell::new(0),
-            fixed_macro_segment_relocate_eval_serial: Cell::new(0),
-            stage_timing_stats: RefCell::new(StageTimingStats::default()),
-            multi_macro_analysis: MultiMacroAnalysis::default(),
-        }
-    }
-
-    fn solve(&mut self) {
-        let solve_start = Instant::now();
-
-        let stage_start = Instant::now();
-        let graph = self.build_graph();
-        let parents = self.build_all_parents(&graph);
-        let distances = self.build_all_distances(&graph);
-        if ENABLE_STAGE_TIMING_LOG {
-            self.stage_timing_stats.borrow_mut().precompute_us +=
-                stage_start.elapsed().as_micros() as u64;
-        }
-
-        let stage_start = Instant::now();
-        let mut order = self.build_greedy_order(&parents);
-        let initial_cost = self.order_cost(&order, &parents);
-        self.local_search_stats = LocalSearchStats {
-            initial_score: initial_cost,
-            final_score: initial_cost,
-            ..LocalSearchStats::default()
-        };
-
-        if ENABLE_LOCAL_SEARCH {
-            let (improved_order, stats) = self.improve_order(order, &parents, initial_cost);
-            order = improved_order;
-            self.local_search_stats = stats;
-        }
-
-        let sa_initial_cost = self.order_cost(&order, &parents);
-        self.simulated_annealing_stats = SimulatedAnnealingStats {
-            initial_score: sa_initial_cost,
-            final_score: sa_initial_cost,
-            ..SimulatedAnnealingStats::default()
-        };
-
-        if ENABLE_SIMULATED_ANNEALING {
-            let (annealed_order, stats) = self.anneal_order(order, &parents, sa_initial_cost);
-            order = annealed_order;
-            self.simulated_annealing_stats = stats;
-        }
-        if ENABLE_STAGE_TIMING_LOG {
-            self.stage_timing_stats.borrow_mut().a_order_search_us +=
-                stage_start.elapsed().as_micros() as u64;
-        }
-
-        let stage_start = Instant::now();
-        self.answer = self.build_answer_from_order(&order, &parents);
-        let basic_answer = self.answer.clone();
-        if ENABLE_STAGE_TIMING_LOG {
-            self.stage_timing_stats.borrow_mut().a_normal_candidate_us +=
-                stage_start.elapsed().as_micros() as u64;
-        }
-
-        let stage_start = Instant::now();
-        let route_bias_answer = self.build_answer_from_order_route_bias(&order, &distances, &graph);
-        if ENABLE_STAGE_TIMING_LOG {
-            self.stage_timing_stats.borrow_mut().a_route_bias_us +=
-                stage_start.elapsed().as_micros() as u64;
-        }
-
-        if ENABLE_EXTRA_ANALYSIS {
-            self.analyze_multi_macro_candidates(&basic_answer);
-        }
-        let stage_start = Instant::now();
-        self.apply_best_macro_if_safe();
-        if ENABLE_EXTRA_ANALYSIS {
-            self.analyze_macro2_candidates();
-            self.analyze_macro2_safe_candidates();
-            self.analyze_macro2_switch_candidates();
-            self.analyze_r_only_candidates(&basic_answer);
-        }
-        let current_candidate = self.answer.clone();
-        if ENABLE_STAGE_TIMING_LOG {
-            self.stage_timing_stats.borrow_mut().a_normal_candidate_us +=
-                stage_start.elapsed().as_micros() as u64;
-        }
-
-        let stage_start = Instant::now();
-        let route_bias_candidate = self.analyze_route_bias_candidates(&route_bias_answer);
-        self.select_best_candidate(current_candidate, route_bias_candidate);
-        let baseline_candidate = self.answer.clone();
-        if ENABLE_STAGE_TIMING_LOG {
-            self.stage_timing_stats.borrow_mut().a_route_bias_us +=
-                stage_start.elapsed().as_micros() as u64;
-        }
-
-        let stage_start = Instant::now();
-        let fixed_macro_candidate = self.analyze_fixed_macro_candidates(&order, &graph);
-        if ENABLE_STAGE_TIMING_LOG {
-            self.stage_timing_stats.borrow_mut().b_fixed_macro_45_us +=
-                stage_start.elapsed().as_micros() as u64;
-        }
-
-        let stage_start = Instant::now();
-        let fixed_order_candidate = self.analyze_fixed_order_search(&order, &graph);
-        if ENABLE_STAGE_TIMING_LOG {
-            self.stage_timing_stats.borrow_mut().b_fixed_order_search_us +=
-                stage_start.elapsed().as_micros() as u64;
-        }
-
-        let b_top6: Vec<&'static str> = self
-            .fixed_macro_analysis
-            .ranked_names
-            .iter()
-            .copied()
-            .take(MACRO_UNION_TOP_K)
-            .collect();
-
-        let transition_before_c = self.stage_timing_stats.borrow().transition_matrix_build_us;
-        let stage_start = Instant::now();
-        let (macro_greedy_candidate, macro_greedy_seeds) =
-            self.analyze_macro_greedy_candidates(
-                &order,
-                &graph,
-                &b_top6,
-                MACRO_BTOP6_VERSION,
-            );
-        if ENABLE_STAGE_TIMING_LOG {
-            let elapsed = stage_start.elapsed().as_micros() as u64;
-            let mut timing = self.stage_timing_stats.borrow_mut();
-            timing.c_macro_greedy_build_us += elapsed;
-            timing.c_btop6_build_us += elapsed;
-        }
-
-        let stage_start = Instant::now();
-        let macro_greedy_search_result =
-            self.analyze_macro_greedy_search(&macro_greedy_seeds, &graph);
-        if ENABLE_STAGE_TIMING_LOG {
-            let elapsed = stage_start.elapsed().as_micros() as u64;
-            let mut timing = self.stage_timing_stats.borrow_mut();
-            timing.c_macro_greedy_search_us += elapsed;
-            timing.c_btop6_search_us += elapsed;
-            timing.c_transition_matrix_us +=
-                timing.transition_matrix_build_us.saturating_sub(transition_before_c);
-        }
-
-        let stage_start = Instant::now();
-        let macro_reselect_candidate = self.analyze_macro_reselect(
-            macro_greedy_search_result.as_ref(),
-            &graph,
-        );
-        if ENABLE_STAGE_TIMING_LOG {
-            let elapsed = stage_start.elapsed().as_micros() as u64;
-            let mut timing = self.stage_timing_stats.borrow_mut();
-            timing.c_macro_reselect_us += elapsed;
-            timing.c_btop6_reselect_us += elapsed;
-            timing.c_btop6_total_us = timing.c_btop6_build_us
-                + timing.c_btop6_search_us
-                + timing.c_btop6_reselect_us;
-        }
-        let macro_greedy_search_candidate = macro_greedy_search_result
-            .as_ref()
-            .map(|result| result.candidate.clone());
-
-        let search_eval = macro_greedy_search_candidate
-            .as_ref()
-            .map(|candidate| self.evaluate_candidate(candidate));
-        let reselect_eval = macro_reselect_candidate
-            .as_ref()
-            .map(|candidate| self.evaluate_candidate(candidate));
-        let final_btop6_eval = match (search_eval, reselect_eval) {
-            (Some(search), Some(reselect)) if reselect.safe && reselect.score < search.score => reselect,
-            (Some(search), _) => search,
-            (None, Some(reselect)) => reselect,
-            (None, None) => CandidateEvaluation {
-                score: self.input.t * self.input.m,
-                a: 0,
-                expanded: 0,
-                completed: false,
-                slack: self.input.t as isize,
-                safe: false,
-            },
-        };
-        let best_macro = macro_greedy_search_result
-            .as_ref()
-            .map(|result| result.macro_name)
-            .unwrap_or("");
-        let best_b_rank = b_top6
-            .iter()
-            .position(|&name| name == best_macro)
-            .map(|rank| rank as isize + 1)
-            .unwrap_or(-1);
-        self.macro_btop6_stats = MacroBTop6Stats {
-            enabled: ENABLE_MACRO_BTOP6,
-            version: MACRO_BTOP6_VERSION.to_string(),
-            candidate_count: b_top6.len(),
-            macros: b_top6.join("|"),
-            best_macro: best_macro.to_string(),
-            best_b_rank,
-            best_score: search_eval.map_or(self.input.t * self.input.m, |eval| eval.score),
-            score: final_btop6_eval.score,
-            completed: final_btop6_eval.completed,
-            a: final_btop6_eval.a,
-            expanded: final_btop6_eval.expanded,
-            slack: final_btop6_eval.slack,
-            reselect_initial_macro: self.macro_reselect_stats.initial_macro.clone(),
-            reselect_best_macro: self.macro_reselect_stats.best_macro.clone(),
-            reselect_gain: self.macro_reselect_stats.gain,
-            ..MacroBTop6Stats::default()
-        };
-
-        // The previous union experiment is disabled. Keep its JSON columns for compatibility.
-        self.macro_union_stats = MacroUnionStats {
-            enabled: false,
-            version: MACRO_UNION_VERSION.to_string(),
-            b_top6_count: b_top6.len(),
-            fixed6_count: MACRO_GREEDY_CANDIDATE_NAMES.len(),
-            b_top6_macros: b_top6.join("|"),
-            search_macros: b_top6.join("|"),
-            ..MacroUnionStats::default()
-        };
-        let macro_union_candidate: Option<Vec<char>> = None;
-
-        let stage_start = Instant::now();
-        self.select_best_fixed_macro_candidate(
-            baseline_candidate,
-            fixed_macro_candidate,
-            fixed_order_candidate,
-            macro_greedy_candidate,
-            macro_greedy_search_candidate,
-            macro_reselect_candidate,
-            macro_union_candidate,
-        );
-        if ENABLE_STAGE_TIMING_LOG {
-            let mut timing = self.stage_timing_stats.borrow_mut();
-            timing.final_select_us += stage_start.elapsed().as_micros() as u64;
-            timing.total_us = solve_start.elapsed().as_micros() as u64;
-        }
-    }
-
-    fn build_greedy_order(&self, parents: &[Vec<Option<usize>>]) -> Vec<usize> {
-        let mut order = Vec::with_capacity(self.input.m);
-        let mut done = vec![false; self.input.m];
-        let mut pos = 0usize;
-        let mut dir = RIGHT;
-
-        for _ in 0..self.input.m {
-            let mut best: Option<(usize, usize)> = None;
-            for k in 0..self.input.m {
-                if done[k] {
-                    continue;
-                }
-                let task = self.input.tasks[k];
-                let (pickup_cost, pickup_dir) =
-                    self.estimated_move_cost(pos, dir, task.ball, parents);
-                let (delivery_cost, _) =
-                    self.estimated_move_cost(task.ball, pickup_dir, task.basket, parents);
-                let cost = pickup_cost + delivery_cost;
-                if best.map_or(true, |(best_cost, best_k)| (cost, k) < (best_cost, best_k)) {
-                    best = Some((cost, k));
-                }
-            }
-
-            let k = best.expect("there must be an unfinished task").1;
-            done[k] = true;
-            order.push(k);
-
-            let task = self.input.tasks[k];
-            let (_, pickup_dir) = self.estimated_move_cost(pos, dir, task.ball, parents);
-            let (_, delivery_dir) =
-                self.estimated_move_cost(task.ball, pickup_dir, task.basket, parents);
-            pos = task.basket;
-            dir = delivery_dir;
-        }
-
-        order
-    }
-
-    fn improve_order(
-        &self,
-        mut order: Vec<usize>,
-        parents: &[Vec<Option<usize>>],
-        initial_cost: usize,
-    ) -> (Vec<usize>, LocalSearchStats) {
-        let mut current_cost = initial_cost;
-        let mut stats = LocalSearchStats {
-            initial_score: initial_cost,
-            final_score: initial_cost,
-            ..LocalSearchStats::default()
-        };
-
-        for _ in 0..LOCAL_SEARCH_MAX_PASSES {
-            stats.passes_used += 1;
-            let mut improved = false;
-
-            'swap_search: for i in 0..order.len() {
-                for j in (i + 1)..order.len() {
-                    let mut candidate = order.clone();
-                    candidate.swap(i, j);
-                    let candidate_cost = self.order_cost(&candidate, parents);
-                    if candidate_cost < current_cost {
-                        order = candidate;
-                        current_cost = candidate_cost;
-                        stats.final_score = current_cost;
-                        stats.improve_count += 1;
-                        stats.swap_count += 1;
-                        improved = true;
-                        break 'swap_search;
-                    }
-                }
-            }
-
-            if improved {
-                continue;
-            }
-
-            'insert_search: for i in 0..order.len() {
-                for j in 0..order.len() {
-                    if i == j {
-                        continue;
-                    }
-                    let mut candidate = order.clone();
-                    let task = candidate.remove(i);
-                    candidate.insert(j, task);
-                    let candidate_cost = self.order_cost(&candidate, parents);
-                    if candidate_cost < current_cost {
-                        order = candidate;
-                        current_cost = candidate_cost;
-                        stats.final_score = current_cost;
-                        stats.improve_count += 1;
-                        stats.insert_count += 1;
-                        improved = true;
-                        break 'insert_search;
-                    }
-                }
-            }
-
-            if !improved {
-                break;
-            }
-        }
-
-        (order, stats)
-    }
-
-    fn anneal_order(
-        &mut self,
-        mut current_order: Vec<usize>,
-        parents: &[Vec<Option<usize>>],
-        initial_cost: usize,
-    ) -> (Vec<usize>, SimulatedAnnealingStats) {
-        let mut current_cost = initial_cost;
-        let mut best_order = current_order.clone();
-        let mut best_cost = initial_cost;
-        let mut stats = SimulatedAnnealingStats {
-            initial_score: initial_cost,
-            final_score: initial_cost,
-            iter_count: SA_ITERATIONS,
-            ..SimulatedAnnealingStats::default()
-        };
-
-        if current_order.len() < 2 || SA_ITERATIONS == 0 {
-            return (best_order, stats);
-        }
-
-        for iter in 0..SA_ITERATIONS {
-            let temp = if SA_ITERATIONS <= 1 {
-                SA_END_TEMP
-            } else {
-                let progress = iter as f64 / (SA_ITERATIONS - 1) as f64;
-                SA_START_TEMP + (SA_END_TEMP - SA_START_TEMP) * progress
-            };
-
-            let mut candidate = current_order.clone();
-            let mut i = self.rng.gen_range(0..candidate.len());
-            let mut j = self.rng.gen_range(0..candidate.len());
-            while i == j {
-                j = self.rng.gen_range(0..candidate.len());
-            }
-
-            let is_swap = self.rng.gen_range(0..SA_SWAP_PROB_DEN) < SA_SWAP_PROB_NUM;
-            if is_swap {
-                stats.swap_trial_count += 1;
-                if i > j {
-                    std::mem::swap(&mut i, &mut j);
-                }
-                candidate.swap(i, j);
-            } else {
-                stats.insert_trial_count += 1;
-                let task = candidate.remove(i);
-                candidate.insert(j, task);
-            }
-
-            let candidate_cost = self.order_cost(&candidate, parents);
-            let delta = candidate_cost as isize - current_cost as isize;
-            let accept = if delta <= 0 {
-                true
-            } else {
-                let probability = (-(delta as f64) / temp).exp();
-                self.rng.gen_range(0.0..1.0) < probability
-            };
-
-            if accept {
-                current_order = candidate;
-                current_cost = candidate_cost;
-                stats.accept_count += 1;
-                if is_swap {
-                    stats.swap_accept_count += 1;
-                } else {
-                    stats.insert_accept_count += 1;
-                }
-                if delta <= 0 {
-                    stats.improve_count += 1;
-                }
-
-                if current_cost < best_cost {
-                    best_order = current_order.clone();
-                    best_cost = current_cost;
-                    stats.final_score = best_cost;
-                    stats.best_update_count += 1;
-                    if is_swap {
-                        stats.swap_best_update_count += 1;
-                    } else {
-                        stats.insert_best_update_count += 1;
-                    }
-                }
-            }
-        }
-
-        (best_order, stats)
-    }
-
-    fn order_cost(&self, order: &[usize], parents: &[Vec<Option<usize>>]) -> usize {
-        let mut pos = 0usize;
-        let mut dir = RIGHT;
-        let mut cost = 0usize;
-
-        for &k in order {
-            let task = self.input.tasks[k];
-            let (pickup_cost, pickup_dir) = self.estimated_move_cost(pos, dir, task.ball, parents);
-            let (delivery_cost, delivery_dir) =
-                self.estimated_move_cost(task.ball, pickup_dir, task.basket, parents);
-            cost += pickup_cost + delivery_cost + 2;
-            pos = task.basket;
-            dir = delivery_dir;
-        }
-
-        cost
-    }
-
-    fn build_answer_from_order(
-        &self,
-        order: &[usize],
-        parents: &[Vec<Option<usize>>],
-    ) -> Vec<char> {
-        let mut answer = Vec::new();
-        let mut pos = 0usize;
-        let mut dir = RIGHT;
-
-        for &k in order {
-            let task = self.input.tasks[k];
-            self.append_move_to(&mut answer, &mut pos, &mut dir, task.ball, parents);
-            answer.push('S');
-            self.append_move_to(&mut answer, &mut pos, &mut dir, task.basket, parents);
-            answer.push('S');
-        }
-
-        answer
-    }
-
-
-    fn build_answer_from_order_route_bias(
-        &self,
-        order: &[usize],
-        distances: &[Vec<usize>],
-        graph: &[Vec<usize>],
-    ) -> Vec<char> {
-        let mut answer = Vec::new();
-        let mut pos = 0usize;
-        let mut dir = RIGHT;
-
-        for &k in order {
-            let task = self.input.tasks[k];
-            self.append_move_to_route_bias(&mut answer, &mut pos, &mut dir, task.ball, distances, graph);
-            answer.push('S');
-            self.append_move_to_route_bias(
-                &mut answer,
-                &mut pos,
-                &mut dir,
-                task.basket,
-                distances,
-                graph,
-            );
-            answer.push('S');
-        }
-
-        answer
-    }
-
-    fn build_graph(&self) -> Vec<Vec<usize>> {
-        let n = self.input.n;
-        let v: Vec<Vec<u8>> = self.input.v.iter().map(|s| s.as_bytes().to_vec()).collect();
-        let h: Vec<Vec<u8>> = self.input.h.iter().map(|s| s.as_bytes().to_vec()).collect();
-        let mut graph = vec![Vec::new(); n * n];
-
-        for i in 0..n {
-            for j in 0..n {
-                let id = i * n + j;
-                if i > 0 && h[i - 1][j] == b'0' {
-                    graph[id].push((i - 1) * n + j);
-                }
-                if j + 1 < n && v[i][j] == b'0' {
-                    graph[id].push(i * n + (j + 1));
-                }
-                if i + 1 < n && h[i][j] == b'0' {
-                    graph[id].push((i + 1) * n + j);
-                }
-                if j > 0 && v[i][j - 1] == b'0' {
-                    graph[id].push(i * n + (j - 1));
-                }
-            }
-        }
-
-        graph
-    }
-
-    fn build_all_parents(&self, graph: &[Vec<usize>]) -> Vec<Vec<Option<usize>>> {
-        let cell_count = self.input.n * self.input.n;
-        let mut all_parents = vec![vec![None; cell_count]; cell_count];
-
-        for src in 0..cell_count {
-            let mut queue = VecDeque::new();
-            all_parents[src][src] = Some(src);
-            queue.push_back(src);
-
-            while let Some(cur) = queue.pop_front() {
-                for &next in &graph[cur] {
-                    if all_parents[src][next].is_none() {
-                        all_parents[src][next] = Some(cur);
-                        queue.push_back(next);
-                    }
-                }
-            }
-        }
-
-        all_parents
-    }
-
-
-    fn build_all_distances(&self, graph: &[Vec<usize>]) -> Vec<Vec<usize>> {
-        let cell_count = self.input.n * self.input.n;
-        let mut all_distances = vec![vec![usize::MAX; cell_count]; cell_count];
-
-        for src in 0..cell_count {
-            let mut queue = VecDeque::new();
-            all_distances[src][src] = 0;
-            queue.push_back(src);
-
-            while let Some(cur) = queue.pop_front() {
-                let next_dist = all_distances[src][cur] + 1;
-                for &next in &graph[cur] {
-                    if all_distances[src][next] == usize::MAX {
-                        all_distances[src][next] = next_dist;
-                        queue.push_back(next);
-                    }
-                }
-            }
-        }
-
-        all_distances
-    }
-
-    fn estimated_move_cost(
-        &self,
-        src: usize,
-        start_dir: usize,
-        target: usize,
-        parents: &[Vec<Option<usize>>],
-    ) -> (usize, usize) {
-        if src == target {
-            return (0, start_dir);
-        }
-
-        let mut rev_path = Vec::new();
-        let mut cur = target;
-        while cur != src {
-            rev_path.push(cur);
-            cur = parents[src][cur].expect("all cells must be connected");
-        }
-        rev_path.reverse();
-
-        let mut pos = src;
-        let mut dir = start_dir;
-        let mut cost = 0;
-
-        for next in rev_path {
-            let next_dir = self.direction_between(pos, next);
-            let turn = (next_dir + 4 - dir) % 4;
-            cost += match turn {
-                0 => 0,
-                1 => 1,
-                2 => 2,
-                3 => 1,
-                _ => unreachable!(),
-            };
-            cost += 1;
-            pos = next;
-            dir = next_dir;
-        }
-
-        (cost, dir)
-    }
-
-    fn append_move(&mut self, target: usize, parents: &[Vec<Option<usize>>]) {
-        if self.pos == target {
-            return;
-        }
-
-        let src = self.pos;
-        let mut rev_path = Vec::new();
-        let mut cur = target;
-        while cur != src {
-            rev_path.push(cur);
-            cur = parents[src][cur].expect("all cells must be connected");
-        }
-        rev_path.reverse();
-
-        for next in rev_path {
-            let next_dir = self.direction_between(self.pos, next);
-            self.append_turn(next_dir);
-            self.answer.push('F');
-            self.pos = next;
-        }
-    }
-
-    fn append_move_to(
-        &self,
-        answer: &mut Vec<char>,
-        pos: &mut usize,
-        dir: &mut usize,
-        target: usize,
-        parents: &[Vec<Option<usize>>],
-    ) {
-        if *pos == target {
-            return;
-        }
-
-        let src = *pos;
-        let mut rev_path = Vec::new();
-        let mut cur = target;
-        while cur != src {
-            rev_path.push(cur);
-            cur = parents[src][cur].expect("all cells must be connected");
-        }
-        rev_path.reverse();
-
-        for next in rev_path {
-            let next_dir = self.direction_between(*pos, next);
-            Self::append_turn_to(answer, dir, next_dir);
-            answer.push('F');
-            *pos = next;
-        }
-    }
-
-
-    fn append_move_to_route_bias(
-        &self,
-        answer: &mut Vec<char>,
-        pos: &mut usize,
-        dir: &mut usize,
-        target: usize,
-        distances: &[Vec<usize>],
-        graph: &[Vec<usize>],
-    ) {
-        while *pos != target {
-            let current_dist = distances[*pos][target];
-            let mut best: Option<(usize, usize, usize)> = None;
-
-            for &next in &graph[*pos] {
-                if distances[next][target] + 1 != current_dist {
-                    continue;
-                }
-                let next_dir = self.direction_between(*pos, next);
-                let turn = (next_dir + 4 - *dir) % 4;
-                let turn_rank = match turn {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    3 => 3,
-                    _ => unreachable!(),
-                };
-                let key = (turn_rank, next_dir, next);
-                if best.map_or(true, |best_key| key < best_key) {
-                    best = Some(key);
-                }
-            }
-
-            let (_, next_dir, next) = best.expect("target must be reachable by a shortest step");
-            Self::append_turn_to(answer, dir, next_dir);
-            answer.push('F');
-            *pos = next;
-        }
-    }
-
-    fn direction_between(&self, from: usize, to: usize) -> usize {
-        let n = self.input.n;
-        let fi = from / n;
-        let fj = from % n;
-        let ti = to / n;
-        let tj = to % n;
-
-        if ti + 1 == fi && tj == fj {
-            UP
-        } else if ti == fi && tj == fj + 1 {
-            RIGHT
-        } else if ti == fi + 1 && tj == fj {
-            DOWN
-        } else if ti == fi && tj + 1 == fj {
-            LEFT
-        } else {
-            panic!("non-adjacent path step: {} -> {}", from, to);
-        }
-    }
-
-    fn append_turn(&mut self, target_dir: usize) {
-        match (target_dir + 4 - self.dir) % 4 {
-            0 => {}
-            1 => {
-                self.answer.push('R');
-                self.dir = (self.dir + 1) % 4;
-            }
-            2 => {
-                self.answer.push('R');
-                self.answer.push('R');
-                self.dir = (self.dir + 2) % 4;
-            }
-            3 => {
-                self.answer.push('L');
-                self.dir = (self.dir + 3) % 4;
-            }
-            _ => unreachable!(),
-        }
-    }
-
-    fn append_turn_to(answer: &mut Vec<char>, dir: &mut usize, target_dir: usize) {
-        match (target_dir + 4 - *dir) % 4 {
-            0 => {}
-            1 => {
-                answer.push('R');
-                *dir = (*dir + 1) % 4;
-            }
-            2 => {
-                answer.push('R');
-                answer.push('R');
-                *dir = (*dir + 2) % 4;
-            }
-            3 => {
-                answer.push('L');
-                *dir = (*dir + 3) % 4;
-            }
-            _ => unreachable!(),
-        }
-    }
-
-    fn ans(&self) {
-        let mut out = String::new();
-        for &op in &self.answer {
-            out.push(op);
-            out.push('\n');
-        }
-        print!("{}", out);
-    }
-
-    fn simulate_ops(&self, ops: &[char]) -> SimulationResult {
-        let n = self.input.n;
-        let mut pos = 0usize;
-        let mut dir = RIGHT;
-        let mut holding: Option<usize> = None;
-        let mut ball_on_cell = vec![None; n * n];
-        let mut expanded = 0usize;
-        let mut recording = false;
-        let mut current_macro: Vec<char> = Vec::new();
-        let mut registered_macro: Vec<char> = Vec::new();
-
-        for k in 0..self.input.m {
-            ball_on_cell[self.input.tasks[k].ball] = Some(k);
-        }
-
-        let mut terminated = false;
-        for &op in ops {
-            if terminated {
-                break;
-            }
-
-            match op {
-                'M' => {
-                    if recording {
-                        registered_macro = current_macro.clone();
-                        current_macro.clear();
-                        recording = false;
-                    } else {
-                        current_macro.clear();
-                        recording = true;
-                    }
-                }
-                'P' => {
-                    for &macro_op in &registered_macro {
-                        if expanded >= self.input.t {
-                            terminated = true;
-                            break;
-                        }
-                        Self::apply_basic_op(
-                            macro_op,
-                            &mut pos,
-                            &mut dir,
-                            &mut holding,
-                            &mut ball_on_cell,
-                            self,
-                        );
-                        expanded += 1;
-                        if recording {
-                            current_macro.push(macro_op);
-                        }
-                    }
-                }
-                'F' | 'R' | 'L' | 'S' => {
-                    if expanded >= self.input.t {
-                        terminated = true;
-                        break;
-                    }
-                    Self::apply_basic_op(
-                        op,
-                        &mut pos,
-                        &mut dir,
-                        &mut holding,
-                        &mut ball_on_cell,
-                        self,
-                    );
-                    expanded += 1;
-                    if recording {
-                        current_macro.push(op);
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        let mut completed_count = 0;
-        for k in 0..self.input.m {
-            if ball_on_cell[self.input.tasks[k].basket] == Some(k) {
-                completed_count += 1;
-            }
-        }
-
-        SimulationResult {
-            completed_count,
-            expanded,
-        }
-    }
-
-    fn apply_basic_op(
-        op: char,
-        pos: &mut usize,
-        dir: &mut usize,
-        holding: &mut Option<usize>,
-        ball_on_cell: &mut [Option<usize>],
-        solver: &Self,
-    ) {
-        match op {
-            'F' => {
-                *pos = solver.next_pos_after_f(*pos, *dir);
-            }
-            'R' => {
-                *dir = (*dir + 1) % 4;
-            }
-            'L' => {
-                *dir = (*dir + 3) % 4;
-            }
-            'S' => {
-                std::mem::swap(holding, &mut ball_on_cell[*pos]);
-            }
-            _ => {}
-        }
-    }
-
-    fn next_pos_after_f(&self, pos: usize, dir: usize) -> usize {
-        let n = self.input.n;
-        let i = pos / n;
-        let j = pos % n;
-
-        match dir {
-            UP => {
-                if i > 0 && self.input.h[i - 1].as_bytes()[j] == b'0' {
-                    (i - 1) * n + j
-                } else {
-                    pos
-                }
-            }
-            RIGHT => {
-                if j + 1 < n && self.input.v[i].as_bytes()[j] == b'0' {
-                    i * n + (j + 1)
-                } else {
-                    pos
-                }
-            }
-            DOWN => {
-                if i + 1 < n && self.input.h[i].as_bytes()[j] == b'0' {
-                    (i + 1) * n + j
-                } else {
-                    pos
-                }
-            }
-            LEFT => {
-                if j > 0 && self.input.v[i].as_bytes()[j - 1] == b'0' {
-                    i * n + (j - 1)
-                } else {
-                    pos
-                }
-            }
-            _ => unreachable!(),
-        }
-    }
-
-    fn score_from_values(&self, completed: usize, output_len: usize) -> usize {
-        if completed == self.input.m {
-            output_len
-        } else {
-            self.input.t * (self.input.m - completed)
-        }
-    }
-
-    fn analyze_macro_candidates(&self, ops: &[char]) -> MacroAnalysis {
-        self.analyze_macro_candidates_filtered(ops, false)
-    }
-
-    fn analyze_macro_candidates_filtered(&self, ops: &[char], basic_only: bool) -> MacroAnalysis {
-        let a = ops.len();
-        let mut analysis = MacroAnalysis {
-            best_start: -1,
-            ..MacroAnalysis::default()
-        };
-
-        if a < MACRO_MIN_LEN {
-            return analysis;
-        }
-
-        let max_len = MACRO_MAX_LEN.min(a);
-        for len in MACRO_MIN_LEN..=max_len {
-            let mut positions_by_pattern: HashMap<String, Vec<usize>> = HashMap::new();
-
-            for start in 0..=a - len {
-                if basic_only && ops[start..start + len].iter().any(|&op| op == 'M' || op == 'P') {
-                    continue;
-                }
-                let pattern: String = ops[start..start + len].iter().collect();
-                positions_by_pattern.entry(pattern).or_default().push(start);
-            }
-
-            analysis.candidate_count += positions_by_pattern.len();
-
-            for positions in positions_by_pattern.values() {
-                let mut occ = 0usize;
-                let mut first_start: Option<usize> = None;
-                let mut next_allowed_start = 0usize;
-
-                for &start in positions {
-                    if start >= next_allowed_start {
-                        if first_start.is_none() {
-                            first_start = Some(start);
-                        }
-                        occ += 1;
-                        next_allowed_start = start + len;
-                    }
-                }
-
-                if occ < 2 {
-                    continue;
-                }
-
-                let x = occ - 1;
-                let saving = x * (len - 1);
-                if saving <= 2 {
-                    continue;
-                }
-                let saving = saving - 2;
-                analysis.profitable_count += 1;
-
-                let start = first_start.expect("occ >= 1");
-                let is_better = saving > analysis.best_saving
-                    || (saving == analysis.best_saving
-                        && (len > analysis.best_len
-                            || (len == analysis.best_len
-                                && (occ > analysis.best_occ
-                                    || (occ == analysis.best_occ
-                                        && (analysis.best_start < 0
-                                            || (start as isize) < analysis.best_start))))));
-
-                if is_better {
-                    analysis.best_len = len;
-                    analysis.best_occ = occ;
-                    analysis.best_saving = saving;
-                    analysis.best_start = start as isize;
-                }
-            }
-        }
-
-        analysis
-    }
-
-    fn make_macro_phase_candidate(
-        positions: &[usize],
-        pattern_len: usize,
-        l: usize,
-        r: usize,
-        uses_split_interval: bool,
-    ) -> Option<MacroPhaseCandidate> {
-        if r <= l || r - l < 2 {
-            return None;
-        }
-        let occ = r - l;
-        let raw_saving = (occ - 1) * (pattern_len - 1);
-        if raw_saving <= 2 {
-            return None;
-        }
-        Some(MacroPhaseCandidate {
-            start_pos: positions[l],
-            end_pos: positions[r - 1] + pattern_len,
-            pattern_len,
-            saving: raw_saving - 2,
-            uses_split_interval,
-        })
-    }
-
-    fn push_macro_phase_candidate(
-        candidates: &mut Vec<MacroPhaseCandidate>,
-        positions: &[usize],
-        pattern_len: usize,
-        l: usize,
-        r: usize,
-        uses_split_interval: bool,
-    ) {
-        if let Some(candidate) = Self::make_macro_phase_candidate(
-            positions,
-            pattern_len,
-            l,
-            r,
-            uses_split_interval,
-        ) {
-            candidates.push(candidate);
-        }
-    }
-
-    fn enumerate_multi_macro_candidates(&self, ops: &[char]) -> (usize, Vec<MacroPhaseCandidate>) {
-        let a = ops.len();
-        let mut candidate_count = 0usize;
-        let mut candidates = Vec::new();
-
-        if a < MACRO_MIN_LEN {
-            return (0, candidates);
-        }
-
-        let max_len = MACRO_MAX_LEN.min(a);
-        for len in MACRO_MIN_LEN..=max_len {
-            let mut positions_by_pattern: HashMap<String, Vec<usize>> = HashMap::new();
-
-            for start in 0..=a - len {
-                let pattern: String = ops[start..start + len].iter().collect();
-                positions_by_pattern.entry(pattern).or_default().push(start);
-            }
-
-            for positions in positions_by_pattern.values() {
-                let mut non_overlapping = Vec::new();
-                let mut next_allowed_start = 0usize;
-                for &start in positions {
-                    if start >= next_allowed_start {
-                        non_overlapping.push(start);
-                        next_allowed_start = start + len;
-                    }
-                }
-
-                let occ = non_overlapping.len();
-                if occ < 2 {
-                    continue;
-                }
-
-                candidate_count += 1;
-                Self::push_macro_phase_candidate(&mut candidates, &non_overlapping, len, 0, occ, false);
-
-                let edge_limit = MULTI_MACRO_SPLIT_EDGE_LIMIT.min(occ.saturating_sub(1));
-                for used_occ in 2..=edge_limit {
-                    Self::push_macro_phase_candidate(
-                        &mut candidates,
-                        &non_overlapping,
-                        len,
-                        0,
-                        used_occ,
-                        true,
-                    );
-                    Self::push_macro_phase_candidate(
-                        &mut candidates,
-                        &non_overlapping,
-                        len,
-                        occ - used_occ,
-                        occ,
-                        true,
-                    );
-                }
-
-                let block_occ_limit = MULTI_MACRO_BLOCK_OCC_LIMIT.min(occ);
-                let mut block_count = 0usize;
-                'blocks: for used_occ in 2..=block_occ_limit {
-                    for l in 0..=occ - used_occ {
-                        if l == 0 && used_occ == occ {
-                            continue;
-                        }
-                        Self::push_macro_phase_candidate(
-                            &mut candidates,
-                            &non_overlapping,
-                            len,
-                            l,
-                            l + used_occ,
-                            true,
-                        );
-                        block_count += 1;
-                        if block_count >= MULTI_MACRO_MAX_BLOCKS_PER_PATTERN {
-                            break 'blocks;
-                        }
-                    }
-                }
-            }
-        }
-
-        candidates.sort_by(|a, b| {
-            b.saving
-                .cmp(&a.saving)
-                .then_with(|| a.start_pos.cmp(&b.start_pos))
-                .then_with(|| a.end_pos.cmp(&b.end_pos))
-                .then_with(|| b.pattern_len.cmp(&a.pattern_len))
-        });
-        candidates.dedup_by(|a, b| {
-            a.start_pos == b.start_pos
-                && a.end_pos == b.end_pos
-                && a.pattern_len == b.pattern_len
-                && a.saving == b.saving
-                && a.uses_split_interval == b.uses_split_interval
-        });
-        if candidates.len() > MULTI_MACRO_TOP_CANDIDATES {
-            candidates.truncate(MULTI_MACRO_TOP_CANDIDATES);
-        }
-
-        (candidate_count, candidates)
-    }
-
-    fn better_multi_macro_state(
-        a: MultiMacroDpState,
-        b: MultiMacroDpState,
-    ) -> MultiMacroDpState {
-        if b.saving > a.saving
-            || (b.saving == a.saving
-                && (b.phase_count > a.phase_count
-                    || (b.phase_count == a.phase_count && b.max_phase_len > a.max_phase_len)))
-        {
-            b
-        } else {
-            a
-        }
-    }
-
-    fn analyze_multi_macro_candidates(&mut self, ops: &[char]) {
-        if !ENABLE_MULTI_MACRO_ANALYSIS {
-            self.multi_macro_analysis = MultiMacroAnalysis::default();
-            return;
-        }
-
-        let (candidate_count, mut candidates) = self.enumerate_multi_macro_candidates(ops);
-        let profitable_count = candidates.len();
-        let top_candidate_saving = candidates.first().map_or(0, |candidate| candidate.saving);
-
-        candidates.sort_by(|a, b| {
-            a.end_pos
-                .cmp(&b.end_pos)
-                .then_with(|| a.start_pos.cmp(&b.start_pos))
-                .then_with(|| b.saving.cmp(&a.saving))
-        });
-
-        let n = candidates.len();
-        let mut prev = vec![0usize; n];
-        for i in 0..n {
-            let mut ok = 0usize;
-            let mut ng = i + 1;
-            while ng - ok > 1 {
-                let mid = (ok + ng) / 2;
-                if candidates[mid - 1].end_pos <= candidates[i].start_pos {
-                    ok = mid;
-                } else {
-                    ng = mid;
-                }
-            }
-            prev[i] = ok;
-        }
-
-        let mut dp = vec![vec![MultiMacroDpState::default(); n + 1]; MULTI_MACRO_MAX_PHASES + 1];
-        for k in 1..=MULTI_MACRO_MAX_PHASES {
-            for i in 1..=n {
-                let skip = dp[k][i - 1];
-                let candidate = &candidates[i - 1];
-                let base = dp[k - 1][prev[i - 1]];
-                let take = MultiMacroDpState {
-                    saving: base.saving + candidate.saving,
-                    phase_count: base.phase_count + 1,
-                    uses_split_interval: base.uses_split_interval || candidate.uses_split_interval,
-                    max_phase_len: base.max_phase_len.max(candidate.pattern_len),
-                };
-                dp[k][i] = Self::better_multi_macro_state(skip, take);
-            }
-        }
-
-        let mut analysis = MultiMacroAnalysis {
-            candidate_count,
-            profitable_count,
-            top_candidate_saving,
-            ..MultiMacroAnalysis::default()
-        };
-        for k in 1..=MULTI_MACRO_MAX_PHASES {
-            let state = dp[k][n];
-            analysis.best_saving[k] = state.saving;
-            analysis.best_phase_count[k] = state.phase_count;
-            if k == MULTI_MACRO_MAX_PHASES {
-                analysis.best_uses_split_interval = state.uses_split_interval;
-                analysis.best_max_phase_len = state.max_phase_len;
-            }
-        }
-
-        self.multi_macro_analysis = analysis;
-    }
-
-    fn analyze_macro2_candidates(&mut self) {
-        let best = self.analyze_macro_candidates(&self.answer);
-        let contains_macro_op = if best.best_len > 0 && best.best_start >= 0 {
-            let start = best.best_start as usize;
-            self.answer[start..start + best.best_len]
-                .iter()
-                .any(|&op| op == 'M' || op == 'P')
-        } else {
-            false
-        };
-        let basic_best = self.analyze_macro_candidates_filtered(&self.answer, true);
-
-        self.macro2_analysis = Macro2Analysis {
-            best,
-            contains_macro_op,
-            basic_best,
-        };
-    }
-
-    fn analyze_macro2_safe_candidates(&mut self) {
-        let region_start = self
-            .answer
-            .iter()
-            .rposition(|&op| op == 'P')
-            .map_or(0usize, |pos| pos + 1);
-        let region_len = self.answer.len().saturating_sub(region_start);
-        let region_count = if region_len > 0 { 1 } else { 0 };
-
-        let mut best = self.analyze_macro_candidates_filtered(&self.answer[region_start..], true);
-        if best.best_start >= 0 {
-            best.best_start += region_start as isize;
-        }
-
-        self.macro2_safe_analysis = Macro2SafeAnalysis {
-            best,
-            region_count,
-            region_len,
-            basic_only: true,
-        };
-    }
-
-    fn extract_registered_macro_pattern(ops: &[char]) -> Vec<char> {
-        let Some(first_m) = ops.iter().position(|&op| op == 'M') else {
-            return Vec::new();
-        };
-        let Some(second_rel) = ops[first_m + 1..].iter().position(|&op| op == 'M') else {
-            return Vec::new();
-        };
-        let second_m = first_m + 1 + second_rel;
-        ops[first_m + 1..second_m].to_vec()
-    }
-
-    fn expand_suffix_with_macro(ops: &[char], cut: usize, macro_pattern: &[char]) -> Vec<char> {
-        let mut expanded = Vec::new();
-        for &op in &ops[cut..] {
-            match op {
-                'P' => expanded.extend_from_slice(macro_pattern),
-                'F' | 'R' | 'L' | 'S' => expanded.push(op),
-                'M' => {}
-                _ => {}
-            }
-        }
-        expanded
-    }
-
-    fn sample_macro2_switch_cuts(mut cuts: Vec<usize>) -> Vec<usize> {
-        cuts.sort_unstable();
-        cuts.dedup();
-        if cuts.len() <= MACRO2_SWITCH_MAX_EVALS {
-            return cuts;
-        }
-
-        let original_len = cuts.len();
-        let mut sampled = Vec::with_capacity(MACRO2_SWITCH_MAX_EVALS);
-        for idx in 0..MACRO2_SWITCH_MAX_EVALS {
-            let src = if MACRO2_SWITCH_MAX_EVALS <= 1 {
-                0
-            } else {
-                idx * (original_len - 1) / (MACRO2_SWITCH_MAX_EVALS - 1)
-            };
-            sampled.push(cuts[src]);
-        }
-        sampled.sort_unstable();
-        sampled.dedup();
-        sampled
-    }
-
-    fn analyze_macro2_switch_candidates(&mut self) {
-        let macro_pattern = Self::extract_registered_macro_pattern(&self.answer);
-        let macro1_len = macro_pattern.len();
-        if macro1_len == 0 {
-            self.macro2_switch_analysis = Macro2SwitchAnalysis {
-                best_cut: -1,
-                ..Macro2SwitchAnalysis::default()
-            };
-            return;
-        }
-
-        let cuts: Vec<usize> = self
-            .answer
-            .iter()
-            .enumerate()
-            .filter_map(|(pos, &op)| if op == 'P' { Some(pos + 1) } else { None })
-            .collect();
-        let cuts = Self::sample_macro2_switch_cuts(cuts);
-        if cuts.is_empty() {
-            self.macro2_switch_analysis = Macro2SwitchAnalysis {
-                best_cut: -1,
-                ..Macro2SwitchAnalysis::default()
-            };
-            return;
-        }
-
-        let mut best = Macro2SwitchAnalysis {
-            best_net_saving: isize::MIN,
-            best_cut: -1,
-            ..Macro2SwitchAnalysis::default()
-        };
-        let mut eval_count = 0usize;
-        let mut total_candidate_count = 0usize;
-        let mut total_profitable_count = 0usize;
-
-        for cut in cuts {
-            eval_count += 1;
-            let suffix_p_count = self.answer[cut..].iter().filter(|&&op| op == 'P').count();
-            let lost_p_saving = suffix_p_count * macro1_len.saturating_sub(1);
-            let expanded_suffix = Self::expand_suffix_with_macro(&self.answer, cut, &macro_pattern);
-            let second = self.analyze_macro_candidates_filtered(&expanded_suffix, true);
-            total_candidate_count += second.candidate_count;
-            total_profitable_count += second.profitable_count;
-            let net_saving = second.best_saving as isize - lost_p_saving as isize;
-
-            let is_better = best.best_cut < 0
-                || net_saving > best.best_net_saving
-                || (net_saving == best.best_net_saving
-                    && (second.best_saving > best.second_saving
-                        || (second.best_saving == best.second_saving
-                            && (lost_p_saving < best.lost_p_saving
-                                || (lost_p_saving == best.lost_p_saving
-                                    && (cut as isize) < best.best_cut)))));
-
-            if is_better {
-                best.best_net_saving = net_saving;
-                best.best_cut = cut as isize;
-                best.second_saving = second.best_saving;
-                best.lost_p_saving = lost_p_saving;
-                best.best_len = second.best_len;
-                best.best_occ = second.best_occ;
-            }
-        }
-
-        best.candidate_count = total_candidate_count;
-        best.profitable_count = total_profitable_count;
-        best.eval_count = eval_count;
-        self.macro2_switch_analysis = best;
-    }
-
-    fn build_r_only_ops(ops: &[char]) -> (Vec<char>, usize) {
-        let mut r_only = Vec::with_capacity(ops.len());
-        let mut l_count = 0usize;
-
-        for &op in ops {
-            match op {
-                'L' => {
-                    r_only.extend_from_slice(&['R', 'R', 'R']);
-                    l_count += 1;
-                }
-                'F' | 'R' | 'S' => r_only.push(op),
-                _ => {}
-            }
-        }
-
-        (r_only, l_count)
-    }
-
-    fn count_non_overlapping_pattern(ops: &[char], pattern: &[char]) -> usize {
-        if pattern.is_empty() || ops.len() < pattern.len() {
-            return 0;
-        }
-
-        let mut count = 0usize;
-        let mut i = 0usize;
-        while i + pattern.len() <= ops.len() {
-            if ops[i..i + pattern.len()] == *pattern {
-                count += 1;
-                i += pattern.len();
-            } else {
-                i += 1;
-            }
-        }
-
-        count
-    }
-
-    fn analyze_r_only_candidates(&mut self, basic_ops: &[char]) {
-        let (r_only_ops, l_count) = Self::build_r_only_ops(basic_ops);
-        let analysis = self.analyze_macro_candidates(&r_only_ops);
-
-        let output_len_before_macro = r_only_ops.len();
-        let mut output_len_after_macro = output_len_before_macro;
-        let mut actual_saving = 0usize;
-        let mut candidate_output = r_only_ops.clone();
-
-        if analysis.best_len > 0 && analysis.best_occ >= 2 && analysis.best_saving > 0 {
-            let start = analysis.best_start as usize;
-            let pattern = &r_only_ops[start..start + analysis.best_len];
-            let compressed = self.build_one_macro_output(&r_only_ops, pattern);
-            if compressed.len() < output_len_after_macro {
-                output_len_after_macro = compressed.len();
-                actual_saving = output_len_before_macro - output_len_after_macro;
-                candidate_output = compressed;
-            }
-        }
-
-        let simulation = self.simulate_ops(&candidate_output);
-        let completed = simulation.completed_count == self.input.m;
-        let slack = self.input.t as isize - simulation.expanded as isize;
-        let gain_vs_current = self.answer.len() as isize - output_len_after_macro as isize;
-
-        self.r_only_analysis = ROnlyAnalysis {
-            l_count,
-            base_len: basic_ops.len(),
-            len_increase: r_only_ops.len().saturating_sub(basic_ops.len()),
-            macro_best_len: analysis.best_len,
-            macro_best_occ: analysis.best_occ,
-            macro_best_saving: analysis.best_saving,
-            output_len_before_macro,
-            output_len_after_macro,
-            actual_saving,
-            gain_vs_current,
-            expanded: simulation.expanded,
-            slack,
-            completed,
-            pattern_ffr_occ: Self::count_non_overlapping_pattern(&r_only_ops, R_ONLY_PATTERN_FFR),
-            pattern_fffr_occ: Self::count_non_overlapping_pattern(&r_only_ops, R_ONLY_PATTERN_FFFR),
-            pattern_ffffr_occ: Self::count_non_overlapping_pattern(&r_only_ops, R_ONLY_PATTERN_FFFFR),
-            pattern_ffffrf_occ: Self::count_non_overlapping_pattern(&r_only_ops, R_ONLY_PATTERN_FFFFRF),
-        };
-    }
-
-
-
-    fn find_fixed_macro_ops(&self, name: &str) -> Option<&'static [char]> {
-        FIXED_MACRO_CANDIDATES
-            .iter()
-            .find(|&&(candidate_name, _, _)| candidate_name == name)
-            .map(|&(_, macro_ops, _)| macro_ops)
-    }
-
-    fn make_fixed_order_neighbor(
-        rng: &mut StdRng,
-        order: &[usize],
-    ) -> (Vec<usize>, FixedOrderNeighborKind, usize, usize) {
-        let n = order.len();
-        let roll = rng.gen_range(0..FIXED_ORDER_NEIGHBOR_WEIGHT_TOTAL);
-
-        if roll < FIXED_ORDER_NEIGHBOR_WEIGHT_SWAP {
-            let mut next_order = order.to_vec();
-            let i = rng.gen_range(0..n);
-            let mut j = rng.gen_range(0..n);
-            if i == j {
-                j = (j + 1) % n;
-            }
-            next_order.swap(i, j);
-            return (next_order, FixedOrderNeighborKind::Swap, i.min(j), 0);
-        }
-
-        if roll < FIXED_ORDER_NEIGHBOR_WEIGHT_SWAP + FIXED_ORDER_NEIGHBOR_WEIGHT_INSERT {
-            let mut next_order = order.to_vec();
-            let from = rng.gen_range(0..n);
-            let mut to = rng.gen_range(0..n);
-            if from == to {
-                to = (to + 1) % n;
-            }
-            let value = next_order.remove(from);
-            next_order.insert(to, value);
-            return (next_order, FixedOrderNeighborKind::Insert, from.min(to), 0);
-        }
-
-        let max_len = FIXED_MACRO_SEGMENT_RELOCATE_MAX_LEN.min(n.saturating_sub(1));
-        if !ENABLE_FIXED_MACRO_SEGMENT_RELOCATE || max_len < FIXED_MACRO_SEGMENT_RELOCATE_MIN_LEN {
-            let mut next_order = order.to_vec();
-            let i = rng.gen_range(0..n);
-            let mut j = rng.gen_range(0..n);
-            if i == j {
-                j = (j + 1) % n;
-            }
-            next_order.swap(i, j);
-            return (next_order, FixedOrderNeighborKind::Swap, i.min(j), 0);
-        }
-
-        let len = rng.gen_range(FIXED_MACRO_SEGMENT_RELOCATE_MIN_LEN..=max_len);
-        let left = rng.gen_range(0..=n - len);
-        let mut rest = Vec::with_capacity(n - len);
-        rest.extend_from_slice(&order[..left]);
-        rest.extend_from_slice(&order[left + len..]);
-        let mut to = rng.gen_range(0..=rest.len());
-        if to == left {
-            to = (to + 1) % (rest.len() + 1);
-        }
-        let mut next_order = Vec::with_capacity(n);
-        next_order.extend_from_slice(&rest[..to]);
-        next_order.extend_from_slice(&order[left..left + len]);
-        next_order.extend_from_slice(&rest[to..]);
-        let start = order
-            .iter()
-            .zip(next_order.iter())
-            .position(|(a, b)| a != b)
-            .unwrap_or(n);
-        (next_order, FixedOrderNeighborKind::SegmentRelocate, start, len)
-    }
-
-    fn analyze_fixed_order_search(&mut self, order: &[usize], graph: &[Vec<usize>]) -> Option<Vec<char>> {
-        let condition_fixed_score = self.fixed_macro_analysis.best_score;
-        let condition_fixed_gain = self.fixed_macro_analysis.gain_vs_current;
-        let gate_version = FIXED_ORDER_SEARCH_GATE_VERSION.to_string();
-
-        if !ENABLE_FIXED_ORDER_SEARCH || self.fixed_macro_analysis.best_name.is_empty() {
-            self.fixed_order_search_stats = FixedOrderSearchStats {
-                enabled: ENABLE_FIXED_ORDER_SEARCH,
-                skipped: true,
-                skip_reason: if ENABLE_FIXED_ORDER_SEARCH {
-                    "no_fixed_macro".to_string()
-                } else {
-                    "disabled".to_string()
-                },
-                condition_fixed_score,
-                condition_fixed_gain,
-                gate_version,
-                ..FixedOrderSearchStats::default()
-            };
-            return None;
-        }
-
-        let eval_macro = self.fixed_macro_analysis.best_name.clone();
-        let condition_passed = !ENABLE_CONDITIONAL_FIXED_ORDER_SEARCH
-            || condition_fixed_score >= FIXED_ORDER_SEARCH_MIN_FIXED_SCORE
-            || condition_fixed_gain >= FIXED_ORDER_SEARCH_MIN_FIXED_GAIN;
-
-        if !condition_passed {
-            self.fixed_order_search_stats = FixedOrderSearchStats {
-                enabled: true,
-                eval_macro,
-                score: self.fixed_macro_analysis.best_score,
-                completed: self.fixed_macro_analysis.best_completed,
-                a: self.fixed_macro_analysis.best_a,
-                expanded: self.fixed_macro_analysis.best_expanded,
-                slack: self.fixed_macro_analysis.best_slack,
-                skipped: true,
-                skip_reason: "condition_not_met".to_string(),
-                condition_fixed_score,
-                condition_fixed_gain,
-                condition_passed,
-                gate_version,
-                ..FixedOrderSearchStats::default()
-            };
-            return None;
-        }
-
-        let Some(macro_ops) = self.find_fixed_macro_ops(&eval_macro) else {
-            self.fixed_order_search_stats = FixedOrderSearchStats {
-                enabled: true,
-                eval_macro,
-                skipped: true,
-                skip_reason: "macro_not_found".to_string(),
-                condition_fixed_score,
-                condition_fixed_gain,
-                condition_passed,
-                gate_version,
-                ..FixedOrderSearchStats::default()
-            };
-            return None;
-        };
-
-        let transition_matrix = self.get_fixed_macro_transition_matrix(macro_ops, graph);
-        let mut best_order = order.to_vec();
-        let mut best_candidate = self.build_fixed_macro_candidate(&best_order, macro_ops, graph);
-        let mut best_eval = self.evaluate_candidate(&best_candidate);
-        let mut best_dp_eval = self.evaluate_fixed_macro_order_dp(&best_order, &transition_matrix);
-        best_dp_eval = self.validate_fixed_macro_order_dp(best_dp_eval, best_eval);
-        let mut best_prefix = self.build_fixed_macro_order_prefix(&best_order, &transition_matrix);
-        let mut improve_count = 0usize;
-        let mut swap_try_count = 0usize;
-        let mut insert_try_count = 0usize;
-        let mut swap_improve_count = 0usize;
-        let mut insert_improve_count = 0usize;
-        let mut swap_accept_count = 0usize;
-        let mut insert_accept_count = 0usize;
-        let mut swap_gain = 0usize;
-        let mut insert_gain = 0usize;
-        let mut swap_max_gain = 0usize;
-        let mut insert_max_gain = 0usize;
-        let mut last_improve_neighbor = "none".to_string();
-
-        if !best_eval.safe {
-            self.fixed_order_search_stats = FixedOrderSearchStats {
-                enabled: true,
-                score: best_eval.score,
-                eval_macro,
-                iter: 0,
-                completed: best_eval.completed,
-                a: best_eval.a,
-                expanded: best_eval.expanded,
-                slack: best_eval.slack,
-                skipped: true,
-                skip_reason: "initial_candidate_unsafe".to_string(),
-                condition_fixed_score,
-                condition_fixed_gain,
-                condition_passed,
-                gate_version,
-                ..FixedOrderSearchStats::default()
-            };
-            return None;
-        }
-
-        let n = best_order.len();
-        if n >= 2 {
-            for _ in 0..FIXED_ORDER_SEARCH_ITER {
-                let (next_order, neighbor_kind, delta_start, segment_len) =
-                    Self::make_fixed_order_neighbor(&mut self.rng, &best_order);
-                match neighbor_kind {
-                    FixedOrderNeighborKind::Swap => swap_try_count += 1,
-                    FixedOrderNeighborKind::Insert => insert_try_count += 1,
-                    FixedOrderNeighborKind::SegmentRelocate => {
-                        if ENABLE_DETAILED_ANALYSIS_LOG {
-                            let mut stats = self.fixed_macro_segment_relocate_stats.borrow_mut();
-                            stats.try_count += 1;
-                            if segment_len < stats.len_try_count.len() {
-                                stats.len_try_count[segment_len] += 1;
-                            }
-                        }
-                    }
-                }
-
-                let use_swap_delta = neighbor_kind == FixedOrderNeighborKind::Swap
-                    && ENABLE_FIXED_MACRO_SWAP_DELTA;
-                let use_insert_delta = neighbor_kind == FixedOrderNeighborKind::Insert
-                    && ENABLE_FIXED_MACRO_INSERT_DELTA;
-                let use_segment_delta = neighbor_kind == FixedOrderNeighborKind::SegmentRelocate
-                    && ENABLE_FIXED_MACRO_SEGMENT_RELOCATE;
-                let (mut dp_eval, mut candidate_prefix) = if use_swap_delta {
-                    self.evaluate_fixed_macro_swap_delta(
-                        &next_order, delta_start, &best_prefix, &transition_matrix,
-                    )
-                } else if use_insert_delta {
-                    self.evaluate_fixed_macro_insert_delta(
-                        &next_order, delta_start, &best_prefix, &transition_matrix,
-                    )
-                } else if use_segment_delta {
-                    self.evaluate_fixed_macro_segment_relocate_delta(
-                        &next_order, delta_start, &best_prefix, &transition_matrix,
-                    )
-                } else {
-                    (self.evaluate_fixed_macro_order_dp(&next_order, &transition_matrix), Vec::new())
-                };
-                if use_swap_delta {
-                    let (verified_eval, fell_back) = self.verify_fixed_macro_swap_delta(
-                        &next_order, dp_eval, &transition_matrix,
-                    );
-                    dp_eval = verified_eval;
-                    if fell_back {
-                        candidate_prefix = self.build_fixed_macro_order_prefix(&next_order, &transition_matrix);
-                    }
-                } else if use_insert_delta {
-                    let (verified_eval, fell_back) = self.verify_fixed_macro_insert_delta(
-                        &next_order, dp_eval, &transition_matrix,
-                    );
-                    dp_eval = verified_eval;
-                    if fell_back {
-                        candidate_prefix = self.build_fixed_macro_order_prefix(&next_order, &transition_matrix);
-                    }
-                } else if use_segment_delta {
-                    let (verified_eval, fell_back) = self.verify_fixed_macro_segment_relocate_delta(
-                        &next_order, dp_eval, &transition_matrix,
-                    );
-                    dp_eval = verified_eval;
-                    if fell_back {
-                        candidate_prefix = self.build_fixed_macro_order_prefix(&next_order, &transition_matrix);
-                    }
-                }
-                if dp_eval.safe && dp_eval.output_cost < best_dp_eval.output_cost {
-                    if ENABLE_DETAILED_ANALYSIS_LOG
-                        && neighbor_kind == FixedOrderNeighborKind::SegmentRelocate
-                    {
-                        let mut stats = self.fixed_macro_segment_relocate_stats.borrow_mut();
-                        stats.improve_count += 1;
-                        if segment_len < stats.len_improve_count.len() {
-                            stats.len_improve_count[segment_len] += 1;
-                        }
-                    }
-                    let candidate = self.build_fixed_macro_candidate(&next_order, macro_ops, graph);
-                    let eval = self.evaluate_candidate(&candidate);
-                    dp_eval = self.validate_fixed_macro_order_dp(dp_eval, eval);
-                    if !eval.safe || eval.score >= best_eval.score {
-                        continue;
-                    }
-                    let gain = best_eval.score - eval.score;
-                    match neighbor_kind {
-                        FixedOrderNeighborKind::Swap => {
-                            swap_improve_count += 1;
-                            swap_accept_count += 1;
-                            swap_gain += gain;
-                            swap_max_gain = swap_max_gain.max(gain);
-                            last_improve_neighbor = "swap".to_string();
-                            if ENABLE_DETAILED_ANALYSIS_LOG {
-                                self.fixed_macro_swap_delta_stats.borrow_mut().accept_count += 1;
-                            }
-                        }
-                        FixedOrderNeighborKind::Insert => {
-                            insert_improve_count += 1;
-                            insert_accept_count += 1;
-                            if ENABLE_DETAILED_ANALYSIS_LOG {
-                                self.fixed_macro_insert_delta_stats.borrow_mut().accept_count += 1;
-                            }
-                            insert_gain += gain;
-                            insert_max_gain = insert_max_gain.max(gain);
-                            last_improve_neighbor = "insert".to_string();
-                        }
-                        FixedOrderNeighborKind::SegmentRelocate => {
-                            if ENABLE_DETAILED_ANALYSIS_LOG {
-                                let mut stats = self.fixed_macro_segment_relocate_stats.borrow_mut();
-                                stats.accept_count += 1;
-                                stats.gain += gain;
-                                stats.max_gain = stats.max_gain.max(gain);
-                                if segment_len < stats.len_gain.len() {
-                                    stats.len_gain[segment_len] += gain;
-                                }
-                            }
-                            last_improve_neighbor = "segment_relocate".to_string();
-                        }
-                    }
-                    best_order = next_order;
-                    best_candidate = candidate;
-                    best_eval = eval;
-                    best_dp_eval = dp_eval;
-                    best_prefix = if use_swap_delta || use_insert_delta || use_segment_delta {
-                        candidate_prefix
-                    } else {
-                        self.build_fixed_macro_order_prefix(&best_order, &transition_matrix)
-                    };
-                    improve_count += 1;
-                }
-            }
-        }
-
-        self.fixed_order_search_stats = FixedOrderSearchStats {
-            enabled: true,
-            score: best_eval.score,
-            eval_macro,
-            iter: if n >= 2 { FIXED_ORDER_SEARCH_ITER } else { 0 },
-            improve_count,
-            completed: best_eval.completed,
-            a: best_eval.a,
-            expanded: best_eval.expanded,
-            slack: best_eval.slack,
-            skipped: false,
-            skip_reason: "run".to_string(),
-            condition_fixed_score,
-            condition_fixed_gain,
-            run_count_flag: 1,
-            condition_passed,
-            gate_version,
-            swap_try_count,
-            insert_try_count,
-            swap_improve_count,
-            insert_improve_count,
-            swap_accept_count,
-            insert_accept_count,
-            swap_gain,
-            insert_gain,
-            swap_max_gain,
-            insert_max_gain,
-            last_improve_neighbor,
-            ..FixedOrderSearchStats::default()
-        };
-
-        Some(best_candidate)
-    }
-
-    fn analyze_fixed_macro_candidates(&mut self, order: &[usize], graph: &[Vec<usize>]) -> Option<Vec<char>> {
-        let current_eval = self.evaluate_candidate(&self.answer);
-        let mut best = FixedMacroAnalysis {
-            candidate_count: FIXED_MACRO_CANDIDATES.len(),
-            ..FixedMacroAnalysis::default()
-        };
-        let mut best_candidate: Option<Vec<char>> = None;
-        let mut ranked = Vec::new();
-
-        for (candidate_index, &(name, macro_ops, is_new_candidate)) in
-            FIXED_MACRO_CANDIDATES.iter().enumerate()
-        {
-            let candidate = self.build_fixed_macro_candidate(order, macro_ops, graph);
-            let eval = self.evaluate_candidate(&candidate);
-            if !eval.safe {
-                continue;
-            }
-            ranked.push((eval.score, candidate_index, name));
-
-            if best.best_name.is_empty() || eval.score < best.best_score {
-                best.best_name = name.to_string();
-                best.best_score = eval.score;
-                best.best_a = eval.a;
-                best.best_expanded = eval.expanded;
-                best.best_completed = eval.completed;
-                best.best_slack = eval.slack;
-                best.best_use_count = candidate.iter().filter(|&&op| op == 'P').count();
-                best.best_def_len = macro_ops.len();
-                best.best_is_new_candidate = is_new_candidate;
-                best_candidate = Some(candidate);
-            }
-        }
-
-        ranked.sort_by_key(|&(score, candidate_index, _)| (score, candidate_index));
-        best.ranked_names = ranked.into_iter().map(|(_, _, name)| name).collect();
-        if !best.best_name.is_empty() {
-            best.gain_vs_current = current_eval.score as isize - best.best_score as isize;
-        }
-        self.fixed_macro_analysis = best;
-        best_candidate
-    }
-
-    fn build_macro_greedy_seeds_for_names(
-        &mut self,
-        names: &[&'static str],
-        graph: &[Vec<usize>],
-    ) -> Vec<MacroGreedySeed> {
-        let mut seeds = Vec::new();
-        for &target_name in names {
-            let Some(&(name, macro_ops, _)) = FIXED_MACRO_CANDIDATES
-                .iter()
-                .find(|&&(name, _, _)| name == target_name)
-            else {
-                continue;
-            };
-            let order = self.build_macro_greedy_order(macro_ops, graph);
-            let candidate = self.build_fixed_macro_candidate(&order, macro_ops, graph);
-            let eval = self.evaluate_candidate(&candidate);
-            if eval.safe {
-                seeds.push(MacroGreedySeed {
-                    name,
-                    macro_ops,
-                    order,
-                    candidate,
-                    eval,
-                });
-            }
-        }
-        seeds
-    }
-
-    fn macro_union_origin(name: &str, b_top6: &[&str]) -> &'static str {
-        let in_b = b_top6.iter().any(|&candidate| candidate == name);
-        let in_fixed = MACRO_GREEDY_CANDIDATE_NAMES
-            .iter()
-            .any(|&candidate| candidate == name);
-        match (in_b, in_fixed) {
-            (true, true) => "both",
-            (true, false) => "b_only",
-            (false, true) => "fixed_only",
-            (false, false) => "unknown",
-        }
-    }
-
-    fn macro_union_rank(name: &str, search_macros: &[&str]) -> usize {
-        search_macros
-            .iter()
-            .position(|&candidate| candidate == name)
-            .unwrap_or(usize::MAX)
-    }
-
-    fn analyze_macro_greedy_candidates(
-        &mut self,
-        reference_order: &[usize],
-        graph: &[Vec<usize>],
-        candidate_names: &[&'static str],
-        candidate_set_version: &str,
-    ) -> (Option<Vec<char>>, Vec<MacroGreedySeed>) {
-        self.macro_greedy_stats = MacroGreedyStats {
-            enabled: ENABLE_MACRO_GREEDY_ORDER,
-            candidate_count: candidate_names.len(),
-            candidate_set_version: candidate_set_version.to_string(),
-            ..MacroGreedyStats::default()
-        };
-
-        if !ENABLE_MACRO_GREEDY_ORDER {
-            return (None, Vec::new());
-        }
-
-        let mut seeds = Vec::new();
-        let mut best_candidate: Option<Vec<char>> = None;
-        let mut best_order = Vec::new();
-        let mut best_eval: Option<CandidateEvaluation> = None;
-        let mut best_name = "";
-        let mut best_macro_len = 0usize;
-
-        for &target_name in candidate_names {
-            let Some(&(name, macro_ops, _)) = FIXED_MACRO_CANDIDATES
-                .iter()
-                .find(|&&(name, _, _)| name == target_name)
-            else {
-                continue;
-            };
-
-            let order = self.build_macro_greedy_order(macro_ops, graph);
-            let candidate = self.build_fixed_macro_candidate(&order, macro_ops, graph);
-            let eval = self.evaluate_candidate(&candidate);
-            if !eval.safe {
-                continue;
-            }
-
-            seeds.push(MacroGreedySeed {
-                name,
-                macro_ops,
-                order: order.clone(),
-                candidate: candidate.clone(),
-                eval,
-            });
-
-            if best_eval.as_ref().map_or(true, |current| eval.score < current.score) {
-                best_name = name;
-                best_macro_len = macro_ops.len();
-                best_order = order;
-                best_eval = Some(eval);
-                best_candidate = Some(candidate);
-            }
-        }
-
-        if let (Some(candidate), Some(eval)) = (best_candidate.as_ref(), best_eval) {
-            let order_same_position_count = reference_order
-                .iter()
-                .zip(best_order.iter())
-                .filter(|(a, b)| a == b)
-                .count();
-            self.macro_greedy_stats.best_macro = best_name.to_string();
-            self.macro_greedy_stats.score = eval.score;
-            self.macro_greedy_stats.completed = eval.completed;
-            self.macro_greedy_stats.a = eval.a;
-            self.macro_greedy_stats.expanded = eval.expanded;
-            self.macro_greedy_stats.slack = eval.slack;
-            self.macro_greedy_stats.order_same_position_count = order_same_position_count;
-            self.macro_greedy_stats.order_diff_count = reference_order.len() - order_same_position_count;
-            self.macro_greedy_stats.best_macro_use_count =
-                candidate.iter().filter(|&&op| op == 'P').count();
-            self.macro_greedy_stats.best_macro_def_len = best_macro_len;
-        }
-
-        (best_candidate, seeds)
-    }
-
-    fn analyze_macro_greedy_search(
-        &mut self,
-        seeds: &[MacroGreedySeed],
-        graph: &[Vec<usize>],
-    ) -> Option<MacroGreedySearchResult> {
-        self.macro_greedy_search_stats = MacroGreedySearchStats {
-            enabled: ENABLE_MACRO_GREEDY_SEARCH,
-            version: MACRO_GREEDY_SEARCH_VERSION.to_string(),
-            iter: MACRO_GREEDY_SEARCH_ITER,
-            ..MacroGreedySearchStats::default()
-        };
-
-        if !ENABLE_MACRO_GREEDY_SEARCH || seeds.is_empty() {
-            return None;
-        }
-
-        // Clone the RNG after all existing randomized candidates were generated.
-        // The search consumes only this clone, so existing candidate RNG streams stay unchanged.
-        let mut search_rng = self.rng.clone();
-        let mut best_candidate: Option<Vec<char>> = None;
-        let mut best_order: Option<Vec<usize>> = None;
-        let mut best_eval: Option<CandidateEvaluation> = None;
-        let mut best_name = "";
-        let mut best_initial_score = 0usize;
-        let mut best_order_diff_count = 0usize;
-        let mut best_use_count = 0usize;
-
-        let mut total_improve_count = 0usize;
-        let mut swap_try_count = 0usize;
-        let mut insert_try_count = 0usize;
-        let mut swap_improve_count = 0usize;
-        let mut insert_improve_count = 0usize;
-        let mut swap_gain = 0usize;
-        let mut insert_gain = 0usize;
-        let mut swap_max_gain = 0usize;
-        let mut insert_max_gain = 0usize;
-        let mut improved_macro_count = 0usize;
-
-        for seed in seeds {
-            let transition_matrix =
-                self.get_fixed_macro_transition_matrix(seed.macro_ops, graph);
-            let initial_order = seed.order.clone();
-            let initial_score = seed.eval.score;
-            let mut current_order = initial_order.clone();
-            let mut current_candidate = seed.candidate.clone();
-            let mut current_eval = seed.eval;
-            let mut current_dp_eval =
-                self.evaluate_fixed_macro_order_dp(&current_order, &transition_matrix);
-            current_dp_eval = self.validate_fixed_macro_order_dp(current_dp_eval, current_eval);
-            let mut current_prefix =
-                self.build_fixed_macro_order_prefix(&current_order, &transition_matrix);
-
-            if current_order.len() >= 2 {
-                for _ in 0..MACRO_GREEDY_SEARCH_ITER {
-                    let (next_order, neighbor_kind, delta_start, segment_len) =
-                        Self::make_fixed_order_neighbor(&mut search_rng, &current_order);
-                    match neighbor_kind {
-                        FixedOrderNeighborKind::Swap => swap_try_count += 1,
-                        FixedOrderNeighborKind::Insert => insert_try_count += 1,
-                        FixedOrderNeighborKind::SegmentRelocate => {
-                            if ENABLE_DETAILED_ANALYSIS_LOG {
-                                let mut stats = self.fixed_macro_segment_relocate_stats.borrow_mut();
-                                stats.try_count += 1;
-                                if segment_len < stats.len_try_count.len() {
-                                    stats.len_try_count[segment_len] += 1;
-                                }
-                            }
-                        }
-                    }
-
-                    let use_swap_delta = neighbor_kind == FixedOrderNeighborKind::Swap
-                        && ENABLE_FIXED_MACRO_SWAP_DELTA;
-                    let use_insert_delta = neighbor_kind == FixedOrderNeighborKind::Insert
-                        && ENABLE_FIXED_MACRO_INSERT_DELTA;
-                    let use_segment_delta = neighbor_kind == FixedOrderNeighborKind::SegmentRelocate
-                        && ENABLE_FIXED_MACRO_SEGMENT_RELOCATE;
-                    let (mut dp_eval, mut candidate_prefix) = if use_swap_delta {
-                        self.evaluate_fixed_macro_swap_delta(
-                            &next_order, delta_start, &current_prefix, &transition_matrix,
-                        )
-                    } else if use_insert_delta {
-                        self.evaluate_fixed_macro_insert_delta(
-                            &next_order, delta_start, &current_prefix, &transition_matrix,
-                        )
-                    } else if use_segment_delta {
-                        self.evaluate_fixed_macro_segment_relocate_delta(
-                            &next_order, delta_start, &current_prefix, &transition_matrix,
-                        )
-                    } else {
-                        (self.evaluate_fixed_macro_order_dp(&next_order, &transition_matrix), Vec::new())
-                    };
-                    if use_swap_delta {
-                        let (verified_eval, fell_back) = self.verify_fixed_macro_swap_delta(
-                            &next_order, dp_eval, &transition_matrix,
-                        );
-                        dp_eval = verified_eval;
-                        if fell_back {
-                            candidate_prefix = self.build_fixed_macro_order_prefix(&next_order, &transition_matrix);
-                        }
-                    } else if use_insert_delta {
-                        let (verified_eval, fell_back) = self.verify_fixed_macro_insert_delta(
-                            &next_order, dp_eval, &transition_matrix,
-                        );
-                        dp_eval = verified_eval;
-                        if fell_back {
-                            candidate_prefix = self.build_fixed_macro_order_prefix(&next_order, &transition_matrix);
-                        }
-                    } else if use_segment_delta {
-                        let (verified_eval, fell_back) = self.verify_fixed_macro_segment_relocate_delta(
-                            &next_order, dp_eval, &transition_matrix,
-                        );
-                        dp_eval = verified_eval;
-                        if fell_back {
-                            candidate_prefix = self.build_fixed_macro_order_prefix(&next_order, &transition_matrix);
-                        }
-                    }
-                    if dp_eval.safe && dp_eval.output_cost < current_dp_eval.output_cost {
-                        if ENABLE_DETAILED_ANALYSIS_LOG
-                            && neighbor_kind == FixedOrderNeighborKind::SegmentRelocate
-                        {
-                            let mut stats = self.fixed_macro_segment_relocate_stats.borrow_mut();
-                            stats.improve_count += 1;
-                            if segment_len < stats.len_improve_count.len() {
-                                stats.len_improve_count[segment_len] += 1;
-                            }
-                        }
-                        let candidate =
-                            self.build_fixed_macro_candidate(&next_order, seed.macro_ops, graph);
-                        let eval = self.evaluate_candidate(&candidate);
-                        dp_eval = self.validate_fixed_macro_order_dp(dp_eval, eval);
-                        if !eval.safe || eval.score >= current_eval.score {
-                            continue;
-                        }
-                        let gain = current_eval.score - eval.score;
-                        match neighbor_kind {
-                            FixedOrderNeighborKind::Swap => {
-                                swap_improve_count += 1;
-                                swap_gain += gain;
-                                swap_max_gain = swap_max_gain.max(gain);
-                                if ENABLE_DETAILED_ANALYSIS_LOG {
-                                    self.fixed_macro_swap_delta_stats.borrow_mut().accept_count += 1;
-                                }
-                            }
-                            FixedOrderNeighborKind::Insert => {
-                                insert_improve_count += 1;
-                                if ENABLE_DETAILED_ANALYSIS_LOG {
-                                    self.fixed_macro_insert_delta_stats.borrow_mut().accept_count += 1;
-                                }
-                                insert_gain += gain;
-                                insert_max_gain = insert_max_gain.max(gain);
-                            }
-                            FixedOrderNeighborKind::SegmentRelocate => {
-                                if ENABLE_DETAILED_ANALYSIS_LOG {
-                                    let mut stats = self.fixed_macro_segment_relocate_stats.borrow_mut();
-                                    stats.improve_count += 1;
-                                    stats.accept_count += 1;
-                                    stats.gain += gain;
-                                    stats.max_gain = stats.max_gain.max(gain);
-                                    if segment_len < stats.len_improve_count.len() {
-                                        stats.len_improve_count[segment_len] += 1;
-                                        stats.len_gain[segment_len] += gain;
-                                    }
-                                }
-                            }
-                        }
-                        current_order = next_order;
-                        current_candidate = candidate;
-                        current_eval = eval;
-                        current_dp_eval = dp_eval;
-                        current_prefix = if use_swap_delta || use_insert_delta || use_segment_delta {
-                            candidate_prefix
-                        } else {
-                            self.build_fixed_macro_order_prefix(&current_order, &transition_matrix)
-                        };
-                        total_improve_count += 1;
-                    }
-                }
-            }
-
-            if current_eval.score < initial_score {
-                improved_macro_count += 1;
-            }
-
-            if best_eval.as_ref().map_or(true, |best| current_eval.score < best.score) {
-                best_name = seed.name;
-                best_initial_score = initial_score;
-                best_order_diff_count = initial_order
-                    .iter()
-                    .zip(current_order.iter())
-                    .filter(|(a, b)| a != b)
-                    .count();
-                best_use_count = current_candidate.iter().filter(|&&op| op == 'P').count();
-                best_eval = Some(current_eval);
-                best_candidate = Some(current_candidate);
-                best_order = Some(current_order);
-            }
-
-        }
-
-        if let Some(eval) = best_eval {
-            self.macro_greedy_search_stats.best_macro = best_name.to_string();
-            self.macro_greedy_search_stats.score = eval.score;
-            self.macro_greedy_search_stats.completed = eval.completed;
-            self.macro_greedy_search_stats.a = eval.a;
-            self.macro_greedy_search_stats.expanded = eval.expanded;
-            self.macro_greedy_search_stats.slack = eval.slack;
-            self.macro_greedy_search_stats.improve_count = total_improve_count;
-            self.macro_greedy_search_stats.swap_try_count = swap_try_count;
-            self.macro_greedy_search_stats.insert_try_count = insert_try_count;
-            self.macro_greedy_search_stats.swap_improve_count = swap_improve_count;
-            self.macro_greedy_search_stats.insert_improve_count = insert_improve_count;
-            self.macro_greedy_search_stats.swap_gain = swap_gain;
-            self.macro_greedy_search_stats.insert_gain = insert_gain;
-            self.macro_greedy_search_stats.swap_max_gain = swap_max_gain;
-            self.macro_greedy_search_stats.insert_max_gain = insert_max_gain;
-            self.macro_greedy_search_stats.improved_macro_count = improved_macro_count;
-            self.macro_greedy_search_stats.best_initial_score = best_initial_score;
-            self.macro_greedy_search_stats.best_final_score = eval.score;
-            self.macro_greedy_search_stats.best_order_diff_count = best_order_diff_count;
-            self.macro_greedy_search_stats.best_macro_use_count = best_use_count;
-        }
-
-        match (best_candidate, best_order) {
-            (Some(candidate), Some(order)) => Some(MacroGreedySearchResult {
-                candidate,
-                order,
-                macro_name: best_name,
-            }),
-            _ => None,
-        }
-    }
-
-    fn analyze_macro_reselect(
-        &mut self,
-        source: Option<&MacroGreedySearchResult>,
-        graph: &[Vec<usize>],
-    ) -> Option<Vec<char>> {
-        self.macro_reselect_stats = MacroReselectStats {
-            enabled: ENABLE_MACRO_RESELECT,
-            source: MACRO_RESELECT_SOURCE.to_string(),
-            candidate_count: if ENABLE_MACRO_RESELECT && source.is_some() {
-                FIXED_MACRO_CANDIDATES.len()
-            } else {
-                0
-            },
-            ..MacroReselectStats::default()
-        };
-
-        if !ENABLE_MACRO_RESELECT {
-            return None;
-        }
-        let source = source?;
-        self.macro_reselect_stats.initial_macro = source.macro_name.to_string();
-        let source_eval = self.evaluate_candidate(&source.candidate);
-
-        let mut best_candidate: Option<Vec<char>> = None;
-        let mut best_eval: Option<CandidateEvaluation> = None;
-        let mut best_name = "";
-
-        for &(name, macro_ops, _) in FIXED_MACRO_CANDIDATES {
-            let candidate = self.build_fixed_macro_candidate(&source.order, macro_ops, graph);
-            let eval = self.evaluate_candidate(&candidate);
-            if !eval.safe {
-                continue;
-            }
-            if best_eval.as_ref().map_or(true, |best| eval.score < best.score) {
-                best_name = name;
-                best_eval = Some(eval);
-                best_candidate = Some(candidate);
-            }
-        }
-
-        if let Some(eval) = best_eval {
-            self.macro_reselect_stats.best_macro = best_name.to_string();
-            self.macro_reselect_stats.macro_changed = best_name != source.macro_name;
-            self.macro_reselect_stats.score = eval.score;
-            self.macro_reselect_stats.gain = source_eval.score as isize - eval.score as isize;
-            self.macro_reselect_stats.completed = eval.completed;
-            self.macro_reselect_stats.a = eval.a;
-            self.macro_reselect_stats.expanded = eval.expanded;
-            self.macro_reselect_stats.slack = eval.slack;
-        }
-
-        best_candidate
-    }
-
-    fn build_macro_greedy_order(
-        &self,
-        macro_ops: &[char],
-        graph: &[Vec<usize>],
-    ) -> Vec<usize> {
-        let mut order = Vec::with_capacity(self.input.m);
-        let mut done = vec![false; self.input.m];
-        let (mut pos, mut dir) = self.apply_fixed_macro_to_state(0, RIGHT, macro_ops, graph);
-
-        for _ in 0..self.input.m {
-            let mut best: Option<((usize, usize, usize), usize, usize, usize)> = None;
-
-            for k in 0..self.input.m {
-                if done[k] {
-                    continue;
-                }
-
-                let task = self.input.tasks[k];
-                let (ops_to_ball, _, pickup_dir) =
-                    self.shortest_fixed_macro_path(pos, dir, task.ball, macro_ops, graph);
-                let (ops_to_basket, _, basket_dir) = self.shortest_fixed_macro_path(
-                    task.ball,
-                    pickup_dir,
-                    task.basket,
-                    macro_ops,
-                    graph,
-                );
-
-                let output_cost = ops_to_ball.len() + 1 + ops_to_basket.len() + 1;
-                let expanded_cost = self.fixed_macro_ops_expanded_cost(&ops_to_ball, macro_ops.len())
-                    + 1
-                    + self.fixed_macro_ops_expanded_cost(&ops_to_basket, macro_ops.len())
-                    + 1;
-                let key = (output_cost, expanded_cost, k);
-
-                if best.as_ref().map_or(true, |(best_key, _, _, _)| key < *best_key) {
-                    best = Some((key, k, task.basket, basket_dir));
-                }
-            }
-
-            let (_, k, next_pos, next_dir) = best.expect("there must be an unfinished task");
-            done[k] = true;
-            order.push(k);
-            pos = next_pos;
-            dir = next_dir;
-        }
-
-        order
-    }
-
-    fn fixed_macro_ops_expanded_cost(&self, ops: &[char], macro_len: usize) -> usize {
-        ops.iter()
-            .map(|&op| if op == 'P' { macro_len } else { 1 })
-            .sum()
-    }
-
-    fn fixed_macro_costs_to_target_by_dir(
-        &self,
-        start_pos: usize,
-        start_dir: usize,
-        target: usize,
-        macro_ops: &[char],
-        graph: &[Vec<usize>],
-    ) -> [(usize, usize); 4] {
-        if ENABLE_DETAILED_ANALYSIS_LOG {
-            self.fixed_macro_order_dp_stats
-                .borrow_mut()
-                .transition_query_count += 1;
-        }
-        self.fixed_macro_cache_stats.borrow_mut().path_query_count += 1;
-
-        let macro_key = Self::fixed_macro_cache_key(macro_ops);
-        let start_state = start_pos * 4 + start_dir;
-        let cache_hit = self
-            .fixed_macro_path_cache
-            .borrow()
-            .get(&macro_key)
-            .and_then(|by_start| by_start.get(&start_state))
-            .is_some();
-
-        if cache_hit {
-            self.fixed_macro_cache_stats.borrow_mut().hit_count += 1;
-        } else {
-            let result = self.run_fixed_macro_dijkstra(start_pos, start_dir, macro_ops, graph);
-            let mut cache = self.fixed_macro_path_cache.borrow_mut();
-            cache.entry(macro_key).or_default().insert(start_state, result);
-            let entries = cache.values().map(HashMap::len).sum();
-            let mut stats = self.fixed_macro_cache_stats.borrow_mut();
-            stats.miss_count += 1;
-            stats.dijkstra_run_count += 1;
-            stats.peak_entries = stats.peak_entries.max(entries);
-        }
-
-        let cache = self.fixed_macro_path_cache.borrow();
-        let result = cache
-            .get(&macro_key)
-            .and_then(|by_start| by_start.get(&start_state))
-            .expect("fixed macro DP cache entry must exist");
-        std::array::from_fn(|dir| result.dist[target * 4 + dir])
-    }
-
-    fn get_fixed_macro_transition_matrix(
-        &self,
-        macro_ops: &[char],
-        graph: &[Vec<usize>],
-    ) -> Rc<FixedMacroTransitionMatrix> {
-        let macro_key = Self::fixed_macro_cache_key(macro_ops);
-        if let Some(matrix) = self
-            .fixed_macro_transition_matrices
-            .borrow()
-            .get(&macro_key)
-            .cloned()
-        {
-            self.fixed_macro_transition_matrix_stats.borrow_mut().reuse_count += 1;
-            return matrix;
-        }
-
-        let before_queries = self.fixed_macro_cache_stats.borrow().path_query_count;
-        let matrix = Rc::new(self.build_fixed_macro_transition_matrix(macro_ops, graph));
-        let after_queries = self.fixed_macro_cache_stats.borrow().path_query_count;
-        let entry_count = matrix.initial.len() + matrix.between.len();
-
-        self.fixed_macro_transition_matrices
-            .borrow_mut()
-            .insert(macro_key, Rc::clone(&matrix));
-        let mut stats = self.fixed_macro_transition_matrix_stats.borrow_mut();
-        stats.build_count += 1;
-        stats.entry_count += entry_count;
-        stats.build_path_query_count += after_queries - before_queries;
-        matrix
-    }
-
-    fn build_fixed_macro_transition_matrix(
-        &self,
-        macro_ops: &[char],
-        graph: &[Vec<usize>],
-    ) -> FixedMacroTransitionMatrix {
-        let timing_start = Instant::now();
-        let m = self.input.m;
-        let unreachable = FixedMacroTransitionCost {
-            output_cost: usize::MAX,
-            expanded_cost: usize::MAX,
-            reachable: false,
-        };
-        let mut initial = vec![unreachable; m * 4];
-        let mut between = vec![unreachable; m * m * 16];
-
-        // The delivery leg depends only on the destination task and pickup direction.
-        let mut delivery_costs = vec![[(usize::MAX, usize::MAX); 4]; m * 4];
-        for to_task in 0..m {
-            let task = self.input.tasks[to_task];
-            for pickup_dir in 0..4 {
-                delivery_costs[to_task * 4 + pickup_dir] = self.fixed_macro_costs_to_target_by_dir(
-                    task.ball,
-                    pickup_dir,
-                    task.basket,
-                    macro_ops,
-                    graph,
-                );
-            }
-        }
-
-        let (macro_pos, macro_dir) =
-            self.apply_fixed_macro_to_state(0, RIGHT, macro_ops, graph);
-        for to_task in 0..m {
-            let task = self.input.tasks[to_task];
-            let pickup_costs = self.fixed_macro_costs_to_target_by_dir(
-                macro_pos,
-                macro_dir,
-                task.ball,
-                macro_ops,
-                graph,
-            );
-            let pickup_dir = Self::best_fixed_macro_end_dir(&pickup_costs);
-            let pickup = pickup_costs[pickup_dir];
-            for end_dir in 0..4 {
-                let delivery = delivery_costs[to_task * 4 + pickup_dir][end_dir];
-                initial[FixedMacroTransitionMatrix::initial_index(to_task, end_dir)] =
-                    Self::combine_fixed_macro_task_cost(pickup, delivery);
-            }
-        }
-
-        for from_task in 0..m {
-            let from_pos = self.input.tasks[from_task].basket;
-            for to_task in 0..m {
-                let to = self.input.tasks[to_task];
-                for start_dir in 0..4 {
-                    let pickup_costs = self.fixed_macro_costs_to_target_by_dir(
-                        from_pos,
-                        start_dir,
-                        to.ball,
-                        macro_ops,
-                        graph,
-                    );
-                    let pickup_dir = Self::best_fixed_macro_end_dir(&pickup_costs);
-                    let pickup = pickup_costs[pickup_dir];
-                    for end_dir in 0..4 {
-                        let delivery = delivery_costs[to_task * 4 + pickup_dir][end_dir];
-                        let index = FixedMacroTransitionMatrix::between_index(
-                            m,
-                            from_task,
-                            to_task,
-                            start_dir,
-                            end_dir,
-                        );
-                        between[index] = Self::combine_fixed_macro_task_cost(pickup, delivery);
-                    }
-                }
-            }
-        }
-
-        let matrix = FixedMacroTransitionMatrix {
-            macro_output_cost: macro_ops.len() + 2,
-            macro_expanded_cost: macro_ops.len(),
-            initial,
-            between,
-        };
-        if ENABLE_STAGE_TIMING_LOG {
-            self.stage_timing_stats.borrow_mut().transition_matrix_build_us +=
-                timing_start.elapsed().as_micros() as u64;
-        }
-        matrix
-    }
-
-    fn best_fixed_macro_end_dir(costs: &[(usize, usize); 4]) -> usize {
-        let mut best_dir = 0usize;
-        for dir in 1..4 {
-            if costs[dir] < costs[best_dir] {
-                best_dir = dir;
-            }
-        }
-        best_dir
-    }
-
-    fn combine_fixed_macro_task_cost(
-        pickup: (usize, usize),
-        delivery: (usize, usize),
-    ) -> FixedMacroTransitionCost {
-        if pickup.0 == usize::MAX
-            || pickup.1 == usize::MAX
-            || delivery.0 == usize::MAX
-            || delivery.1 == usize::MAX
-        {
-            return FixedMacroTransitionCost {
-                output_cost: usize::MAX,
-                expanded_cost: usize::MAX,
-                reachable: false,
-            };
-        }
-        FixedMacroTransitionCost {
-            output_cost: pickup.0 + delivery.0 + 2,
-            expanded_cost: pickup.1 + delivery.1 + 2,
-            reachable: true,
-        }
-    }
-
-    fn fixed_macro_order_prefix_base(
-        &self,
-        matrix: &FixedMacroTransitionMatrix,
-    ) -> FixedMacroOrderDpEvaluation {
-        FixedMacroOrderDpEvaluation {
-            output_cost: matrix.macro_output_cost,
-            expanded_cost: matrix.macro_expanded_cost,
-            final_dir: RIGHT,
-            reachable: true,
-            safe: matrix.macro_output_cost <= self.input.t
-                && matrix.macro_expanded_cost <= self.input.t,
-        }
-    }
-
-    fn advance_fixed_macro_order_dp(
-        &self,
-        current: FixedMacroOrderDpEvaluation,
-        previous_task: Option<usize>,
-        task: usize,
-        matrix: &FixedMacroTransitionMatrix,
-    ) -> FixedMacroOrderDpEvaluation {
-        if !current.reachable {
-            return current;
-        }
-
-        let mut best_dir = 0usize;
-        let mut best = FixedMacroTransitionCost {
-            output_cost: usize::MAX,
-            expanded_cost: usize::MAX,
-            reachable: false,
-        };
-        for end_dir in 0..4 {
-            let cost = if let Some(from_task) = previous_task {
-                let index = FixedMacroTransitionMatrix::between_index(
-                    self.input.m,
-                    from_task,
-                    task,
-                    current.final_dir,
-                    end_dir,
-                );
-                matrix.between[index]
-            } else {
-                matrix.initial[FixedMacroTransitionMatrix::initial_index(task, end_dir)]
-            };
-            if cost.reachable
-                && (!best.reachable
-                    || (cost.output_cost, cost.expanded_cost)
-                        < (best.output_cost, best.expanded_cost))
-            {
-                best = cost;
-                best_dir = end_dir;
-            }
-        }
-        if ENABLE_DETAILED_ANALYSIS_LOG {
-            self.fixed_macro_transition_matrix_stats.borrow_mut().lookup_count += 4;
-        }
-
-        if !best.reachable
-            || current.output_cost > usize::MAX - best.output_cost
-            || current.expanded_cost > usize::MAX - best.expanded_cost
-        {
-            return FixedMacroOrderDpEvaluation {
-                final_dir: current.final_dir,
-                ..FixedMacroOrderDpEvaluation::default()
-            };
-        }
-
-        let output_cost = current.output_cost + best.output_cost;
-        let expanded_cost = current.expanded_cost + best.expanded_cost;
-        FixedMacroOrderDpEvaluation {
-            output_cost,
-            expanded_cost,
-            final_dir: best_dir,
-            reachable: true,
-            safe: output_cost <= self.input.t && expanded_cost <= self.input.t,
-        }
-    }
-
-    fn build_fixed_macro_order_prefix(
-        &self,
-        order: &[usize],
-        matrix: &FixedMacroTransitionMatrix,
-    ) -> Vec<FixedMacroOrderDpEvaluation> {
-        let mut prefix = Vec::with_capacity(order.len() + 1);
-        prefix.push(self.fixed_macro_order_prefix_base(matrix));
-        for index in 0..order.len() {
-            let previous_task = if index == 0 { None } else { Some(order[index - 1]) };
-            let next = self.advance_fixed_macro_order_dp(
-                prefix[index],
-                previous_task,
-                order[index],
-                matrix,
-            );
-            prefix.push(next);
-        }
-        prefix
-    }
-
-    fn evaluate_fixed_macro_order_dp(
-        &self,
-        order: &[usize],
-        matrix: &FixedMacroTransitionMatrix,
-    ) -> FixedMacroOrderDpEvaluation {
-        if ENABLE_DETAILED_ANALYSIS_LOG {
-            self.fixed_macro_order_dp_stats.borrow_mut().eval_count += 1;
-        }
-
-        if !ENABLE_FIXED_MACRO_ORDER_DP || !ENABLE_FIXED_MACRO_TRANSITION_MATRIX {
-            return FixedMacroOrderDpEvaluation::default();
-        }
-
-        self.build_fixed_macro_order_prefix(order, matrix)
-            .last()
-            .copied()
-            .unwrap_or_default()
-    }
-
-    fn evaluate_fixed_macro_swap_delta(
-        &self,
-        swapped_order: &[usize],
-        start: usize,
-        current_prefix: &[FixedMacroOrderDpEvaluation],
-        matrix: &FixedMacroTransitionMatrix,
-    ) -> (FixedMacroOrderDpEvaluation, Vec<FixedMacroOrderDpEvaluation>) {
-        let eval_serial = self.fixed_macro_swap_delta_eval_serial.get() + 1;
-        self.fixed_macro_swap_delta_eval_serial.set(eval_serial);
-        if ENABLE_DETAILED_ANALYSIS_LOG {
-            let mut stats = self.fixed_macro_swap_delta_stats.borrow_mut();
-            stats.eval_count += 1;
-            stats.full_task_count += swapped_order.len();
-            stats.recomputed_task_count += swapped_order.len().saturating_sub(start);
-        }
-
-        let mut prefix = Vec::with_capacity(swapped_order.len() + 1);
-        prefix.extend_from_slice(&current_prefix[..=start]);
-        for index in start..swapped_order.len() {
-            let previous_task = if index == 0 {
-                None
-            } else {
-                Some(swapped_order[index - 1])
-            };
-            let next = self.advance_fixed_macro_order_dp(
-                prefix[index],
-                previous_task,
-                swapped_order[index],
-                matrix,
-            );
-            prefix.push(next);
-        }
-        let eval = prefix.last().copied().unwrap_or_default();
-        (eval, prefix)
-    }
-
-    fn verify_fixed_macro_swap_delta(
-        &self,
-        order: &[usize],
-        delta_eval: FixedMacroOrderDpEvaluation,
-        matrix: &FixedMacroTransitionMatrix,
-    ) -> (FixedMacroOrderDpEvaluation, bool) {
-        let eval_serial = self.fixed_macro_swap_delta_eval_serial.get();
-        let should_verify = ENABLE_DELTA_SAMPLING_VERIFY
-            && FIXED_MACRO_SWAP_DELTA_VERIFY_INTERVAL > 0
-            && eval_serial % FIXED_MACRO_SWAP_DELTA_VERIFY_INTERVAL == 0;
-        if !should_verify {
-            return (delta_eval, false);
-        }
-
-        let full_eval = self.evaluate_fixed_macro_order_dp(order, matrix);
-        let mut stats = self.fixed_macro_swap_delta_stats.borrow_mut();
-        if delta_eval == full_eval {
-            stats.match_count += 1;
-            (delta_eval, false)
-        } else {
-            stats.mismatch_count += 1;
-            stats.fallback_count += 1;
-            (full_eval, true)
-        }
-    }
-
-    fn evaluate_fixed_macro_segment_relocate_delta(
-        &self,
-        relocated_order: &[usize],
-        start: usize,
-        current_prefix: &[FixedMacroOrderDpEvaluation],
-        matrix: &FixedMacroTransitionMatrix,
-    ) -> (FixedMacroOrderDpEvaluation, Vec<FixedMacroOrderDpEvaluation>) {
-        let eval_serial = self.fixed_macro_segment_relocate_eval_serial.get() + 1;
-        self.fixed_macro_segment_relocate_eval_serial.set(eval_serial);
-        if ENABLE_DETAILED_ANALYSIS_LOG {
-            let mut stats = self.fixed_macro_segment_relocate_stats.borrow_mut();
-            stats.eval_count += 1;
-            stats.full_task_count += relocated_order.len();
-            stats.recomputed_task_count += relocated_order.len().saturating_sub(start);
-        }
-
-        let mut prefix = Vec::with_capacity(relocated_order.len() + 1);
-        prefix.extend_from_slice(&current_prefix[..=start]);
-        for index in start..relocated_order.len() {
-            let previous_task = if index == 0 { None } else { Some(relocated_order[index - 1]) };
-            let next = self.advance_fixed_macro_order_dp(
-                prefix[index], previous_task, relocated_order[index], matrix,
-            );
-            prefix.push(next);
-        }
-        let eval = prefix.last().copied().unwrap_or_default();
-        (eval, prefix)
-    }
-
-    fn verify_fixed_macro_segment_relocate_delta(
-        &self,
-        order: &[usize],
-        delta_eval: FixedMacroOrderDpEvaluation,
-        matrix: &FixedMacroTransitionMatrix,
-    ) -> (FixedMacroOrderDpEvaluation, bool) {
-        let eval_serial = self.fixed_macro_segment_relocate_eval_serial.get();
-        let should_verify = ENABLE_DELTA_SAMPLING_VERIFY
-            && FIXED_MACRO_SEGMENT_RELOCATE_VERIFY_INTERVAL > 0
-            && eval_serial % FIXED_MACRO_SEGMENT_RELOCATE_VERIFY_INTERVAL == 0;
-        if !should_verify {
-            return (delta_eval, false);
-        }
-
-        let full_eval = self.evaluate_fixed_macro_order_dp(order, matrix);
-        let mut stats = self.fixed_macro_segment_relocate_stats.borrow_mut();
-        if delta_eval == full_eval {
-            stats.match_count += 1;
-            (delta_eval, false)
-        } else {
-            stats.mismatch_count += 1;
-            stats.fallback_count += 1;
-            (full_eval, true)
-        }
-    }
-
-    fn evaluate_fixed_macro_insert_delta(
-        &self,
-        inserted_order: &[usize],
-        start: usize,
-        current_prefix: &[FixedMacroOrderDpEvaluation],
-        matrix: &FixedMacroTransitionMatrix,
-    ) -> (FixedMacroOrderDpEvaluation, Vec<FixedMacroOrderDpEvaluation>) {
-        let eval_serial = self.fixed_macro_insert_delta_eval_serial.get() + 1;
-        self.fixed_macro_insert_delta_eval_serial.set(eval_serial);
-        if ENABLE_DETAILED_ANALYSIS_LOG {
-            let mut stats = self.fixed_macro_insert_delta_stats.borrow_mut();
-            stats.eval_count += 1;
-            stats.full_task_count += inserted_order.len();
-            stats.recomputed_task_count += inserted_order.len().saturating_sub(start);
-        }
-
-        let mut prefix = Vec::with_capacity(inserted_order.len() + 1);
-        prefix.extend_from_slice(&current_prefix[..=start]);
-        for index in start..inserted_order.len() {
-            let previous_task = if index == 0 {
-                None
-            } else {
-                Some(inserted_order[index - 1])
-            };
-            let next = self.advance_fixed_macro_order_dp(
-                prefix[index],
-                previous_task,
-                inserted_order[index],
-                matrix,
-            );
-            prefix.push(next);
-        }
-        let eval = prefix.last().copied().unwrap_or_default();
-        (eval, prefix)
-    }
-
-    fn verify_fixed_macro_insert_delta(
-        &self,
-        order: &[usize],
-        delta_eval: FixedMacroOrderDpEvaluation,
-        matrix: &FixedMacroTransitionMatrix,
-    ) -> (FixedMacroOrderDpEvaluation, bool) {
-        let eval_serial = self.fixed_macro_insert_delta_eval_serial.get();
-        let should_verify = ENABLE_DELTA_SAMPLING_VERIFY
-            && FIXED_MACRO_INSERT_DELTA_VERIFY_INTERVAL > 0
-            && eval_serial % FIXED_MACRO_INSERT_DELTA_VERIFY_INTERVAL == 0;
-        if !should_verify {
-            return (delta_eval, false);
-        }
-
-        let full_eval = self.evaluate_fixed_macro_order_dp(order, matrix);
-        let mut stats = self.fixed_macro_insert_delta_stats.borrow_mut();
-        if delta_eval == full_eval {
-            stats.match_count += 1;
-            (delta_eval, false)
-        } else {
-            stats.mismatch_count += 1;
-            stats.fallback_count += 1;
-            (full_eval, true)
-        }
-    }
-
-    fn validate_fixed_macro_order_dp(
-        &self,
-        dp_eval: FixedMacroOrderDpEvaluation,
-        actual_eval: CandidateEvaluation,
-    ) -> FixedMacroOrderDpEvaluation {
-        let matches = dp_eval.reachable
-            && dp_eval.output_cost == actual_eval.a
-            && dp_eval.expanded_cost == actual_eval.expanded
-            && dp_eval.safe == actual_eval.safe;
-        let mut stats = self.fixed_macro_order_dp_stats.borrow_mut();
-        if matches {
-            stats.match_count += 1;
-            dp_eval
-        } else {
-            stats.mismatch_count += 1;
-            stats.fallback_count += 1;
-            FixedMacroOrderDpEvaluation {
-                output_cost: actual_eval.a,
-                expanded_cost: actual_eval.expanded,
-                final_dir: dp_eval.final_dir,
-                reachable: actual_eval.completed,
-                safe: actual_eval.safe,
-            }
-        }
-    }
-
-    fn build_fixed_macro_candidate(
-        &self,
-        order: &[usize],
-        macro_ops: &[char],
-        graph: &[Vec<usize>],
-    ) -> Vec<char> {
-        let mut answer = Vec::new();
-        answer.push('M');
-        answer.extend_from_slice(macro_ops);
-        answer.push('M');
-
-        let mut pos = 0usize;
-        let mut dir = RIGHT;
-        let state = self.apply_fixed_macro_to_state(pos, dir, macro_ops, graph);
-        pos = state.0;
-        dir = state.1;
-
-        for &k in order {
-            let task = self.input.tasks[k];
-            let (ops_to_ball, next_pos, next_dir) =
-                self.shortest_fixed_macro_path(pos, dir, task.ball, macro_ops, graph);
-            answer.extend(ops_to_ball);
-            pos = next_pos;
-            dir = next_dir;
-            answer.push('S');
-
-            let (ops_to_basket, next_pos, next_dir) =
-                self.shortest_fixed_macro_path(pos, dir, task.basket, macro_ops, graph);
-            answer.extend(ops_to_basket);
-            pos = next_pos;
-            dir = next_dir;
-            answer.push('S');
-        }
-
-        answer
-    }
-
-    fn fixed_macro_cache_key(macro_ops: &[char]) -> u64 {
-        let mut key = macro_ops.len() as u64;
-        for &op in macro_ops {
-            let code = match op {
-                'F' => 0u64,
-                'R' => 1u64,
-                'L' => 2u64,
-                _ => 3u64,
-            };
-            key = (key << 2) | code;
-        }
-        key
-    }
-
-    fn shortest_fixed_macro_path(
-        &self,
-        start_pos: usize,
-        start_dir: usize,
-        target: usize,
-        macro_ops: &[char],
-        graph: &[Vec<usize>],
-    ) -> (Vec<char>, usize, usize) {
-        if !ENABLE_FIXED_MACRO_PATH_CACHE {
-            let result = self.run_fixed_macro_dijkstra(start_pos, start_dir, macro_ops, graph);
-            return self.reconstruct_fixed_macro_path(
-                start_pos,
-                start_dir,
-                target,
-                &result,
-            );
-        }
-
-        self.fixed_macro_cache_stats.borrow_mut().path_query_count += 1;
-
-        let macro_key = Self::fixed_macro_cache_key(macro_ops);
-        let start_state = start_pos * 4 + start_dir;
-        let cache_hit = self
-            .fixed_macro_path_cache
-            .borrow()
-            .get(&macro_key)
-            .and_then(|by_start| by_start.get(&start_state))
-            .is_some();
-
-        if cache_hit {
-            self.fixed_macro_cache_stats.borrow_mut().hit_count += 1;
-        } else {
-            let result = self.run_fixed_macro_dijkstra(start_pos, start_dir, macro_ops, graph);
-            {
-                let mut cache = self.fixed_macro_path_cache.borrow_mut();
-                cache
-                    .entry(macro_key.clone())
-                    .or_default()
-                    .insert(start_state, result);
-                let entries = cache.values().map(HashMap::len).sum();
-                let mut stats = self.fixed_macro_cache_stats.borrow_mut();
-                stats.miss_count += 1;
-                stats.dijkstra_run_count += 1;
-                stats.peak_entries = stats.peak_entries.max(entries);
-            }
-        }
-
-        let reconstructed = {
-            let cache = self.fixed_macro_path_cache.borrow();
-            cache
-                .get(&macro_key)
-                .and_then(|by_start| by_start.get(&start_state))
-                .map(|result| {
-                    self.reconstruct_fixed_macro_path(
-                        start_pos,
-                        start_dir,
-                        target,
-                        result,
-                    )
-                })
-        };
-
-        if let Some(path) = reconstructed {
-            self.fixed_macro_cache_stats
-                .borrow_mut()
-                .reconstructed_path_count += 1;
-            path
-        } else {
-            self.fixed_macro_cache_stats.borrow_mut().fallback_count += 1;
-            let result = self.run_fixed_macro_dijkstra(start_pos, start_dir, macro_ops, graph);
-            self.reconstruct_fixed_macro_path(start_pos, start_dir, target, &result)
-        }
-    }
-
-    fn run_fixed_macro_dijkstra(
-        &self,
-        start_pos: usize,
-        start_dir: usize,
-        macro_ops: &[char],
-        graph: &[Vec<usize>],
-    ) -> FixedMacroDijkstraResult {
-        let timing_start = Instant::now();
-        let cell_count = self.input.n * self.input.n;
-        let state_count = cell_count * 4;
-        let start_state = start_pos * 4 + start_dir;
-        let mut dist = vec![(usize::MAX, usize::MAX); state_count];
-        let mut prev: Vec<Option<(usize, char)>> = vec![None; state_count];
-        let mut heap = BinaryHeap::new();
-
-        dist[start_state] = (0, 0);
-        heap.push(Reverse((0usize, 0usize, start_state)));
-
-        while let Some(Reverse((out_cost, expanded_cost, state))) = heap.pop() {
-            if dist[state] != (out_cost, expanded_cost) {
-                continue;
-            }
-
-            let pos = state / 4;
-            let dir = state % 4;
-
-            let mut transitions = Vec::with_capacity(4);
-            let next_pos = self.step_forward(pos, dir, graph);
-            transitions.push(('F', next_pos, dir, 1usize));
-            transitions.push(('R', pos, (dir + 1) % 4, 1usize));
-            transitions.push(('L', pos, (dir + 3) % 4, 1usize));
-            let (macro_pos, macro_dir) =
-                self.apply_fixed_macro_to_state(pos, dir, macro_ops, graph);
-            transitions.push(('P', macro_pos, macro_dir, macro_ops.len()));
-
-            for (op, next_pos, next_dir, expanded_add) in transitions {
-                let next_state = next_pos * 4 + next_dir;
-                let next_cost = (out_cost + 1, expanded_cost + expanded_add);
-                if next_cost < dist[next_state] {
-                    dist[next_state] = next_cost;
-                    prev[next_state] = Some((state, op));
-                    heap.push(Reverse((next_cost.0, next_cost.1, next_state)));
-                }
-            }
-        }
-
-        let result = FixedMacroDijkstraResult { dist, prev };
-        if ENABLE_STAGE_TIMING_LOG {
-            self.stage_timing_stats.borrow_mut().fixed_macro_dijkstra_us +=
-                timing_start.elapsed().as_micros() as u64;
-        }
-        result
-    }
-
-    fn reconstruct_fixed_macro_path(
-        &self,
-        start_pos: usize,
-        start_dir: usize,
-        target: usize,
-        result: &FixedMacroDijkstraResult,
-    ) -> (Vec<char>, usize, usize) {
-        let timing_start = Instant::now();
-        let start_state = start_pos * 4 + start_dir;
-        let mut best_state = target * 4;
-        for dir in 1..4 {
-            let state = target * 4 + dir;
-            if result.dist[state] < result.dist[best_state] {
-                best_state = state;
-            }
-        }
-
-        let mut ops = Vec::new();
-        let mut cur = best_state;
-        while cur != start_state {
-            let (p, op) = result.prev[cur].expect("fixed macro path must be reachable");
-            ops.push(op);
-            cur = p;
-        }
-        ops.reverse();
-
-        let path = (ops, target, best_state % 4);
-        if ENABLE_STAGE_TIMING_LOG {
-            self.stage_timing_stats.borrow_mut().fixed_macro_path_reconstruct_us +=
-                timing_start.elapsed().as_micros() as u64;
-        }
-        path
-    }
-
-    fn apply_fixed_macro_to_state(
-        &self,
-        mut pos: usize,
-        mut dir: usize,
-        macro_ops: &[char],
-        graph: &[Vec<usize>],
-    ) -> (usize, usize) {
-        for &op in macro_ops {
-            match op {
-                'F' => {
-                    pos = self.step_forward(pos, dir, graph);
-                }
-                'R' => {
-                    dir = (dir + 1) % 4;
-                }
-                'L' => {
-                    dir = (dir + 3) % 4;
-                }
-                _ => {}
-            }
-        }
-        (pos, dir)
-    }
-
-    fn step_forward(&self, pos: usize, dir: usize, graph: &[Vec<usize>]) -> usize {
-        let n = self.input.n;
-        let i = pos / n;
-        let j = pos % n;
-        let next = match dir {
-            UP if i > 0 => Some((i - 1) * n + j),
-            RIGHT if j + 1 < n => Some(i * n + (j + 1)),
-            DOWN if i + 1 < n => Some((i + 1) * n + j),
-            LEFT if j > 0 => Some(i * n + (j - 1)),
-            _ => None,
-        };
-
-        if let Some(next_pos) = next {
-            if graph[pos].contains(&next_pos) {
-                return next_pos;
-            }
-        }
-        pos
-    }
-
-    fn analyze_route_bias_candidates(&mut self, route_bias_ops: &[char]) -> Vec<char> {
-        if !ENABLE_ROUTE_BIAS_ANALYSIS {
-            self.route_bias_analysis = RouteBiasAnalysis::default();
-            return route_bias_ops.to_vec();
-        }
-
-        let analysis = self.analyze_macro_candidates(route_bias_ops);
-        let output_len_before_macro = route_bias_ops.len();
-        let mut output_len_after_macro = output_len_before_macro;
-        let mut actual_saving = 0usize;
-        let mut candidate_output = route_bias_ops.to_vec();
-
-        if analysis.best_len > 0 && analysis.best_occ >= 2 && analysis.best_saving > 0 {
-            let start = analysis.best_start as usize;
-            let pattern = &route_bias_ops[start..start + analysis.best_len];
-            let compressed = self.build_one_macro_output(route_bias_ops, pattern);
-            if compressed.len() < output_len_after_macro {
-                output_len_after_macro = compressed.len();
-                actual_saving = output_len_before_macro - output_len_after_macro;
-                candidate_output = compressed;
-            }
-        }
-
-        let simulation = self.simulate_ops(&candidate_output);
-        let completed = simulation.completed_count == self.input.m;
-        let slack = self.input.t as isize - simulation.expanded as isize;
-        let gain_vs_current = self.answer.len() as isize - output_len_after_macro as isize;
-
-        let (pattern_ffr_occ, pattern_fffr_occ, pattern_ffffr_occ, pattern_ffffrf_occ) =
-            if ENABLE_DETAILED_ROUTE_BIAS_ANALYSIS {
-                (
-                    Self::count_non_overlapping_pattern(route_bias_ops, R_ONLY_PATTERN_FFR),
-                    Self::count_non_overlapping_pattern(route_bias_ops, R_ONLY_PATTERN_FFFR),
-                    Self::count_non_overlapping_pattern(route_bias_ops, R_ONLY_PATTERN_FFFFR),
-                    Self::count_non_overlapping_pattern(route_bias_ops, R_ONLY_PATTERN_FFFFRF),
+import argparse
+import datetime
+import json
+import multiprocessing
+import os
+import subprocess
+import time
+import traceback
+from collections import Counter
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+BIN_PATH = Path(r".\target\release\ahc066.exe")
+INPUT_DIR = Path("in")
+OUTPUT_DIR = Path("out")
+RESULT_CSV = Path("result.csv")
+
+QUICK_TRIAL = 1
+DAILY_TRIAL = 150
+FIXED_MACRO_ANALYSIS_TRIAL = 10_000
+ANALYSIS_ENV = "AHC066_FIXED_MACRO_ANALYSIS"
+ANALYSIS_PREFIX = "FIXED_MACRO_ANALYSIS\t"
+
+RAW_ANALYSIS_CSV = Path("fixed_macro_seed_detail.csv")
+CANDIDATE_SUMMARY_CSV = Path("fixed_macro_candidate_summary.csv")
+PAIRWISE_SUMMARY_CSV = Path("fixed_macro_pairwise_summary.csv")
+REMOVAL_SUMMARY_CSV = Path("fixed_macro_removal_summary.csv")
+
+PROGRESS_INTERVAL_SECONDS = 1.0
+STDERR_TAIL_LINES = 20
+RESULT_IGNORE_KEYS = {"analysis_output_enabled", "fixed_macro_candidate_analysis"}
+RESULT_IGNORE_PREFIXES = ("time_",)
+REQUIRED_RESULT_KEYS = {"score", "input_N", "input_M", "input_T"}
+EXPECTED_FIXED_MACROS = [
+    "FF", "FFF", "FFFF", "FFFFFF", "FFFFFFFF", "FFFR", "FFFFR", "FFFFRF",
+    "FFFFFFR", "FFFFFFFFR", "FFFL", "FFFFL", "FFFFLF", "FFFFFR", "FFFFFFFR",
+    "FFFFFFFFFR", "FFFFFRF", "FFFFFFRF", "FFFFFFFRF", "FFFFFFFFRF", "FFFFFL",
+    "FFFFFFFL", "FFFFFFFFL", "FFFFFLF", "FFFFFFLF", "FFFFFFFLF", "FFFFFFFFLF",
+    "FFRF", "FFLF", "FFFRF", "FFFLF", "FFR", "FFL", "FFFFFFFFFFR",
+    "FFFFFFFFFFL", "FFFFFFFFFRF", "FFFFFFFFFLF", "FFFFFFFFFFRF", "FFFFFFFFFFLF",
+    "FFFFRFF", "FFFFLFF", "FFFFFFRFF", "FFFFFFLFF", "FFFFFFFFRFF", "FFFFFFFFLFF",
+]
+
+
+def parse_result(output_str: str) -> dict:
+    json_lines = []
+    for line in output_str.splitlines():
+        s = line.strip()
+        if s.startswith("{") and s.endswith("}"):
+            json_lines.append(s)
+    if len(json_lines) != 1:
+        raise ValueError(f"expected exactly one prefix-free result JSON, found {len(json_lines)}")
+    result = json.loads(json_lines[0])
+    missing = sorted(REQUIRED_RESULT_KEYS - set(result))
+    if missing:
+        raise ValueError(f"result JSON missing required keys {missing}: {result}")
+    return result
+
+
+def parse_fixed_macro_analysis(output_str: str) -> list[dict]:
+    records = []
+    for line in output_str.splitlines():
+        if line.startswith(ANALYSIS_PREFIX):
+            records.append(json.loads(line[len(ANALYSIS_PREFIX):]))
+    return records
+
+
+def stderr_tail(stderr: str, lines: int = STDERR_TAIL_LINES) -> str:
+    return "\n".join(stderr.splitlines()[-lines:])
+
+
+def format_duration(seconds: float) -> str:
+    seconds = max(0, int(seconds))
+    hours, rem = divmod(seconds, 3600)
+    minutes, secs = divmod(rem, 60)
+    return f"{hours:02}:{minutes:02}:{secs:02}"
+
+
+def print_progress(completed: int, total: int, start: float, last_seed: int,
+                   error_count: int, force: bool = False) -> None:
+    elapsed = max(time.time() - start, 1e-9)
+    rate = completed / elapsed
+    eta = (total - completed) / rate if rate > 0 else 0.0
+    percent = completed * 100.0 / total if total else 100.0
+    print(
+        f"[{completed:5}/{total:<5} {percent:6.2f}%] "
+        f"elapsed={format_duration(elapsed)} rate={rate:.2f} case/s "
+        f"ETA={format_duration(eta)} last={last_seed} errors={error_count}",
+        flush=True,
+    )
+
+
+def run_solver_capture(i: int, analysis: bool) -> dict:
+    input_path = INPUT_DIR / f"{i:04}.txt"
+    if not input_path.exists():
+        raise FileNotFoundError(f"input file not found: {input_path}")
+    if not BIN_PATH.exists():
+        raise FileNotFoundError(f"solver binary not found: {BIN_PATH.resolve()}")
+    env = os.environ.copy()
+    if analysis:
+        env[ANALYSIS_ENV] = "1"
+    else:
+        env.pop(ANALYSIS_ENV, None)
+    mode = "analysis" if analysis else "normal"
+    start = time.time()
+    with input_path.open("r", encoding="utf-8") as stdin:
+        completed = subprocess.run(
+            [str(BIN_PATH)], stdin=stdin, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True, env=env,
+        )
+    if completed.returncode != 0:
+        raise RuntimeError(
+            f"seed={i} mode={mode} return_code={completed.returncode}\n"
+            f"stderr tail:\n{stderr_tail(completed.stderr)}"
+        )
+    return {
+        "stdout": completed.stdout,
+        "stderr": completed.stderr,
+        "result": parse_result(completed.stderr),
+        "time": round(time.time() - start, 4),
+        "returncode": completed.returncode,
+    }
+
+
+def normal_case_worker(i: int) -> dict:
+    try:
+        captured = run_solver_capture(i, analysis=False)
+        OUTPUT_DIR.mkdir(exist_ok=True)
+        (OUTPUT_DIR / f"{i:04}.txt").write_text(captured["stdout"], encoding="utf-8")
+        row = {"i": i, "score": captured["result"]["score"], "time": captured["time"]}
+        for key, value in captured["result"].items():
+            row.setdefault(key, value)
+        return {"ok": True, "seed": i, "row": row}
+    except Exception as exc:
+        return {"ok": False, "seed": i, "mode": "normal", "error": repr(exc),
+                "traceback": traceback.format_exc()}
+
+
+def validate_analysis_rows(seed: int, rows: list[dict], result: dict) -> None:
+    if len(rows) != 45:
+        raise ValueError(f"seed={seed}: analysis rows {len(rows)} != 45")
+    rows_by_index = sorted(rows, key=lambda row: row["macro_index"])
+    indices = [row["macro_index"] for row in rows_by_index]
+    if indices != list(range(45)):
+        raise ValueError(f"seed={seed}: macro_index must be unique 0..44: {indices}")
+    macros = [row["macro"] for row in rows_by_index]
+    if macros != EXPECTED_FIXED_MACROS:
+        raise ValueError(f"seed={seed}: macro definition order mismatch")
+    for row in rows_by_index:
+        for key in ("input_N", "input_M", "input_T"):
+            if row[key] != result[key]:
+                raise ValueError(f"seed={seed}: detail/result {key} mismatch")
+    safe_rows = sorted((row for row in rows if row["safe"]), key=lambda row: row["rank"])
+    ranks = [row["rank"] for row in safe_rows]
+    if ranks != list(range(1, len(safe_rows) + 1)):
+        raise ValueError(f"seed={seed}: safe ranks are not continuous: {ranks}")
+    if sum(bool(row["is_best"]) for row in rows) != 1:
+        raise ValueError(f"seed={seed}: is_best count must be 1")
+    if sum(bool(row["is_top6"]) for row in rows) != 6:
+        raise ValueError(f"seed={seed}: is_top6 count must be 6")
+    best = next(row for row in rows if row["is_best"])
+    top6 = [row["macro"] for row in sorted(rows, key=lambda row: row["rank"]) if row["is_top6"]]
+    result_top6 = [x for x in str(result.get("macro_btop6_macros", "")).split("|") if x]
+    if result_top6 and top6 != result_top6:
+        raise ValueError(f"seed={seed}: detail/result B top6 mismatch: {top6} != {result_top6}")
+    field_map = {
+        "score": "candidate_fixed_macro_score", "completed": "candidate_fixed_macro_completed",
+        "A": "candidate_fixed_macro_A", "expanded": "candidate_fixed_macro_expanded",
+        "slack": "candidate_fixed_macro_slack",
+    }
+    for detail_key, result_key in field_map.items():
+        if result_key in result and best[detail_key] != result[result_key]:
+            raise ValueError(
+                f"seed={seed}: best detail {detail_key}={best[detail_key]} "
+                f"!= result {result_key}={result[result_key]}"
+            )
+
+
+def analysis_case_worker(i: int) -> dict:
+    try:
+        captured = run_solver_capture(i, analysis=True)
+        rows = parse_fixed_macro_analysis(captured["stderr"])
+        validate_analysis_rows(i, rows, captured["result"])
+        OUTPUT_DIR.mkdir(exist_ok=True)
+        (OUTPUT_DIR / f"{i:04}.txt").write_text(captured["stdout"], encoding="utf-8")
+        split = "train" if i < 8000 else "validation"
+        for row in rows:
+            row["seed"] = i
+            row["split"] = split
+        result_row = {"i": i, "score": captured["result"]["score"], "time": captured["time"]}
+        for key, value in captured["result"].items():
+            result_row.setdefault(key, value)
+        return {"ok": True, "seed": i, "analysis_rows": rows, "result_row": result_row}
+    except Exception as exc:
+        return {"ok": False, "seed": i, "mode": "analysis", "error": repr(exc),
+                "traceback": traceback.format_exc()}
+
+
+def comparable_result(result: dict) -> dict:
+    """Remove only explicitly allowed analysis/timing differences.
+
+    Every current or future result key is compared automatically unless it is
+    listed in RESULT_IGNORE_KEYS or matches RESULT_IGNORE_PREFIXES.
+    """
+    return {
+        key: value
+        for key, value in result.items()
+        if key not in RESULT_IGNORE_KEYS
+        and not key.startswith(RESULT_IGNORE_PREFIXES)
+    }
+
+
+def compare_results(normal: dict, analysis: dict) -> dict | None:
+    normal_cmp = comparable_result(normal)
+    analysis_cmp = comparable_result(analysis)
+
+    normal_keys = set(normal_cmp)
+    analysis_keys = set(analysis_cmp)
+    if normal_keys != analysis_keys:
+        return {
+            "column": "__key_set__",
+            "normal": sorted(normal_keys - analysis_keys),
+            "analysis": sorted(analysis_keys - normal_keys),
+        }
+
+    for key in sorted(normal_keys):
+        if normal_cmp[key] != analysis_cmp[key]:
+            return {
+                "column": key,
+                "normal": normal_cmp[key],
+                "analysis": analysis_cmp[key],
+            }
+    return None
+
+
+def verify_case_worker(i: int) -> dict:
+    try:
+        normal = run_solver_capture(i, analysis=False)
+        analysis = run_solver_capture(i, analysis=True)
+        base = {
+            "seed": i,
+            "solver_version": normal["result"].get("solver_version"),
+            "normal_stderr_tail": stderr_tail(normal["stderr"]),
+            "analysis_stderr_tail": stderr_tail(analysis["stderr"]),
+        }
+        if normal["stdout"] != analysis["stdout"]:
+            return {"ok": False, "kind": "stdout", "column": "stdout",
+                    "normal": normal["stdout"], "analysis": analysis["stdout"], **base}
+        mismatch = compare_results(normal["result"], analysis["result"])
+        if mismatch:
+            return {"ok": False, "kind": "result", **mismatch, **base}
+        rows = parse_fixed_macro_analysis(analysis["stderr"])
+        validate_analysis_rows(i, rows, analysis["result"])
+        return {"ok": True, "kind": "ok", "seed": i,
+                "solver_version": normal["result"].get("solver_version")}
+    except Exception as exc:
+        return {"ok": False, "kind": "exception", "seed": i, "column": "exception",
+                "normal": None, "analysis": repr(exc), "solver_version": None,
+                "normal_stderr_tail": "", "analysis_stderr_tail": "",
+                "traceback": traceback.format_exc()}
+
+
+def collect_unordered(worker, trial: int, label: str, stop_on_error: bool = True) -> list[dict]:
+    start = time.time()
+    results = []
+    errors = 0
+    last_print = 0.0
+    print("start:", datetime.datetime.fromtimestamp(start), flush=True)
+    print(f"{label} trial: {trial}", flush=True)
+    with multiprocessing.Pool(processes=multiprocessing.cpu_count()) as pool:
+        for completed, item in enumerate(pool.imap_unordered(worker, range(trial)), start=1):
+            results.append(item)
+            if not item.get("ok", False):
+                errors += 1
+            now = time.time()
+            if completed == trial or now - last_print >= PROGRESS_INTERVAL_SECONDS:
+                print_progress(completed, trial, start, item.get("seed", -1), errors,
+                               force=completed == trial)
+                last_print = now
+            if stop_on_error and not item.get("ok", False):
+                pool.terminate()
+                pool.join()
+                raise RuntimeError(
+                    f"seed={item.get('seed')} mode={item.get('mode', label)} "
+                    f"error={item.get('error', item.get('analysis'))}\n"
+                    f"{item.get('traceback', '')}"
                 )
-            } else {
-                (0, 0, 0, 0)
-            };
+    return results
 
-        self.route_bias_analysis = RouteBiasAnalysis {
-            enabled: true,
-            base_len: route_bias_ops.len(),
-            macro_best_len: analysis.best_len,
-            macro_best_occ: analysis.best_occ,
-            macro_best_saving: analysis.best_saving,
-            output_len_before_macro,
-            output_len_after_macro,
-            actual_saving,
-            gain_vs_current,
-            completed,
-            expanded: simulation.expanded,
-            slack,
-            pattern_ffr_occ,
-            pattern_fffr_occ,
-            pattern_ffffr_occ,
-            pattern_ffffrf_occ,
-        };
 
-        candidate_output
+def run_simulate(trial: int = DAILY_TRIAL):
+    results = collect_unordered(normal_case_worker, trial, "simulate")
+    df = pd.DataFrame([item["row"] for item in results]).sort_values("i")
+    df.to_csv(RESULT_CSV, index=False)
+    print(f"score: {int(df['score'].sum()):,}, score mean: {int(df['score'].mean()):,}")
+    print(f"time mean: {df['time'].mean():.4f}s, time max: {df['time'].max():.4f}s")
+    print(f"wrote: {RESULT_CSV}")
+
+
+def run_verify_analysis_equivalence(trial: int = DAILY_TRIAL):
+    results = collect_unordered(verify_case_worker, trial, "verify analysis equivalence", stop_on_error=False)
+    mismatch = next((item for item in results if item["kind"] != "ok"), None)
+    if mismatch:
+        raise AssertionError(
+            "analysis equivalence mismatch:\n"
+            f"seed={mismatch.get('seed')} kind={mismatch.get('kind')} "
+            f"column={mismatch.get('column')}\n"
+            f"normal={mismatch.get('normal')}\nanalysis={mismatch.get('analysis')}\n"
+            f"solver_version={mismatch.get('solver_version')}\n"
+            f"normal stderr tail:\n{mismatch.get('normal_stderr_tail')}\n"
+            f"analysis stderr tail:\n{mismatch.get('analysis_stderr_tail')}"
+        )
+    print(f"analysis equivalence: {trial}/{trial} matched", flush=True)
+
+
+def _prepare_seed_groups(raw: pd.DataFrame):
+    groups = {}
+    for seed, group in raw.groupby("seed", sort=True):
+        safe = group[group["safe"]].sort_values(["score", "macro_index"])
+        groups[int(seed)] = safe
+    return groups
+
+
+def build_removal_metrics(raw: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+    macro_meta = raw[["macro_index", "macro"]].drop_duplicates().sort_values("macro_index")
+    accum = {
+        int(row.macro_index): {
+            "best_changed_seed_count": 0,
+            "best_loss_sum": 0,
+            "best_loss_max": 0,
+            "top6_changed_seed_count": 0,
+            "top6_loss_sum": 0,
+            "top6_loss_max": 0,
+            "best_substitute": Counter(),
+            "top6_substitute": Counter(),
+            "unique_best_count": 0,
+            "train_top6_removal_count": 0,
+            "validation_top6_removal_count": 0,
+            "train_removal_best_loss_sum": 0,
+            "validation_removal_best_loss_sum": 0,
+            "train_removal_top6_loss_sum": 0,
+            "validation_removal_top6_loss_sum": 0,
+        }
+        for row in macro_meta.itertuples(index=False)
     }
-
-    fn apply_best_macro_if_safe(&mut self) {
-        let original = self.answer.clone();
-        let analysis = self.analyze_macro_candidates(&original);
-        self.macro_analysis = analysis;
-
-        let before_sim = self.simulate_ops(&original);
-        self.macro_application_stats = MacroApplicationStats {
-            output_len_before: original.len(),
-            output_len_after: original.len(),
-            expanded_len_after: before_sim.expanded,
-            ..MacroApplicationStats::default()
-        };
-
-        if analysis.best_len == 0 || analysis.best_occ < 2 || analysis.best_saving == 0 {
-            return;
-        }
-
-        let start = analysis.best_start as usize;
-        let len = analysis.best_len;
-        let pattern = original[start..start + len].to_vec();
-        let compressed = self.build_one_macro_output(&original, &pattern);
-        let apply_occ = Self::count_macro_replacements(&compressed);
-
-        if apply_occ < 2 {
-            return;
-        }
-
-        let after_sim = self.simulate_ops(&compressed);
-        let before_score = self.score_from_values(before_sim.completed_count, original.len());
-        let after_score = self.score_from_values(after_sim.completed_count, compressed.len());
-
-        let is_safe = compressed.len() <= self.input.t
-            && after_sim.expanded <= self.input.t
-            && after_sim.expanded == before_sim.expanded
-            && after_sim.completed_count == self.input.m
-            && after_score < before_score;
-
-        if !is_safe {
-            return;
-        }
-
-        self.macro_application_stats = MacroApplicationStats {
-            applied: true,
-            actual_saving: original.len() - compressed.len(),
-            output_len_before: original.len(),
-            output_len_after: compressed.len(),
-            expanded_len_after: after_sim.expanded,
-            apply_occ,
-        };
-        self.answer = compressed;
-    }
-
-    fn build_one_macro_output(&self, original: &[char], pattern: &[char]) -> Vec<char> {
-        let mut compressed = Vec::new();
-        let mut i = 0usize;
-        let mut used_macro_definition = false;
-
-        while i < original.len() {
-            if i + pattern.len() <= original.len()
-                && original[i..i + pattern.len()] == *pattern
-            {
-                if !used_macro_definition {
-                    compressed.push('M');
-                    compressed.extend_from_slice(pattern);
-                    compressed.push('M');
-                    used_macro_definition = true;
-                } else {
-                    compressed.push('P');
-                }
-                i += pattern.len();
-            } else {
-                compressed.push(original[i]);
-                i += 1;
-            }
-        }
-
-        compressed
-    }
-
-    fn count_macro_replacements(ops: &[char]) -> usize {
-        let mut count = 0usize;
-        let mut recording = false;
-
-        for &op in ops {
-            if op == 'M' {
-                if !recording {
-                    count += 1;
-                    recording = true;
-                } else {
-                    recording = false;
-                }
-            } else if op == 'P' {
-                count += 1;
-            }
-        }
-
-        count
-    }
+    groups = _prepare_seed_groups(raw)
+    for seed, safe in groups.items():
+        if safe.empty:
+            continue
+        rows = list(safe.itertuples(index=False))
+        best_score = rows[0].score
+        top6 = rows[:6]
+        seventh = rows[6] if len(rows) >= 7 else None
+        split = "train" if seed < 8000 else "validation"
+        for pos, row in enumerate(rows):
+            a = accum[int(row.macro_index)]
+            if pos == 0 and len(rows) >= 2:
+                substitute = rows[1]
+                loss = max(0, int(substitute.score) - int(best_score))
+                if loss > 0:
+                    a["best_changed_seed_count"] += 1
+                    a["unique_best_count"] += 1
+                    a["best_loss_sum"] += loss
+                    a["best_loss_max"] = max(a["best_loss_max"], loss)
+                    a["best_substitute"][substitute.macro] += 1
+                    a[f"{split}_removal_best_loss_sum"] += loss
+            if pos < 6 and seventh is not None:
+                top6_loss = max(0, int(seventh.score) - int(row.score))
+                a["top6_changed_seed_count"] += 1
+                a["top6_loss_sum"] += top6_loss
+                a["top6_loss_max"] = max(a["top6_loss_max"], top6_loss)
+                a["top6_substitute"][seventh.macro] += 1
+                a[f"{split}_top6_removal_count"] += 1
+                a[f"{split}_removal_top6_loss_sum"] += top6_loss
+    records = []
+    for row in macro_meta.itertuples(index=False):
+        a = accum[int(row.macro_index)]
+        records.append({
+            "macro_index": int(row.macro_index),
+            "macro": row.macro,
+            "best_changed_seed_count": a["best_changed_seed_count"],
+            "best_loss_sum": a["best_loss_sum"],
+            "best_loss_average": a["best_loss_sum"] / a["best_changed_seed_count"] if a["best_changed_seed_count"] else 0.0,
+            "best_loss_max": a["best_loss_max"],
+            "top6_changed_seed_count": a["top6_changed_seed_count"],
+            "top6_loss_sum": a["top6_loss_sum"],
+            "top6_loss_max": a["top6_loss_max"],
+            "most_common_best_substitute": a["best_substitute"].most_common(1)[0][0] if a["best_substitute"] else "",
+            "most_common_best_substitute_count": a["best_substitute"].most_common(1)[0][1] if a["best_substitute"] else 0,
+            "most_common_top6_substitute": a["top6_substitute"].most_common(1)[0][0] if a["top6_substitute"] else "",
+            "most_common_top6_substitute_count": a["top6_substitute"].most_common(1)[0][1] if a["top6_substitute"] else 0,
+            "train_top6_removal_count": a["train_top6_removal_count"],
+            "validation_top6_removal_count": a["validation_top6_removal_count"],
+            "train_removal_best_loss_sum": a["train_removal_best_loss_sum"],
+            "validation_removal_best_loss_sum": a["validation_removal_best_loss_sum"],
+            "train_removal_top6_loss_sum": a["train_removal_top6_loss_sum"],
+            "validation_removal_top6_loss_sum": a["validation_removal_top6_loss_sum"],
+        })
+    return pd.DataFrame(records), accum
 
 
-    fn evaluate_candidate(&self, ops: &[char]) -> CandidateEvaluation {
-        let simulation = self.simulate_ops(ops);
-        let completed = simulation.completed_count == self.input.m;
-        let slack = self.input.t as isize - simulation.expanded as isize;
-        let safe = ops.len() <= self.input.t && simulation.expanded <= self.input.t && completed;
-        CandidateEvaluation {
-            score: self.score_from_values(simulation.completed_count, ops.len()),
-            a: ops.len(),
-            expanded: simulation.expanded,
-            completed,
-            slack,
-            safe,
-        }
-    }
+def build_candidate_summary(raw: pd.DataFrame, removal: pd.DataFrame) -> pd.DataFrame:
+    records = []
+    for (macro_index, macro), group in raw.groupby(["macro_index", "macro"], sort=True):
+        ranked = group[group["rank"] > 0]["rank"]
+        train = group[group["split"] == "train"]
+        valid = group[group["split"] == "validation"]
+        best_rows = group[group["rank"] == 1]
+        top6_rows = group[(group["rank"] > 0) & (group["rank"] <= 6)]
+        m_small = group[group["input_M"] <= 10]
+        m_medium = group[(group["input_M"] >= 11) & (group["input_M"] <= 20)]
+        m_large = group[group["input_M"] >= 21]
+        records.append({
+            "macro_index": int(macro_index),
+            "macro": macro,
+            "safe_count": int(group["safe"].sum()),
+            "best_count": int((group["rank"] == 1).sum()),
+            "top2_count": int(((group["rank"] > 0) & (group["rank"] <= 2)).sum()),
+            "top3_count": int(((group["rank"] > 0) & (group["rank"] <= 3)).sum()),
+            "top6_count": int(((group["rank"] > 0) & (group["rank"] <= 6)).sum()),
+            "mean_rank": float(ranked.mean()) if len(ranked) else np.nan,
+            "median_rank": float(ranked.median()) if len(ranked) else np.nan,
+            "worst_rank": int(ranked.max()) if len(ranked) else 0,
+            "train_top6_count": int(((train["rank"] > 0) & (train["rank"] <= 6)).sum()),
+            "validation_top6_count": int(((valid["rank"] > 0) & (valid["rank"] <= 6)).sum()),
+            "train_best_count": int((train["rank"] == 1).sum()),
+            "validation_best_count": int((valid["rank"] == 1).sum()),
+            "best_mean_N": float(best_rows["input_N"].mean()) if len(best_rows) else np.nan,
+            "best_mean_M": float(best_rows["input_M"].mean()) if len(best_rows) else np.nan,
+            "best_mean_T": float(best_rows["input_T"].mean()) if len(best_rows) else np.nan,
+            "top6_mean_N": float(top6_rows["input_N"].mean()) if len(top6_rows) else np.nan,
+            "top6_mean_M": float(top6_rows["input_M"].mean()) if len(top6_rows) else np.nan,
+            "top6_mean_T": float(top6_rows["input_T"].mean()) if len(top6_rows) else np.nan,
+            "m_small_best_count": int((m_small["rank"] == 1).sum()),
+            "m_small_top6_count": int(((m_small["rank"] > 0) & (m_small["rank"] <= 6)).sum()),
+            "m_medium_best_count": int((m_medium["rank"] == 1).sum()),
+            "m_medium_top6_count": int(((m_medium["rank"] > 0) & (m_medium["rank"] <= 6)).sum()),
+            "m_large_best_count": int((m_large["rank"] == 1).sum()),
+            "m_large_top6_count": int(((m_large["rank"] > 0) & (m_large["rank"] <= 6)).sum()),
+        })
+    summary = pd.DataFrame(records)
+    summary = summary.merge(removal, on=["macro_index", "macro"], how="left")
+    return summary.sort_values("macro_index")
 
-    fn select_best_candidate(&mut self, current_candidate: Vec<char>, route_bias_candidate: Vec<char>) {
-        let current_eval = self.evaluate_candidate(&current_candidate);
-        let route_bias_eval = self.evaluate_candidate(&route_bias_candidate);
 
-        let select_route_bias = if route_bias_eval.safe && current_eval.safe {
-            route_bias_eval.score < current_eval.score
-        } else if route_bias_eval.safe {
-            true
-        } else if current_eval.safe {
-            false
-        } else {
-            route_bias_eval.score < current_eval.score
-        };
+def build_pairwise_summary(raw: pd.DataFrame) -> pd.DataFrame:
+    score = raw.pivot(index="seed", columns="macro_index", values="score")
+    safe = raw.pivot(index="seed", columns="macro_index", values="safe").astype(bool)
+    rank = raw.pivot(index="seed", columns="macro_index", values="rank")
+    top6 = (rank > 0) & (rank <= 6)
+    names = raw[["macro_index", "macro"]].drop_duplicates().set_index("macro_index")["macro"].to_dict()
+    ids = sorted(names)
+    records = []
+    for p, i in enumerate(ids):
+        for j in ids[p + 1:]:
+            si, sj = safe[i], safe[j]
+            both_safe = si & sj
+            both_unsafe = ~si & ~sj
+            i_better = (si & ~sj) | (both_safe & (score[i] < score[j]))
+            j_better = (sj & ~si) | (both_safe & (score[j] < score[i]))
+            equal = both_unsafe | (both_safe & (score[i] == score[j]))
+            diff = (score[i] - score[j])[both_safe]
+            i_never_worse = ~((sj & ~si) | (both_safe & (score[i] > score[j])))
+            j_never_worse = ~((si & ~sj) | (both_safe & (score[j] > score[i])))
+            i_strict = i_better.any()
+            j_strict = j_better.any()
+            records.append({
+                "macro_i_index": i,
+                "macro_i": names[i],
+                "macro_j_index": j,
+                "macro_j": names[j],
+                "i_better_count": int(i_better.sum()),
+                "j_better_count": int(j_better.sum()),
+                "equal_count": int(equal.sum()),
+                "score_equal_both_safe_count": int((both_safe & (score[i] == score[j])).sum()),
+                "both_top6_count": int((top6[i] & top6[j]).sum()),
+                "same_rank_count": int(((rank[i] == rank[j]) & (rank[i] > 0)).sum()),
+                "mean_score_diff_i_minus_j": float(diff.mean()) if len(diff) else np.nan,
+                "max_abs_score_diff": int(diff.abs().max()) if len(diff) else 0,
+                "i_dominates_j": bool(i_never_worse.all() and i_strict),
+                "j_dominates_i": bool(j_never_worse.all() and j_strict),
+            })
+    return pd.DataFrame(records)
 
-        let selected_gain = current_eval.score as isize - route_bias_eval.score as isize;
-        self.route_bias_selection_stats = RouteBiasSelectionStats {
-            selected: select_route_bias,
-            selected_gain,
-            current_score: current_eval.score,
-            route_bias_score: route_bias_eval.score,
-            current_completed: current_eval.completed,
-            route_bias_completed: route_bias_eval.completed,
-            current_a: current_eval.a,
-            route_bias_a: route_bias_eval.a,
-            current_expanded: current_eval.expanded,
-            route_bias_expanded: route_bias_eval.expanded,
-            current_slack: current_eval.slack,
-            route_bias_slack: route_bias_eval.slack,
-        };
 
-        self.answer = if select_route_bias {
-            route_bias_candidate
-        } else {
-            current_candidate
-        };
-    }
 
-    fn select_best_fixed_macro_candidate(
-        &mut self,
-        baseline_candidate: Vec<char>,
-        fixed_macro_candidate: Option<Vec<char>>,
-        fixed_order_candidate: Option<Vec<char>>,
-        macro_greedy_candidate: Option<Vec<char>>,
-        macro_greedy_search_candidate: Option<Vec<char>>,
-        macro_reselect_candidate: Option<Vec<char>>,
-        macro_union_candidate: Option<Vec<char>>,
-    ) {
-        let baseline_eval = self.evaluate_candidate(&baseline_candidate);
-        let fixed_eval = fixed_macro_candidate
-            .as_ref()
-            .map(|candidate| self.evaluate_candidate(candidate))
-            .unwrap_or_else(|| CandidateEvaluation {
-                score: self.input.t * self.input.m,
-                a: 0,
-                expanded: 0,
-                completed: false,
-                slack: self.input.t as isize,
-                safe: false,
-            });
 
-        let select_fixed = if fixed_eval.safe && baseline_eval.safe {
-            fixed_eval.score < baseline_eval.score
-        } else if fixed_eval.safe {
-            true
-        } else if baseline_eval.safe {
-            false
-        } else {
-            fixed_eval.score < baseline_eval.score
-        };
 
-        let existing_eval = if select_fixed { fixed_eval } else { baseline_eval };
-        let fixed_order_eval = fixed_order_candidate
-            .as_ref()
-            .map(|candidate| self.evaluate_candidate(candidate))
-            .unwrap_or_else(|| CandidateEvaluation {
-                score: self.input.t * self.input.m,
-                a: 0,
-                expanded: 0,
-                completed: false,
-                slack: self.input.t as isize,
-                safe: false,
-            });
-        let fixed_order_candidate_exists = fixed_order_candidate.is_some();
-        let select_fixed_order = if !fixed_order_candidate_exists {
-            false
-        } else if fixed_order_eval.safe && existing_eval.safe {
-            fixed_order_eval.score < existing_eval.score
-        } else if fixed_order_eval.safe {
-            true
-        } else {
-            false
-        };
+def validate_full_analysis(raw: pd.DataFrame, result_df: pd.DataFrame, trial: int) -> None:
+    expected_rows = trial * 45
+    if len(raw) != expected_rows:
+        raise ValueError(f"analysis row count mismatch: {len(raw)} != {expected_rows}")
+    if raw["seed"].nunique() != trial:
+        raise ValueError(f"analysis unique seed mismatch: {raw['seed'].nunique()} != {trial}")
+    expected_seeds = list(range(trial))
+    actual_seeds = sorted(raw["seed"].unique().tolist())
+    if actual_seeds != expected_seeds:
+        raise ValueError(f"analysis seed range mismatch: expected 0..{trial - 1}")
+    per_seed_count = raw.groupby("seed").size()
+    if not (per_seed_count == 45).all():
+        raise ValueError(f"analysis candidate count mismatch: {per_seed_count[per_seed_count != 45].head().to_dict()}")
+    per_seed_best = raw.groupby("seed")["is_best"].sum()
+    per_seed_top6 = raw.groupby("seed")["is_top6"].sum()
+    if not (per_seed_best == 1).all() or int(raw["is_best"].sum()) != trial:
+        raise ValueError("analysis best count mismatch")
+    if not (per_seed_top6 == 6).all() or int(raw["is_top6"].sum()) != trial * 6:
+        raise ValueError("analysis top6 count mismatch")
+    train_expected = min(trial, 8000) * 6
+    validation_expected = max(0, trial - 8000) * 6
+    if int(raw.loc[raw["split"] == "train", "is_top6"].sum()) != train_expected:
+        raise ValueError("analysis train top6 count mismatch")
+    if int(raw.loc[raw["split"] == "validation", "is_top6"].sum()) != validation_expected:
+        raise ValueError("analysis validation top6 count mismatch")
+    for key in ("input_N", "input_M", "input_T"):
+        detail_values = raw.groupby("seed")[key].first().sort_index()
+        result_values = result_df.set_index("i")[key].sort_index()
+        if not detail_values.equals(result_values):
+            raise ValueError(f"result/detail {key} mismatch")
 
-        let existing_after_fixed_order_eval = if select_fixed_order {
-            fixed_order_eval
-        } else {
-            existing_eval
-        };
-        let macro_greedy_eval = macro_greedy_candidate
-            .as_ref()
-            .map(|candidate| self.evaluate_candidate(candidate))
-            .unwrap_or_else(|| CandidateEvaluation {
-                score: self.input.t * self.input.m,
-                a: 0,
-                expanded: 0,
-                completed: false,
-                slack: self.input.t as isize,
-                safe: false,
-            });
-        let macro_greedy_candidate_exists = macro_greedy_candidate.is_some();
-        let select_macro_greedy = macro_greedy_candidate_exists
-            && macro_greedy_eval.safe
-            && (!existing_after_fixed_order_eval.safe
-                || macro_greedy_eval.score < existing_after_fixed_order_eval.score);
 
-        self.macro_greedy_stats.selected = select_macro_greedy;
-        self.macro_greedy_stats.gain =
-            fixed_eval.score as isize - macro_greedy_eval.score as isize;
-        if macro_greedy_candidate_exists {
-            self.macro_greedy_stats.score = macro_greedy_eval.score;
-            self.macro_greedy_stats.completed = macro_greedy_eval.completed;
-            self.macro_greedy_stats.a = macro_greedy_eval.a;
-            self.macro_greedy_stats.expanded = macro_greedy_eval.expanded;
-            self.macro_greedy_stats.slack = macro_greedy_eval.slack;
-        }
+def run_fixed_macro_analysis(trial: int = FIXED_MACRO_ANALYSIS_TRIAL):
+    cases = collect_unordered(analysis_case_worker, trial, "fixed macro analysis")
+    raw = pd.DataFrame([row for case in cases for row in case["analysis_rows"]])
+    result_df = pd.DataFrame([case["result_row"] for case in cases]).sort_values("i")
+    raw = raw.sort_values(["seed", "macro_index"])
+    validate_full_analysis(raw, result_df, trial)
+    result_df.to_csv(RESULT_CSV, index=False)
+    raw.to_csv(RAW_ANALYSIS_CSV, index=False)
+    removal, _ = build_removal_metrics(raw)
+    candidate = build_candidate_summary(raw, removal)
+    pairwise = build_pairwise_summary(raw)
+    candidate.to_csv(CANDIDATE_SUMMARY_CSV, index=False)
+    pairwise.to_csv(PAIRWISE_SUMMARY_CSV, index=False)
+    removal.to_csv(REMOVAL_SUMMARY_CSV, index=False)
+    print(f"wrote: {RESULT_CSV}")
+    print(f"wrote outputs: {OUTPUT_DIR} ({trial} files)")
+    print(f"wrote: {RAW_ANALYSIS_CSV}")
+    print(f"wrote: {CANDIDATE_SUMMARY_CSV}")
+    print(f"wrote: {PAIRWISE_SUMMARY_CSV}")
+    print(f"wrote: {REMOVAL_SUMMARY_CSV}")
 
-        let existing_after_macro_greedy_eval = if select_macro_greedy {
-            macro_greedy_eval
-        } else {
-            existing_after_fixed_order_eval
-        };
-        let macro_greedy_search_eval = macro_greedy_search_candidate
-            .as_ref()
-            .map(|candidate| self.evaluate_candidate(candidate))
-            .unwrap_or_else(|| CandidateEvaluation {
-                score: self.input.t * self.input.m,
-                a: 0,
-                expanded: 0,
-                completed: false,
-                slack: self.input.t as isize,
-                safe: false,
-            });
-        let macro_greedy_search_candidate_exists = macro_greedy_search_candidate.is_some();
-        let select_macro_greedy_search = macro_greedy_search_candidate_exists
-            && macro_greedy_search_eval.safe
-            && (!existing_after_macro_greedy_eval.safe
-                || macro_greedy_search_eval.score < existing_after_macro_greedy_eval.score);
 
-        self.macro_greedy_search_stats.selected = select_macro_greedy_search;
-        self.macro_greedy_search_stats.gain =
-            macro_greedy_eval.score as isize - macro_greedy_search_eval.score as isize;
-        if macro_greedy_search_candidate_exists {
-            self.macro_greedy_search_stats.score = macro_greedy_search_eval.score;
-            self.macro_greedy_search_stats.completed = macro_greedy_search_eval.completed;
-            self.macro_greedy_search_stats.a = macro_greedy_search_eval.a;
-            self.macro_greedy_search_stats.expanded = macro_greedy_search_eval.expanded;
-            self.macro_greedy_search_stats.slack = macro_greedy_search_eval.slack;
-        }
+def parse_args():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--analyze-fixed-macros", action="store_true")
+    parser.add_argument("--verify-analysis-equivalence", action="store_true")
+    parser.add_argument("--trial", type=int, default=None)
+    return parser.parse_args()
 
-        let existing_after_macro_greedy_search_eval = if select_macro_greedy_search {
-            macro_greedy_search_eval
-        } else {
-            existing_after_macro_greedy_eval
-        };
-        let macro_reselect_eval = macro_reselect_candidate
-            .as_ref()
-            .map(|candidate| self.evaluate_candidate(candidate))
-            .unwrap_or_else(|| CandidateEvaluation {
-                score: self.input.t * self.input.m,
-                a: 0,
-                expanded: 0,
-                completed: false,
-                slack: self.input.t as isize,
-                safe: false,
-            });
-        let macro_reselect_candidate_exists = macro_reselect_candidate.is_some();
-        let select_macro_reselect = macro_reselect_candidate_exists
-            && macro_reselect_eval.safe
-            && (!existing_after_macro_greedy_search_eval.safe
-                || macro_reselect_eval.score < existing_after_macro_greedy_search_eval.score);
-        self.macro_reselect_stats.selected = select_macro_reselect;
-        if macro_reselect_candidate_exists {
-            self.macro_reselect_stats.score = macro_reselect_eval.score;
-            self.macro_reselect_stats.completed = macro_reselect_eval.completed;
-            self.macro_reselect_stats.a = macro_reselect_eval.a;
-            self.macro_reselect_stats.expanded = macro_reselect_eval.expanded;
-            self.macro_reselect_stats.slack = macro_reselect_eval.slack;
-        }
 
-        let existing_after_macro_reselect_eval = if select_macro_reselect {
-            macro_reselect_eval
-        } else {
-            existing_after_macro_greedy_search_eval
-        };
-        self.macro_btop6_stats.selected =
-            select_macro_greedy_search || select_macro_reselect;
-        self.macro_btop6_stats.reselect_selected = select_macro_reselect;
-        let macro_union_eval = macro_union_candidate
-            .as_ref()
-            .map(|candidate| self.evaluate_candidate(candidate))
-            .unwrap_or_else(|| CandidateEvaluation {
-                score: self.input.t * self.input.m,
-                a: 0,
-                expanded: 0,
-                completed: false,
-                slack: self.input.t as isize,
-                safe: false,
-            });
-        let select_macro_union = macro_union_candidate.is_some()
-            && macro_union_eval.safe
-            && (!existing_after_macro_reselect_eval.safe
-                || macro_union_eval.score < existing_after_macro_reselect_eval.score);
-        self.macro_union_stats.selected = select_macro_union;
-        self.macro_union_stats.selected_b_only = select_macro_union && self.macro_union_stats.best_b_only;
-        self.macro_union_stats.selected_fixed_only =
-            select_macro_union && self.macro_union_stats.best_fixed_only;
-        self.macro_union_stats.selected_both = select_macro_union && self.macro_union_stats.best_both;
-        if select_macro_union {
-            self.macro_greedy_stats.selected = false;
-            self.macro_greedy_search_stats.selected = false;
-            self.macro_reselect_stats.selected = false;
-        }
-
-        let selected_name = if select_fixed {
-            self.fixed_macro_analysis.best_name.clone()
-        } else {
-            String::new()
-        };
-        let selected_def_len = if select_fixed {
-            self.fixed_macro_analysis.best_def_len
-        } else {
-            0
-        };
-        let selected_use_count = if select_fixed {
-            self.fixed_macro_analysis.best_use_count
-        } else {
-            0
-        };
-
-        self.fixed_macro_selection_stats = FixedMacroSelectionStats {
-            selected: select_fixed,
-            selected_gain: baseline_eval.score as isize - fixed_eval.score as isize,
-            selected_name,
-            baseline_score: baseline_eval.score,
-            fixed_macro_score: fixed_eval.score,
-            baseline_completed: baseline_eval.completed,
-            fixed_macro_completed: fixed_eval.completed,
-            baseline_a: baseline_eval.a,
-            fixed_macro_a: fixed_eval.a,
-            baseline_expanded: baseline_eval.expanded,
-            fixed_macro_expanded: fixed_eval.expanded,
-            baseline_slack: baseline_eval.slack,
-            fixed_macro_slack: fixed_eval.slack,
-            fixed_macro_new_candidate_selected: select_fixed && self.fixed_macro_analysis.best_is_new_candidate,
-            fixed_macro_selected_def_len: selected_def_len,
-            fixed_macro_selected_use_count: selected_use_count,
-        };
-
-        self.fixed_order_search_stats.selected = select_fixed_order;
-        if fixed_order_candidate_exists {
-            self.fixed_order_search_stats.gain = existing_eval.score as isize - fixed_order_eval.score as isize;
-            self.fixed_order_search_stats.score = fixed_order_eval.score;
-            self.fixed_order_search_stats.completed = fixed_order_eval.completed;
-            self.fixed_order_search_stats.a = fixed_order_eval.a;
-            self.fixed_order_search_stats.expanded = fixed_order_eval.expanded;
-            self.fixed_order_search_stats.slack = fixed_order_eval.slack;
-        } else {
-            self.fixed_order_search_stats.gain = 0;
-        }
-
-        if select_macro_union {
-            self.answer = macro_union_candidate
-                .expect("selected macro union candidate must exist");
-        } else if select_macro_reselect {
-            self.answer = macro_reselect_candidate
-                .expect("selected macro reselect candidate must exist");
-        } else if select_macro_greedy_search {
-            self.answer = macro_greedy_search_candidate
-                .expect("selected macro greedy search candidate must exist");
-        } else if select_macro_greedy {
-            self.answer = macro_greedy_candidate.expect("selected macro greedy candidate must exist");
-        } else if select_fixed_order {
-            self.answer = fixed_order_candidate.expect("selected fixed order candidate must exist");
-        } else if select_fixed {
-            self.answer = fixed_macro_candidate.expect("selected fixed macro candidate must exist");
-        } else {
-            self.answer = baseline_candidate;
-        }
-    }
-
-    fn result(&self) {
-        // stderrにはローカル評価用のresult JSONを出す。
-        // score は必須。補助指標は simulator.py が追加列として拾う。
-        let simulation = self.simulate_ops(&self.answer);
-        let completed_count = simulation.completed_count;
-        let answer_len = self.answer.len();
-        let expanded = simulation.expanded;
-        let slack = self.input.t as isize - expanded as isize;
-        let completed = completed_count == self.input.m;
-        let score = self.score_from_values(completed_count, answer_len);
-
-        let fixed_macro_selection = &self.fixed_macro_selection_stats;
-        let fixed_order_search = &self.fixed_order_search_stats;
-        let macro_greedy = &self.macro_greedy_stats;
-        let macro_greedy_search = &self.macro_greedy_search_stats;
-        let macro_reselect = &self.macro_reselect_stats;
-        let macro_btop6 = &self.macro_btop6_stats;
-        let macro_union = &self.macro_union_stats;
-        let fixed_macro_cache = self.fixed_macro_path_cache.borrow();
-        let fixed_macro_cache_stats = self.fixed_macro_cache_stats.borrow();
-        let fixed_macro_order_dp_stats = self.fixed_macro_order_dp_stats.borrow();
-        let fixed_macro_transition_matrix_stats =
-            self.fixed_macro_transition_matrix_stats.borrow();
-        let fixed_macro_swap_delta_stats = self.fixed_macro_swap_delta_stats.borrow();
-        let fixed_macro_insert_delta_stats = self.fixed_macro_insert_delta_stats.borrow();
-        let fixed_macro_segment_relocate_stats = self.fixed_macro_segment_relocate_stats.borrow();
-        let stage_timing = self.stage_timing_stats.borrow();
-        let time_a_total_us = stage_timing.a_order_search_us
-            + stage_timing.a_normal_candidate_us
-            + stage_timing.a_route_bias_us;
-        let time_b_total_us =
-            stage_timing.b_fixed_macro_45_us + stage_timing.b_fixed_order_search_us;
-        // c_transition_matrix_us is a diagnostic subset of C build/search stage times.
-        let time_c_total_us = stage_timing.c_macro_greedy_build_us
-            + stage_timing.c_macro_greedy_search_us
-            + stage_timing.c_macro_reselect_us;
-        let fixed_macro_cache_macro_count = fixed_macro_cache.len();
-        let fixed_macro_cache_start_state_count: usize =
-            fixed_macro_cache.values().map(HashMap::len).sum();
-        let fixed_macro_cache_total_state_count =
-            fixed_macro_cache_start_state_count * self.input.n * self.input.n * 4;
-        let route_bias_selection = self.route_bias_selection_stats;
-        let fixed_order_last_improve_neighbor = if fixed_order_search.last_improve_neighbor.is_empty() {
-            "none"
-        } else {
-            fixed_order_search.last_improve_neighbor.as_str()
-        };
-
-        eprintln!(
-            r#"{{"score":{},"V":{},"M":{},"A":{},"T":{},"expanded":{},"slack":{},"completed":{},"sa_iter_limit":{},"local_search_pass_limit":{},"route_bias_selected":{},"fixed_macro_selected":{},"fixed_macro_selected_gain":{},"fixed_macro_selected_name":"{}","candidate_baseline_score":{},"candidate_fixed_macro_score":{},"candidate_baseline_completed":{},"candidate_fixed_macro_completed":{},"candidate_baseline_A":{},"candidate_fixed_macro_A":{},"candidate_baseline_expanded":{},"candidate_fixed_macro_expanded":{},"candidate_baseline_slack":{},"candidate_fixed_macro_slack":{},"candidate_current_score":{},"candidate_route_bias_score":{},"candidate_current_completed":{},"candidate_route_bias_completed":{},"fixed_macro_candidate_count":{},"fixed_macro_new_candidate_selected":{},"fixed_macro_selected_def_len":{},"fixed_macro_selected_use_count":{},"fixed_order_search_enabled":{},"fixed_order_search_selected":{},"fixed_order_search_score":{},"fixed_order_search_gain":{},"fixed_order_search_eval_macro":"{}","fixed_order_search_iter":{},"fixed_order_search_improve_count":{},"fixed_order_search_skipped":{},"fixed_order_search_skip_reason":"{}","fixed_order_search_condition_fixed_score":{},"fixed_order_search_condition_fixed_gain":{},"fixed_order_search_run_count_flag":{},"fixed_order_search_condition_passed":{},"fixed_order_search_gate_version":"{}","fixed_order_swap_try_count":{},"fixed_order_insert_try_count":{},"fixed_order_swap_improve_count":{},"fixed_order_insert_improve_count":{},"fixed_order_swap_accept_count":{},"fixed_order_insert_accept_count":{},"fixed_order_swap_gain":{},"fixed_order_insert_gain":{},"fixed_order_swap_max_gain":{},"fixed_order_insert_max_gain":{},"fixed_order_last_improve_neighbor":"{}","candidate_fixed_order_score":{},"candidate_fixed_order_completed":{},"candidate_fixed_order_A":{},"candidate_fixed_order_expanded":{},"candidate_fixed_order_slack":{},"macro_greedy_enabled":{},"macro_greedy_candidate_count":{},"macro_greedy_candidate_set_version":"{}","macro_greedy_selected":{},"macro_greedy_best_macro":"{}","macro_greedy_score":{},"macro_greedy_gain":{},"candidate_macro_greedy_score":{},"candidate_macro_greedy_completed":{},"candidate_macro_greedy_A":{},"candidate_macro_greedy_expanded":{},"candidate_macro_greedy_slack":{},"macro_greedy_order_diff_count":{},"macro_greedy_order_same_position_count":{},"macro_greedy_best_macro_use_count":{},"macro_greedy_best_macro_def_len":{},"macro_greedy_best_expanded":{},"macro_greedy_best_slack":{},"macro_greedy_search_enabled":{},"macro_greedy_search_version":"{}","macro_greedy_search_iter":{},"macro_greedy_search_selected":{},"macro_greedy_search_best_macro":"{}","macro_greedy_search_score":{},"macro_greedy_search_gain":{},"macro_greedy_search_improve_count":{},"candidate_macro_greedy_search_score":{},"candidate_macro_greedy_search_completed":{},"candidate_macro_greedy_search_A":{},"candidate_macro_greedy_search_expanded":{},"candidate_macro_greedy_search_slack":{},"macro_greedy_search_swap_try_count":{},"macro_greedy_search_insert_try_count":{},"macro_greedy_search_swap_improve_count":{},"macro_greedy_search_insert_improve_count":{},"macro_greedy_search_swap_gain":{},"macro_greedy_search_insert_gain":{},"macro_greedy_search_swap_max_gain":{},"macro_greedy_search_insert_max_gain":{},"macro_greedy_search_improved_macro_count":{},"macro_greedy_search_best_initial_score":{},"macro_greedy_search_best_final_score":{},"macro_greedy_search_best_order_diff_count":{},"macro_greedy_search_best_macro_use_count":{},"macro_reselect_enabled":{},"macro_reselect_source":"{}","macro_reselect_initial_macro":"{}","macro_reselect_best_macro":"{}","macro_reselect_macro_changed":{},"macro_reselect_score":{},"macro_reselect_gain":{},"macro_reselect_selected":{},"macro_reselect_candidate_count":{},"candidate_macro_reselect_score":{},"candidate_macro_reselect_completed":{},"candidate_macro_reselect_A":{},"candidate_macro_reselect_expanded":{},"candidate_macro_reselect_slack":{},"macro_btop6_enabled":{},"macro_btop6_version":"{}","macro_btop6_candidate_count":{},"macro_btop6_macros":"{}","macro_btop6_best_macro":"{}","macro_btop6_best_b_rank":{},"macro_btop6_best_score":{},"macro_btop6_selected":{},"candidate_macro_btop6_score":{},"candidate_macro_btop6_completed":{},"candidate_macro_btop6_A":{},"candidate_macro_btop6_expanded":{},"candidate_macro_btop6_slack":{},"macro_btop6_reselect_initial_macro":"{}","macro_btop6_reselect_best_macro":"{}","macro_btop6_reselect_gain":{},"macro_btop6_reselect_selected":{},"macro_union_enabled":{},"macro_union_version":"{}","macro_union_candidate_count":{},"macro_union_b_top6_count":{},"macro_union_fixed6_count":{},"macro_union_overlap_count":{},"macro_union_b_only_count":{},"macro_union_fixed_only_count":{},"macro_union_b_top6_macros":"{}","macro_union_search_macros":"{}","macro_union_best_macro":"{}","macro_union_best_origin":"{}","macro_union_best_b_rank":{},"macro_union_best_score":{},"macro_union_selected":{},"macro_union_b_only_best_count":{},"macro_union_fixed_only_best_count":{},"macro_union_both_best_count":{},"macro_union_b_only_selected":{},"macro_union_fixed_only_selected":{},"macro_union_both_selected":{},"candidate_macro_union_score":{},"candidate_macro_union_completed":{},"candidate_macro_union_A":{},"candidate_macro_union_expanded":{},"candidate_macro_union_slack":{},"macro_union_gain_vs_fixed6":{},"macro_union_reselect_best_macro":"{}","macro_union_reselect_score":{},"fixed_macro_order_dp_enabled":{},"fixed_macro_order_dp_version":"{}","fixed_macro_order_dp_eval_count":{},"fixed_macro_order_dp_match_count":{},"fixed_macro_order_dp_mismatch_count":{},"fixed_macro_order_dp_fallback_count":{},"fixed_macro_order_dp_transition_query_count":{},"fixed_macro_transition_matrix_enabled":{},"fixed_macro_transition_matrix_version":"{}","fixed_macro_transition_matrix_build_count":{},"fixed_macro_transition_matrix_reuse_count":{},"fixed_macro_transition_matrix_entry_count":{},"fixed_macro_transition_matrix_lookup_count":{},"fixed_macro_transition_matrix_build_path_query_count":{},"fixed_macro_swap_delta_enabled":{},"fixed_macro_swap_delta_version":"{}","fixed_macro_swap_delta_eval_count":{},"fixed_macro_swap_delta_recomputed_task_count":{},"fixed_macro_swap_delta_full_task_count":{},"fixed_macro_swap_delta_match_count":{},"fixed_macro_swap_delta_mismatch_count":{},"fixed_macro_swap_delta_fallback_count":{},"fixed_macro_swap_delta_accept_count":{},"fixed_macro_insert_delta_enabled":{},"fixed_macro_insert_delta_version":"{}","fixed_macro_insert_delta_eval_count":{},"fixed_macro_insert_delta_recomputed_task_count":{},"fixed_macro_insert_delta_full_task_count":{},"fixed_macro_insert_delta_match_count":{},"fixed_macro_insert_delta_mismatch_count":{},"fixed_macro_insert_delta_fallback_count":{},"fixed_macro_insert_delta_accept_count":{},"fixed_macro_segment_relocate_enabled":{},"fixed_macro_segment_relocate_version":"{}","fixed_macro_segment_relocate_min_len":{},"fixed_macro_segment_relocate_max_len":{},"fixed_macro_segment_relocate_try_count":{},"fixed_macro_segment_relocate_improve_count":{},"fixed_macro_segment_relocate_accept_count":{},"fixed_macro_segment_relocate_gain":{},"fixed_macro_segment_relocate_max_gain":{},"fixed_macro_segment_relocate_eval_count":{},"fixed_macro_segment_relocate_recomputed_task_count":{},"fixed_macro_segment_relocate_full_task_count":{},"fixed_macro_segment_relocate_match_count":{},"fixed_macro_segment_relocate_mismatch_count":{},"fixed_macro_segment_relocate_fallback_count":{},"fixed_macro_segment_relocate_len2_try_count":{},"fixed_macro_segment_relocate_len3_try_count":{},"fixed_macro_segment_relocate_len4_try_count":{},"fixed_macro_segment_relocate_len2_improve_count":{},"fixed_macro_segment_relocate_len3_improve_count":{},"fixed_macro_segment_relocate_len4_improve_count":{},"fixed_macro_segment_relocate_len2_gain":{},"fixed_macro_segment_relocate_len3_gain":{},"fixed_macro_segment_relocate_len4_gain":{},"fixed_macro_cache_enabled":{},"fixed_macro_cache_version":"{}","fixed_macro_cache_macro_count":{},"fixed_macro_cache_dijkstra_run_count":{},"fixed_macro_cache_hit_count":{},"fixed_macro_cache_miss_count":{},"fixed_macro_cache_start_state_count":{},"fixed_macro_cache_path_query_count":{},"fixed_macro_cache_reconstructed_path_count":{},"fixed_macro_cache_fallback_count":{},"fixed_macro_cache_total_state_count":{},"fixed_macro_cache_peak_entries":{},"time_total_us":{},"time_precompute_us":{},"time_a_order_search_us":{},"time_a_normal_candidate_us":{},"time_a_route_bias_us":{},"time_a_total_us":{},"time_b_fixed_macro_45_us":{},"time_b_fixed_order_search_us":{},"time_b_total_us":{},"time_c_macro_greedy_build_us":{},"time_c_transition_matrix_us":{},"time_c_macro_greedy_search_us":{},"time_c_macro_reselect_us":{},"time_c_total_us":{},"time_c_macro_union_build_us":{},"time_c_macro_union_search_us":{},"time_c_macro_union_total_us":{},"time_c_btop6_build_us":{},"time_c_btop6_search_us":{},"time_c_btop6_reselect_us":{},"time_c_btop6_total_us":{},"time_fixed_macro_dijkstra_us":{},"time_fixed_macro_path_reconstruct_us":{},"time_transition_matrix_build_us":{},"time_final_select_us":{}}}"#,
-            score,
-            completed_count,
-            self.input.m,
-            answer_len,
-            self.input.t,
-            expanded,
-            slack,
-            completed,
-            SA_ITERATIONS,
-            LOCAL_SEARCH_MAX_PASSES,
-            route_bias_selection.selected,
-            fixed_macro_selection.selected,
-            fixed_macro_selection.selected_gain,
-            fixed_macro_selection.selected_name.as_str(),
-            fixed_macro_selection.baseline_score,
-            fixed_macro_selection.fixed_macro_score,
-            fixed_macro_selection.baseline_completed,
-            fixed_macro_selection.fixed_macro_completed,
-            fixed_macro_selection.baseline_a,
-            fixed_macro_selection.fixed_macro_a,
-            fixed_macro_selection.baseline_expanded,
-            fixed_macro_selection.fixed_macro_expanded,
-            fixed_macro_selection.baseline_slack,
-            fixed_macro_selection.fixed_macro_slack,
-            route_bias_selection.current_score,
-            route_bias_selection.route_bias_score,
-            route_bias_selection.current_completed,
-            route_bias_selection.route_bias_completed,
-            self.fixed_macro_analysis.candidate_count,
-            fixed_macro_selection.fixed_macro_new_candidate_selected,
-            fixed_macro_selection.fixed_macro_selected_def_len,
-            fixed_macro_selection.fixed_macro_selected_use_count,
-            fixed_order_search.enabled,
-            fixed_order_search.selected,
-            fixed_order_search.score,
-            fixed_order_search.gain,
-            fixed_order_search.eval_macro.as_str(),
-            fixed_order_search.iter,
-            fixed_order_search.improve_count,
-            fixed_order_search.skipped,
-            fixed_order_search.skip_reason.as_str(),
-            fixed_order_search.condition_fixed_score,
-            fixed_order_search.condition_fixed_gain,
-            fixed_order_search.run_count_flag,
-            fixed_order_search.condition_passed,
-            fixed_order_search.gate_version.as_str(),
-            fixed_order_search.swap_try_count,
-            fixed_order_search.insert_try_count,
-            fixed_order_search.swap_improve_count,
-            fixed_order_search.insert_improve_count,
-            fixed_order_search.swap_accept_count,
-            fixed_order_search.insert_accept_count,
-            fixed_order_search.swap_gain,
-            fixed_order_search.insert_gain,
-            fixed_order_search.swap_max_gain,
-            fixed_order_search.insert_max_gain,
-            fixed_order_last_improve_neighbor,
-            fixed_order_search.score,
-            fixed_order_search.completed,
-            fixed_order_search.a,
-            fixed_order_search.expanded,
-            fixed_order_search.slack,
-            macro_greedy.enabled,
-            macro_greedy.candidate_count,
-            macro_greedy.candidate_set_version.as_str(),
-            macro_greedy.selected,
-            macro_greedy.best_macro.as_str(),
-            macro_greedy.score,
-            macro_greedy.gain,
-            macro_greedy.score,
-            macro_greedy.completed,
-            macro_greedy.a,
-            macro_greedy.expanded,
-            macro_greedy.slack,
-            macro_greedy.order_diff_count,
-            macro_greedy.order_same_position_count,
-            macro_greedy.best_macro_use_count,
-            macro_greedy.best_macro_def_len,
-            macro_greedy.expanded,
-            macro_greedy.slack,
-            macro_greedy_search.enabled,
-            macro_greedy_search.version.as_str(),
-            macro_greedy_search.iter,
-            macro_greedy_search.selected,
-            macro_greedy_search.best_macro.as_str(),
-            macro_greedy_search.score,
-            macro_greedy_search.gain,
-            macro_greedy_search.improve_count,
-            macro_greedy_search.score,
-            macro_greedy_search.completed,
-            macro_greedy_search.a,
-            macro_greedy_search.expanded,
-            macro_greedy_search.slack,
-            macro_greedy_search.swap_try_count,
-            macro_greedy_search.insert_try_count,
-            macro_greedy_search.swap_improve_count,
-            macro_greedy_search.insert_improve_count,
-            macro_greedy_search.swap_gain,
-            macro_greedy_search.insert_gain,
-            macro_greedy_search.swap_max_gain,
-            macro_greedy_search.insert_max_gain,
-            macro_greedy_search.improved_macro_count,
-            macro_greedy_search.best_initial_score,
-            macro_greedy_search.best_final_score,
-            macro_greedy_search.best_order_diff_count,
-            macro_greedy_search.best_macro_use_count,
-            macro_reselect.enabled,
-            macro_reselect.source.as_str(),
-            macro_reselect.initial_macro.as_str(),
-            macro_reselect.best_macro.as_str(),
-            macro_reselect.macro_changed,
-            macro_reselect.score,
-            macro_reselect.gain,
-            macro_reselect.selected,
-            macro_reselect.candidate_count,
-            macro_reselect.score,
-            macro_reselect.completed,
-            macro_reselect.a,
-            macro_reselect.expanded,
-            macro_reselect.slack,
-            macro_btop6.enabled,
-            macro_btop6.version.as_str(),
-            macro_btop6.candidate_count,
-            macro_btop6.macros.as_str(),
-            macro_btop6.best_macro.as_str(),
-            macro_btop6.best_b_rank,
-            macro_btop6.best_score,
-            macro_btop6.selected,
-            macro_btop6.score,
-            macro_btop6.completed,
-            macro_btop6.a,
-            macro_btop6.expanded,
-            macro_btop6.slack,
-            macro_btop6.reselect_initial_macro.as_str(),
-            macro_btop6.reselect_best_macro.as_str(),
-            macro_btop6.reselect_gain,
-            macro_btop6.reselect_selected,
-            macro_union.enabled,
-            macro_union.version.as_str(),
-            macro_union.candidate_count,
-            macro_union.b_top6_count,
-            macro_union.fixed6_count,
-            macro_union.overlap_count,
-            macro_union.b_only_count,
-            macro_union.fixed_only_count,
-            macro_union.b_top6_macros.as_str(),
-            macro_union.search_macros.as_str(),
-            macro_union.best_macro.as_str(),
-            macro_union.best_origin.as_str(),
-            macro_union.best_b_rank,
-            macro_union.best_score,
-            macro_union.selected,
-            usize::from(macro_union.best_b_only),
-            usize::from(macro_union.best_fixed_only),
-            usize::from(macro_union.best_both),
-            macro_union.selected_b_only,
-            macro_union.selected_fixed_only,
-            macro_union.selected_both,
-            macro_union.score,
-            macro_union.completed,
-            macro_union.a,
-            macro_union.expanded,
-            macro_union.slack,
-            macro_union.gain_vs_fixed6,
-            macro_union.reselect_best_macro.as_str(),
-            macro_union.reselect_score,
-            ENABLE_FIXED_MACRO_ORDER_DP,
-            FIXED_MACRO_ORDER_DP_VERSION,
-            fixed_macro_order_dp_stats.eval_count,
-            fixed_macro_order_dp_stats.match_count,
-            fixed_macro_order_dp_stats.mismatch_count,
-            fixed_macro_order_dp_stats.fallback_count,
-            fixed_macro_order_dp_stats.transition_query_count,
-            ENABLE_FIXED_MACRO_TRANSITION_MATRIX,
-            FIXED_MACRO_TRANSITION_MATRIX_VERSION,
-            fixed_macro_transition_matrix_stats.build_count,
-            fixed_macro_transition_matrix_stats.reuse_count,
-            fixed_macro_transition_matrix_stats.entry_count,
-            fixed_macro_transition_matrix_stats.lookup_count,
-            fixed_macro_transition_matrix_stats.build_path_query_count,
-            ENABLE_FIXED_MACRO_SWAP_DELTA,
-            FIXED_MACRO_SWAP_DELTA_VERSION,
-            fixed_macro_swap_delta_stats.eval_count,
-            fixed_macro_swap_delta_stats.recomputed_task_count,
-            fixed_macro_swap_delta_stats.full_task_count,
-            fixed_macro_swap_delta_stats.match_count,
-            fixed_macro_swap_delta_stats.mismatch_count,
-            fixed_macro_swap_delta_stats.fallback_count,
-            fixed_macro_swap_delta_stats.accept_count,
-            ENABLE_FIXED_MACRO_INSERT_DELTA,
-            FIXED_MACRO_INSERT_DELTA_VERSION,
-            fixed_macro_insert_delta_stats.eval_count,
-            fixed_macro_insert_delta_stats.recomputed_task_count,
-            fixed_macro_insert_delta_stats.full_task_count,
-            fixed_macro_insert_delta_stats.match_count,
-            fixed_macro_insert_delta_stats.mismatch_count,
-            fixed_macro_insert_delta_stats.fallback_count,
-            fixed_macro_insert_delta_stats.accept_count,
-            ENABLE_FIXED_MACRO_SEGMENT_RELOCATE,
-            FIXED_MACRO_SEGMENT_RELOCATE_VERSION,
-            FIXED_MACRO_SEGMENT_RELOCATE_MIN_LEN,
-            FIXED_MACRO_SEGMENT_RELOCATE_MAX_LEN,
-            fixed_macro_segment_relocate_stats.try_count,
-            fixed_macro_segment_relocate_stats.improve_count,
-            fixed_macro_segment_relocate_stats.accept_count,
-            fixed_macro_segment_relocate_stats.gain,
-            fixed_macro_segment_relocate_stats.max_gain,
-            fixed_macro_segment_relocate_stats.eval_count,
-            fixed_macro_segment_relocate_stats.recomputed_task_count,
-            fixed_macro_segment_relocate_stats.full_task_count,
-            fixed_macro_segment_relocate_stats.match_count,
-            fixed_macro_segment_relocate_stats.mismatch_count,
-            fixed_macro_segment_relocate_stats.fallback_count,
-            fixed_macro_segment_relocate_stats.len_try_count[2],
-            fixed_macro_segment_relocate_stats.len_try_count[3],
-            fixed_macro_segment_relocate_stats.len_try_count[4],
-            fixed_macro_segment_relocate_stats.len_improve_count[2],
-            fixed_macro_segment_relocate_stats.len_improve_count[3],
-            fixed_macro_segment_relocate_stats.len_improve_count[4],
-            fixed_macro_segment_relocate_stats.len_gain[2],
-            fixed_macro_segment_relocate_stats.len_gain[3],
-            fixed_macro_segment_relocate_stats.len_gain[4],
-            ENABLE_FIXED_MACRO_PATH_CACHE,
-            FIXED_MACRO_PATH_CACHE_VERSION,
-            fixed_macro_cache_macro_count,
-            fixed_macro_cache_stats.dijkstra_run_count,
-            fixed_macro_cache_stats.hit_count,
-            fixed_macro_cache_stats.miss_count,
-            fixed_macro_cache_start_state_count,
-            fixed_macro_cache_stats.path_query_count,
-            fixed_macro_cache_stats.reconstructed_path_count,
-            fixed_macro_cache_stats.fallback_count,
-            fixed_macro_cache_total_state_count,
-            fixed_macro_cache_stats.peak_entries,
-            stage_timing.total_us,
-            stage_timing.precompute_us,
-            stage_timing.a_order_search_us,
-            stage_timing.a_normal_candidate_us,
-            stage_timing.a_route_bias_us,
-            time_a_total_us,
-            stage_timing.b_fixed_macro_45_us,
-            stage_timing.b_fixed_order_search_us,
-            time_b_total_us,
-            stage_timing.c_macro_greedy_build_us,
-            stage_timing.c_transition_matrix_us,
-            stage_timing.c_macro_greedy_search_us,
-            stage_timing.c_macro_reselect_us,
-            time_c_total_us,
-            stage_timing.c_macro_union_build_us,
-            stage_timing.c_macro_union_search_us,
-            stage_timing.c_macro_union_total_us,
-            stage_timing.c_btop6_build_us,
-            stage_timing.c_btop6_search_us,
-            stage_timing.c_btop6_reselect_us,
-            stage_timing.c_btop6_total_us,
-            stage_timing.fixed_macro_dijkstra_us,
-            stage_timing.fixed_macro_path_reconstruct_us,
-            stage_timing.transition_matrix_build_us,
-            stage_timing.final_select_us,
-        );
-    }
-
-    fn elapsed_ms(&self) -> u128 {
-        self.start.elapsed().as_millis()
-    }
-}
-
-fn main() {
-    let start = Instant::now();
-    let input = read_input();
-    let mut solver = Solver::new(SOLVER_SEED, start, input);
-
-    solver.solve();
-    solver.ans();
-    solver.result();
-}
+if __name__ == "__main__":
+    args = parse_args()
+    if args.verify_analysis_equivalence:
+        run_verify_analysis_equivalence(args.trial or DAILY_TRIAL)
+    elif args.analyze_fixed_macros:
+        run_fixed_macro_analysis(args.trial or FIXED_MACRO_ANALYSIS_TRIAL)
+    else:
+        run_simulate(args.trial or DAILY_TRIAL)

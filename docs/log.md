@@ -168,7 +168,6 @@ B上位6版ではmacro_reselectの効果はほぼ消失した。
 * 次TODOは「B上位6系列のmacro_reselectを無効化する」とする。
 * macro_reselect削除後の時間余裕を、真の4方向DP、マクロ候補探索、新近傍、SAへ再配分する。
 
-
 ## 2026-06-07 TODO: B評価上位6マクロと現行固定6マクロの和集合をmacro_greedy_search対象として比較する
 
 ### 変更内容
