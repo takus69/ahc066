@@ -1,5 +1,129 @@
 # Log
 
+## 2026-06-06 TODO: 固定マクロ・タスク間の4×4遷移行列を事前構築する
+
+### 変更内容
+
+* fixed_order_searchとmacro_greedy_search用に、固定マクロ単位の遷移行列を遅延構築。
+* マクロ登録後状態から各タスクへの遷移と、タスクiからタスクjへの4×4遷移をフラット配列で保持。
+* 探索中のDP評価をDijkstraキャッシュ参照から配列参照へ変更。
+* 同一固定マクロの行列をfixed_order_searchとmacro_greedy_searchで再利用。
+* DP一致確認、mismatch時フォールバック、最終操作列再構成は維持。
+* 探索反復数、近傍、RNG系列、受理条件は変更なし。
+
+### 遷移行列設定
+
+* `fixed_macro_transition_matrix_enabled = true`
+* version: `lazy_flat_4x4_canonical_v1`
+* 構築単位: 固定マクロ
+* 保持内容:
+
+  * マクロ登録後状態から各タスクへの遷移
+  * タスクiからタスクjへの開始方向4通り・終了方向4通りの遷移
+* 探索中の順序評価:
+
+  * 事前構築済みフラット配列を参照
+* 最終候補:
+
+  * 既存処理で操作列を再構成
+  * 既存evaluate_candidateでsafe確認
+
+### 追加 result JSON
+
+* `fixed_macro_transition_matrix_enabled`
+* `fixed_macro_transition_matrix_version`
+* `fixed_macro_transition_matrix_build_count`
+* `fixed_macro_transition_matrix_reuse_count`
+* `fixed_macro_transition_matrix_entry_count`
+* `fixed_macro_transition_matrix_lookup_count`
+* `fixed_macro_transition_matrix_build_path_query_count`
+
+### 確認結果
+
+* ビルド: OK
+* quick: OK
+* daily 150ケース完走: OK
+* daily合計: 36,187
+* 50ケース換算: 12,062.33
+* 平均: 241.25
+* 中央値: 209.5
+* 最大: 765
+* 最小: 60
+* completed: 150/150
+* `V == M`: 150/150
+* `A <= T`: 150/150
+* `expanded <= T`: 150/150
+* 最小slack: 61
+* score完全一致: 150/150
+* 出力操作列完全一致: 別途outファイル比較結果を記載
+* DP mismatch: 0
+* DP fallback: 0
+* time平均: 1.6096s
+* time最大: 4.4188s
+* time 95%ile: 3.0395s
+
+### 遷移行列集計
+
+* 行列build数: 951
+* 行列reuse数: 41
+* 行列entry数: 4,921,292
+* 行列lookup数: 1,375,332
+* 行列構築path query: 1,292,335
+* 1 seedあたりbuild数 平均: 6.34
+* 1 buildあたりentry数 平均: 5,175.91
+* 1 DP評価あたりlookup数: 66.02
+
+### DP集計
+
+* DP評価回数: 20,832
+* DP検証match数: 2,118
+* DP mismatch数: 0
+* DP fallback数: 0
+* DP transition query数: 1,292,335
+
+### キャッシュ比較
+
+| 指標                 |    行列化前DP |      行列化後 |       差分 |
+| ------------------ | --------: | --------: | -------: |
+| path query         | 1,487,184 | 2,091,853 | +604,669 |
+| cache hit          | 1,193,460 | 1,729,771 | +536,311 |
+| cache miss         |   293,724 |   362,082 |  +68,358 |
+| Dijkstra実行数        |   293,724 |   362,082 |  +68,358 |
+| reconstructed path |   799,518 |   799,518 |        0 |
+| cache hit率         |    80.25% |    82.69% |  +2.44pt |
+| fallback           |         0 |         0 |        0 |
+
+### 実行時間比較
+
+| 指標          |    行列化前DP |      行列化後 |    改善率 |
+| ----------- | --------: | --------: | -----: |
+| daily合計     |    36,187 |    36,187 |   完全一致 |
+| 50ケース換算     | 12,062.33 | 12,062.33 |   完全一致 |
+| time平均      |   1.7185s |   1.6096s | 6.3%改善 |
+| time最大      |   4.2811s |   4.4188s | 3.2%悪化 |
+| time 95%ile |   2.9714s |   3.0395s | 2.3%悪化 |
+
+参考として、向き4状態DP導入前のtime平均1.6675sに対しても、行列化後は約3.5%改善した。
+
+### 考察
+
+* score、探索結果、候補値は変更前と完全一致した。
+* DP mismatchとfallbackはいずれも0で、遷移行列化後も現行評価を維持できた。
+* 探索中のDijkstraキャッシュ参照をフラット配列参照へ置き換えたことで、平均時間は1.7185sから1.6096sへ約6.3%改善した。
+* 向き4状態DP導入前の1.6675sも下回り、評価分離と高速化を両立できた。
+* 一方、行列構築時にタスク間遷移をまとめて計算するため、path queryは604,669、Dijkstra実行数は68,358増加した。
+* 追加Dijkstraを含めても平均時間は改善しており、探索中の反復キャッシュ参照が大きなオーバーヘッドだったことが分かる。
+* 最大時間と95%ileは小幅に悪化しており、タスク数が多いseedでは行列の全構築コストが重い可能性がある。
+* 現在の遷移行列は、swap / insert差分評価へ進むための基盤として有効。
+* 次は初回をswapに限定して差分評価を導入し、完全一致と高速化を確認してからinsertへ拡張する。
+
+### 次の判断
+
+* 今回の遷移行列化は採用する。
+* 次TODOは「固定マクロ順序DPにswap差分評価を導入する」とする。
+* swap差分評価で完全一致を確認後、insert差分評価へ進む。
+* 遷移行列のentry単位遅延構築や使用ペア限定構築は、最大時間・95%ile改善の将来TODO候補として残す。
+
 ## 2026-06-06 TODO: 固定マクロ順序評価を向き4状態DPへ分離する
 
 ### 変更内容
