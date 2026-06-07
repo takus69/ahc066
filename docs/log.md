@@ -1,5 +1,143 @@
 # Log
 
+## 2026-06-XX TODO: 実行時間を無視した動的固定マクロ探索を追加する
+
+### 変更内容
+
+* 各seedで固定マクロ文字列をB評価目的関数により多点開始山登り。
+* マクロ長2〜16、使用文字F/R/L、回転数0〜1個に限定。
+* Nに応じた短・中・長F-runと現行45候補を初期候補に使用。
+* F-run伸縮、末尾F-run伸縮、回転挿入・削除・R/L置換・回転位置移動を近傍として使用。
+* 厳密score改善時だけ受理し、同点・悪化は不受理。
+* 探索中のsafe unique候補をglobal archiveへ保持し、B score上位6を動的top6として選択。
+* 現行baseline、動的top6のみ、固定top6＋動的top6和集合の3系列を比較。
+* 動的top6と和集合について、現在と同じmacro_greedy・30,000反復探索・真DP候補を実行。
+* 専用実験モードだけで動作し、通常提出モードは変更しない。
+* simulator.pyは変更なし。
+
+### 設定
+
+* macro length: `2..=16`
+* rotation limit: `0..=1`
+* iteration per restart: `500`
+* archive limit: `200`
+* dynamic RNG seed: `0xD1A6066`
+
+### 通常実行確認
+
+* baseline daily: `34,394`
+* 50ケース換算: `11,464.67`
+* mean: `229.29`
+* median: `200.0`
+* min / max: `58 / 724`
+* completed: `150/150`
+* `V == M`: `150/150`
+* `A <= T`: `150/150`
+* `expanded <= T`: `150/150`
+* min slack: `42`
+* 通常scoreはbaselineと一致。
+* 通常提出モードへの副作用は確認されなかった。
+
+### seed 0
+
+#### 動的探索
+
+* initial candidate: `64`
+* restart: `64`
+* trial: `32,000`
+* unique evaluated: `114`
+* safe / unsafe: `114 / 0`
+* accepted: `177`
+* archive size: `114`
+* fixed45 overlap: `1/6`
+* fixed B-top6 overlap: `1/6`
+* B動的探索時間: `1,003,423us`
+* B評価時間: `995,944us`
+* B Dijkstra時間: `985,672us`
+
+#### 動的top6
+
+| B順位 | macro         | prefix F | suffix F | B score |
+| --: | ------------- | -------: | -------: | ------: |
+|   1 | `FFFFRFFF`    |        4 |        3 |     328 |
+|   2 | `FFFFRFFFFF`  |        4 |        5 |     333 |
+|   3 | `FFFFRFFFF`   |        4 |        4 |     333 |
+|   4 | `FFFFFFRFFF`  |        6 |        3 |     336 |
+|   5 | `FFFFFRFFF`   |        5 |        3 |     337 |
+|   6 | `FFFFFFFFFRF` |        9 |        1 |     338 |
+
+#### C比較
+
+* baseline: `298`
+* dynamic-only: `296`
+* dynamic-only gain: `2`
+* union: `298`
+* dynamic-only best macro: `FFFFFRFFF`
+* dynamic-only best B rank: `5`
+* union best source: fixed
+* dynamic-only C時間: `298,537us`
+* union C時間: `556,710us`
+
+### seed 1
+
+#### 動的探索
+
+* initial candidate: `61`
+* restart: `61`
+* trial: `30,500`
+* unique evaluated: `119`
+* safe / unsafe: `119 / 0`
+* accepted: `164`
+* archive size: `119`
+* fixed45 overlap: `5/6`
+* fixed B-top6 overlap: `5/6`
+* B動的探索時間: `287,477us`
+* B評価時間: `280,666us`
+* B Dijkstra時間: `277,059us`
+
+#### 動的top6
+
+| B順位 | macro         | prefix F | suffix F | B score |
+| --: | ------------- | -------: | -------: | ------: |
+|   1 | `FFFFFFFFLFF` |        8 |        2 |     159 |
+|   2 | `FFFFFFFLFFF` |        7 |        3 |     160 |
+|   3 | `FFFFFFFFLF`  |        8 |        1 |     160 |
+|   4 | `FFFFFFLFF`   |        6 |        2 |     162 |
+|   5 | `FFFFFFFLF`   |        7 |        1 |     162 |
+|   6 | `FFFFFFFLFF`  |        7 |        2 |     162 |
+
+#### C比較
+
+* baseline: `150`
+* dynamic-only: `150`
+* union: `150`
+* dynamic-only best macro: `FFFFFFFFLFF`
+* union best source: duplicate
+* dynamic-only C時間: `118,531us`
+* union C時間: `130,101us`
+
+### 考察
+
+* seed 0では動的top6のみでbaselineを2改善し、動的探索の有効性を確認した。
+* seed 1では動的top6の5/6が現行B上位6と重複し、最終scoreも同値だった。
+* seed 0の動的top6では末尾F-run 3〜5の候補が5/6を占め、末尾F-run 3以上の探索価値が確認された。
+* seed 1でも末尾F-run 3の`FFFFFFFLFFF`がB順位2位となった。
+* B順位1位ではなく5位の動的候補がC探索後bestとなり、B上位6を残す意義が確認された。
+* 一方、3万回超のtrialに対してunique評価は114〜119候補だけであり、重複試行が非常に多い。
+* 回転0〜1個・長さ2〜16の探索空間は小さいため、多点山登りより全列挙の方が適切。
+* union系列がdynamic-onlyの改善を保持しなかったため、候補数・順序変更によるC探索RNG系列の変化が比較を汚している可能性が高い。
+* unionはfixed系列とdynamic系列を独立評価し、既評価候補結果を統合してbestを選ぶ方式へ変更すべき。
+* `union_best_macro`のJSON文字列に閉じ引用符欠落があり、ログ形式の修正が必要。
+
+### 判断
+
+* 動的マクロ探索の方向性は継続する。
+* 現行の多点山登り方式のままdailyへ進めない。
+* 次は回転0〜1個・長さ2〜16の候補を全列挙し、各候補を一度だけB評価する。
+* fixed-onlyとdynamic-onlyのC探索を独立させ、unionは既評価候補結果の統合で公平に比較する。
+* まずseed 0・1と追加少数seedで確認し、有望ならdaily 150へ進む。
+* simulator.py・10,000 seed分析は変更しない。
+
 ## 2026-06-XX TODO: 真の向き4状態DPの経路復元を追加しC探索後bestへ適用する
 
 ### 変更内容
