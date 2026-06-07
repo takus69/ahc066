@@ -100,7 +100,7 @@ const FIXED_MACRO_CANDIDATES: &[(&str, &[char], bool)] = &[
     ("FFF", &['F', 'F', 'F'], false),
     ("FFFF", &['F', 'F', 'F', 'F'], false),
     ("FFFFFF", &['F', 'F', 'F', 'F', 'F', 'F'], false),
-    ("FFFFFFFF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F'], false),
+    ("FFFFFFFFFRFF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F', 'F'], false),
     ("FFFR", &['F', 'F', 'F', 'R'], false),
     ("FFFFR", &['F', 'F', 'F', 'F', 'R'], false),
     ("FFFFRF", &['F', 'F', 'F', 'F', 'R', 'F'], false),
@@ -133,8 +133,8 @@ const FIXED_MACRO_CANDIDATES: &[(&str, &[char], bool)] = &[
     ("FFFLF", &['F', 'F', 'F', 'L', 'F'], true),
 
     // Newly added long turn candidates, F^kR / F^kL
-    ("FFR", &['F', 'F', 'R'], true),
-    ("FFL", &['F', 'F', 'L'], true),
+    ("FFFFFFFRFF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'R', 'F', 'F'], true),
+    ("FFFFFFFLFF", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'L', 'F', 'F'], true),
     ("FFFFFFFFFFR", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'R'], true),
     ("FFFFFFFFFFL", &['F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'F', 'L'], true),
 
