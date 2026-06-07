@@ -338,6 +338,83 @@ const ROT3_SA_PROMISING_MACROS: &[&str] = &[
     "FFFFRFFFFFFFLL",
 ];
 
+const ROT3_FIXED_C_ANALYSIS_ENV: &str = "AHC066_ROT3_FIXED_C_ANALYSIS";
+const ROT3_FIXED_C_ANALYSIS_VERSION: &str = "rot3_fixed30_c_eval_v1";
+const ROT3_FIXED_C_B_TOP_K: usize = 6;
+const ROT3_FIXED_CANDIDATE_NAMES: &[&str] = &[
+    "FFFFRFFFFFFFFLFL",
+    "FFFRFFFFFFFLFL",
+    "FFFFRFFFFFFFLFL",
+    "FFFFLFFFFFFFRFR",
+    "FFFFLFFFFFFFFRFR",
+    "FFFFFLFFFFFFRFR",
+    "FFFFFFLFFFFFRFR",
+    "FFFFFRFFFFFLFL",
+    "FFFFFRFFFFFFFLFL",
+    "FFFFFFRFFFFFLFFL",
+    "FFFFFFRFFFFFLFL",
+    "FFFFRFFFFFFLFL",
+    "FFFFFFLFFFFFFRFR",
+    "FFFFFFFRFFFFFLFL",
+    "FFFFFFFRFFFFLFL",
+    "FFFFRFFFFFFFRR",
+    "RFFFFFFFLFFFFL",
+    "FRFFFFFFFLFFFL",
+    "FFRFFFFFFFLFFL",
+    "FFFFRFFFFFFFLL",
+    "FFFFRFFFFFFFLFFL",
+    "FFFFFRFFFFFFLFL",
+    "FFFFFFRFFFFFFLFL",
+    "FFFFLFFFFFFRFR",
+    "FFFFFLFFFFFRFR",
+    "FFFFFFLFFFFRFR",
+    "FFFFFFFLFFFFFRFR",
+    "FFFFFFFLFFFFRFR",
+    "FFFRFFFFFFFFLFL",
+    "FFRFFFFFFFFLFL",
+];
+
+fn rot3_fixed_c_analysis_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        std::env::var(ROT3_FIXED_C_ANALYSIS_ENV)
+            .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+            .unwrap_or(false)
+    })
+}
+
+fn rot3_fixed_candidate_entries() -> &'static [(&'static str, &'static [char], bool)] {
+    static ENTRIES: OnceLock<Vec<(&'static str, &'static [char], bool)>> = OnceLock::new();
+    ENTRIES
+        .get_or_init(|| {
+            let mut seen = HashSet::new();
+            let mut entries = Vec::new();
+            for &name in ROT3_FIXED_CANDIDATE_NAMES {
+                if !seen.insert(name) {
+                    continue;
+                }
+                let ops: Vec<char> = name.chars().collect();
+                let leaked_ops: &'static [char] = Box::leak(ops.into_boxed_slice());
+                entries.push((name, leaked_ops, true));
+            }
+            entries
+        })
+        .as_slice()
+}
+
+fn find_macro_ops_by_name(n: usize, target_name: &str) -> Option<&'static [char]> {
+    fixed_macro_candidates_for_n(n)
+        .iter()
+        .find(|&&(name, _, _)| name == target_name)
+        .map(|&(_, ops, _)| ops)
+        .or_else(|| {
+            rot3_fixed_candidate_entries()
+                .iter()
+                .find(|&&(name, _, _)| name == target_name)
+                .map(|&(_, ops, _)| ops)
+        })
+}
+
 fn rot3_macro_analysis_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
@@ -1695,6 +1772,52 @@ struct Rot3MacroSaAnalysisStats {
     cache_miss_add: usize,
 }
 
+#[derive(Clone, Debug, Default)]
+struct Rot3FixedCAnalysisStats {
+    enabled: bool,
+    fixed_candidate_count: usize,
+    existing_overlap_count: usize,
+    total_candidate_count: usize,
+    b_topk: usize,
+    baseline_score: usize,
+    expanded_score: usize,
+    union_score: usize,
+    gain: isize,
+    expanded_diff: isize,
+    selected: bool,
+    expanded_selected: bool,
+    btop6_rot3_count: usize,
+    btop6_existing_count: usize,
+    btop6_rot3_best_rank: isize,
+    btop6_best_is_rot3: bool,
+    btop6_best_macro: String,
+    btop6_macros: String,
+    c_candidate_count: usize,
+    c_best_is_rot3: bool,
+    c_best_macro: String,
+    c_best_b_rank: isize,
+    c_score_before_true_dp: usize,
+    true_dp_score: usize,
+    true_dp_gain: isize,
+    true_dp_selected: bool,
+    mismatch: usize,
+    fallback: usize,
+    parent_failure: usize,
+    unreachable: usize,
+    completed_failure: usize,
+    safe_failure: usize,
+    total_us: u64,
+    b_eval_us: u64,
+    c_build_us: u64,
+    c_search_us: u64,
+    true_dp_us: u64,
+    dijkstra_run_add: usize,
+    cache_hit_add: usize,
+    cache_miss_add: usize,
+    transition_build_add: usize,
+    transition_reuse_add: usize,
+}
+
 
 #[derive(Clone, Debug, Default)]
 struct WallFeatureStats {
@@ -1893,6 +2016,7 @@ struct Solver {
     true_dp_top6_analysis_stats: TrueDpTop6AnalysisStats,
     rot3_macro_analysis_stats: Rot3MacroAnalysisStats,
     rot3_macro_sa_analysis_stats: Rot3MacroSaAnalysisStats,
+    rot3_fixed_c_analysis_stats: Rot3FixedCAnalysisStats,
     true_dp_best_insertion_source: Option<MacroGreedySearchResult>,
     dynamic_macro_analysis_order: Option<Vec<usize>>,
     dynamic_macro_search_stats: DynamicMacroSearchStats,
@@ -1964,6 +2088,7 @@ impl Solver {
             true_dp_top6_analysis_stats: TrueDpTop6AnalysisStats::default(),
             rot3_macro_analysis_stats: Rot3MacroAnalysisStats::default(),
             rot3_macro_sa_analysis_stats: Rot3MacroSaAnalysisStats::default(),
+            rot3_fixed_c_analysis_stats: Rot3FixedCAnalysisStats::default(),
             true_dp_best_insertion_source: None,
             dynamic_macro_analysis_order: None,
             dynamic_macro_search_stats: DynamicMacroSearchStats::default(),
@@ -2250,6 +2375,8 @@ impl Solver {
 
         self.analyze_rot3_macro_candidates(&order, &graph);
         self.analyze_rot3_macro_sa_candidates(&order, &graph);
+        let rot3_fixed_baseline_score = self.evaluate_candidate(&self.answer).score;
+        self.analyze_rot3_fixed_c_candidates(&order, &graph, rot3_fixed_baseline_score);
 
         if ENABLE_STAGE_TIMING_LOG {
             self.stage_timing_stats.borrow_mut().total_us = solve_start.elapsed().as_micros() as u64;
@@ -4048,6 +4175,273 @@ impl Solver {
         self.random_rot3_macro_state(rng)
     }
 
+
+    fn analyze_rot3_fixed_c_candidates(
+        &mut self,
+        order: &[usize],
+        graph: &[Vec<usize>],
+        baseline_score: usize,
+    ) {
+        let enabled = rot3_fixed_c_analysis_enabled();
+        self.rot3_fixed_c_analysis_stats = Rot3FixedCAnalysisStats {
+            enabled,
+            b_topk: ROT3_FIXED_C_B_TOP_K,
+            baseline_score,
+            expanded_score: baseline_score,
+            union_score: baseline_score,
+            ..Rot3FixedCAnalysisStats::default()
+        };
+        if !enabled {
+            return;
+        }
+
+        let total_start = Instant::now();
+        let cache_before = self.fixed_macro_cache_stats.borrow().clone();
+        let transition_before = self.fixed_macro_transition_matrix_stats.borrow().clone();
+
+        let fixed_entries = fixed_macro_candidates_for_n(self.input.n);
+        let existing_names: HashSet<&'static str> =
+            fixed_entries.iter().map(|(name, _, _)| *name).collect();
+
+        let mut rot3_entries: Vec<(&'static str, &'static [char], bool)> = Vec::new();
+        let mut existing_overlap_count = 0usize;
+        let mut seen_rot3 = HashSet::new();
+        for &(name, ops, is_new) in rot3_fixed_candidate_entries() {
+            if !seen_rot3.insert(name) {
+                continue;
+            }
+            if existing_names.contains(name) {
+                existing_overlap_count += 1;
+                continue;
+            }
+            rot3_entries.push((name, ops, is_new));
+        }
+
+        let mut combined: Vec<(&'static str, &'static [char], bool)> =
+            Vec::with_capacity(fixed_entries.len() + rot3_entries.len());
+        combined.extend_from_slice(fixed_entries);
+        combined.extend(rot3_entries.iter().copied());
+
+        let b_eval_start = Instant::now();
+        let mut b_records: Vec<(usize, usize, &'static str, &'static [char], bool, CandidateEvaluation)> =
+            Vec::new();
+        for (index, &(name, macro_ops, _)) in combined.iter().enumerate() {
+            let candidate = self.build_fixed_macro_candidate(order, macro_ops, graph);
+            let eval = self.evaluate_candidate(&candidate);
+            if eval.safe {
+                let is_rot3 = index >= fixed_entries.len();
+                b_records.push((eval.score, index, name, macro_ops, is_rot3, eval));
+            }
+        }
+        b_records.sort_by_key(|&(score, index, _, _, _, _)| (score, index));
+        let b_eval_us = b_eval_start.elapsed().as_micros() as u64;
+
+        let b_top6: Vec<(usize, &'static str, &'static [char], bool, CandidateEvaluation)> =
+            b_records
+                .iter()
+                .take(ROT3_FIXED_C_B_TOP_K)
+                .map(|&(_, index, name, ops, is_rot3, eval)| (index, name, ops, is_rot3, eval))
+                .collect();
+
+        let btop6_macros = b_top6
+            .iter()
+            .map(|(_, name, _, _, _)| *name)
+            .collect::<Vec<_>>()
+            .join("|");
+        let btop6_rot3_count = b_top6.iter().filter(|(_, _, _, is_rot3, _)| *is_rot3).count();
+        let btop6_rot3_best_rank = b_top6
+            .iter()
+            .position(|(_, _, _, is_rot3, _)| *is_rot3)
+            .map(|rank| rank as isize + 1)
+            .unwrap_or(-1);
+        let btop6_best_is_rot3 = b_top6.first().map_or(false, |(_, _, _, is_rot3, _)| *is_rot3);
+        let btop6_best_macro = b_top6
+            .first()
+            .map(|(_, name, _, _, _)| (*name).to_string())
+            .unwrap_or_default();
+
+        let normal_macro_greedy_stats = self.macro_greedy_stats.clone();
+        let normal_macro_greedy_search_stats = self.macro_greedy_search_stats.clone();
+
+        let c_build_start = Instant::now();
+        let mut seeds = Vec::with_capacity(b_top6.len());
+        let mut best_greedy_eval: Option<CandidateEvaluation> = None;
+        let mut best_greedy_candidate: Option<Vec<char>> = None;
+        for &(_, name, macro_ops, _, _) in &b_top6 {
+            let greedy_order = self.build_macro_greedy_order(macro_ops, graph);
+            let candidate = self.build_fixed_macro_candidate(&greedy_order, macro_ops, graph);
+            let eval = self.evaluate_candidate(&candidate);
+            if !eval.safe {
+                continue;
+            }
+            seeds.push(MacroGreedySeed {
+                name,
+                macro_ops,
+                order: greedy_order,
+                candidate: candidate.clone(),
+                eval,
+            });
+            if best_greedy_eval.as_ref().map_or(true, |current| eval.score < current.score) {
+                best_greedy_eval = Some(eval);
+                best_greedy_candidate = Some(candidate);
+            }
+        }
+        let _ = best_greedy_candidate;
+        let c_build_us = c_build_start.elapsed().as_micros() as u64;
+
+        let c_search_start = Instant::now();
+        let (search_best, search_results) = self.analyze_macro_greedy_search(&seeds, graph);
+        let c_search_us = c_search_start.elapsed().as_micros() as u64;
+
+        self.macro_greedy_stats = normal_macro_greedy_stats;
+        self.macro_greedy_search_stats = normal_macro_greedy_search_stats;
+
+        let c_best_score_before_true_dp = search_best
+            .as_ref()
+            .map(|source| self.evaluate_candidate(&source.candidate).score)
+            .or(best_greedy_eval.map(|eval| eval.score))
+            .unwrap_or(self.input.t * self.input.m);
+        let mut expanded_score = c_best_score_before_true_dp;
+        let mut c_best_macro = search_best
+            .as_ref()
+            .map(|source| source.macro_name.to_string())
+            .unwrap_or_default();
+        let mut c_best_b_rank = search_best
+            .as_ref()
+            .and_then(|source| b_top6.iter().position(|(_, name, _, _, _)| *name == source.macro_name))
+            .map(|rank| rank as isize + 1)
+            .unwrap_or(-1);
+        let c_best_is_rot3 = search_best
+            .as_ref()
+            .and_then(|source| b_top6.iter().find(|(_, name, _, _, _)| *name == source.macro_name))
+            .map(|(_, _, _, is_rot3, _)| *is_rot3)
+            .unwrap_or(false);
+
+        let true_dp_start = Instant::now();
+        let mut true_dp_score = c_best_score_before_true_dp;
+        let mut true_dp_selected = false;
+        let mut true_dp_best_macro = c_best_macro.clone();
+        let mut true_dp_best_b_rank = c_best_b_rank;
+
+        let mut mismatch = 0usize;
+        let mut fallback = 0usize;
+        let mut parent_failure = 0usize;
+        let mut unreachable = 0usize;
+        let mut completed_failure = 0usize;
+        let mut safe_failure = 0usize;
+
+        for source in &search_results {
+            let source_score = self.evaluate_candidate(&source.candidate).score;
+            let (_candidate, stats) =
+                self.evaluate_true_order_dp_source(Some(source), graph, source_score);
+            mismatch += usize::from(stats.mismatch);
+            fallback += usize::from(stats.fallback);
+            parent_failure += usize::from(stats.parent_restore_failed);
+            unreachable += usize::from(stats.unreachable);
+            completed_failure += usize::from(!stats.completed);
+            safe_failure += usize::from(!stats.safe);
+
+            if stats.safe && !stats.mismatch && stats.score < true_dp_score {
+                true_dp_score = stats.score;
+                true_dp_selected = true;
+                true_dp_best_macro = source.macro_name.to_string();
+                true_dp_best_b_rank = b_top6
+                    .iter()
+                    .position(|(_, name, _, _, _)| *name == source.macro_name)
+                    .map(|rank| rank as isize + 1)
+                    .unwrap_or(-1);
+            }
+        }
+        let true_dp_us = true_dp_start.elapsed().as_micros() as u64;
+
+        if true_dp_score < expanded_score {
+            expanded_score = true_dp_score;
+            c_best_macro = true_dp_best_macro;
+            c_best_b_rank = true_dp_best_b_rank;
+        }
+
+        let expanded_selected = expanded_score < baseline_score;
+        let union_score = baseline_score.min(expanded_score);
+        let selected = union_score < baseline_score;
+        let cache_after = self.fixed_macro_cache_stats.borrow().clone();
+        let transition_after = self.fixed_macro_transition_matrix_stats.borrow().clone();
+
+        let c_final_is_rot3 = b_top6
+            .iter()
+            .find(|(_, name, _, _, _)| *name == c_best_macro.as_str())
+            .map(|(_, _, _, is_rot3, _)| *is_rot3)
+            .unwrap_or(c_best_is_rot3);
+
+        self.rot3_fixed_c_analysis_stats = Rot3FixedCAnalysisStats {
+            enabled,
+            fixed_candidate_count: rot3_entries.len(),
+            existing_overlap_count,
+            total_candidate_count: combined.len(),
+            b_topk: ROT3_FIXED_C_B_TOP_K,
+            baseline_score,
+            expanded_score,
+            union_score,
+            gain: baseline_score as isize - union_score as isize,
+            expanded_diff: expanded_score as isize - baseline_score as isize,
+            selected,
+            expanded_selected,
+            btop6_rot3_count,
+            btop6_existing_count: b_top6.len().saturating_sub(btop6_rot3_count),
+            btop6_rot3_best_rank,
+            btop6_best_is_rot3,
+            btop6_best_macro,
+            btop6_macros,
+            c_candidate_count: search_results.len(),
+            c_best_is_rot3: c_final_is_rot3,
+            c_best_macro,
+            c_best_b_rank,
+            c_score_before_true_dp: c_best_score_before_true_dp,
+            true_dp_score,
+            true_dp_gain: c_best_score_before_true_dp as isize - true_dp_score as isize,
+            true_dp_selected,
+            mismatch,
+            fallback,
+            parent_failure,
+            unreachable,
+            completed_failure,
+            safe_failure,
+            total_us: total_start.elapsed().as_micros() as u64,
+            b_eval_us,
+            c_build_us,
+            c_search_us,
+            true_dp_us,
+            dijkstra_run_add: cache_after
+                .dijkstra_run_count
+                .saturating_sub(cache_before.dijkstra_run_count),
+            cache_hit_add: cache_after.hit_count.saturating_sub(cache_before.hit_count),
+            cache_miss_add: cache_after.miss_count.saturating_sub(cache_before.miss_count),
+            transition_build_add: transition_after
+                .build_count
+                .saturating_sub(transition_before.build_count),
+            transition_reuse_add: transition_after
+                .reuse_count
+                .saturating_sub(transition_before.reuse_count),
+        };
+
+        eprintln!(
+            r#"ROT3_FIXED_C_ANALYSIS {{"version":"{}","fixed_candidate_count":{},"existing_overlap_count":{},"total_candidate_count":{},"btop6_macros":"{}","btop6_rot3_count":{},"baseline_score":{},"expanded_score":{},"union_score":{},"gain":{},"c_best_macro":"{}","c_best_is_rot3":{},"true_dp_selected":{},"total_us":{}}}"#,
+            ROT3_FIXED_C_ANALYSIS_VERSION,
+            self.rot3_fixed_c_analysis_stats.fixed_candidate_count,
+            self.rot3_fixed_c_analysis_stats.existing_overlap_count,
+            self.rot3_fixed_c_analysis_stats.total_candidate_count,
+            self.rot3_fixed_c_analysis_stats.btop6_macros.as_str(),
+            self.rot3_fixed_c_analysis_stats.btop6_rot3_count,
+            self.rot3_fixed_c_analysis_stats.baseline_score,
+            self.rot3_fixed_c_analysis_stats.expanded_score,
+            self.rot3_fixed_c_analysis_stats.union_score,
+            self.rot3_fixed_c_analysis_stats.gain,
+            self.rot3_fixed_c_analysis_stats.c_best_macro.as_str(),
+            self.rot3_fixed_c_analysis_stats.c_best_is_rot3,
+            self.rot3_fixed_c_analysis_stats.true_dp_selected,
+            self.rot3_fixed_c_analysis_stats.total_us,
+        );
+    }
+
     fn analyze_rot3_macro_sa_candidates(&mut self, order: &[usize], graph: &[Vec<usize>]) {
         let enabled = rot3_macro_sa_analysis_enabled();
         self.rot3_macro_sa_analysis_stats = Rot3MacroSaAnalysisStats {
@@ -5711,11 +6105,7 @@ impl Solver {
                 return (None, stats);
             }
         };
-        let macro_ops = match fixed_macro_candidates_for_n(self.input.n)
-            .iter()
-            .find(|&&(name, _, _)| name == source.macro_name)
-            .map(|&(_, ops, _)| ops)
-        {
+        let macro_ops = match find_macro_ops_by_name(self.input.n, source.macro_name) {
             Some(ops) => ops,
             None => {
                 stats.fallback = true;
@@ -7015,7 +7405,7 @@ impl Solver {
         let true_dp = &self.true_order_dp_candidate_stats;
 
         eprintln!(
-            r#"{{"solver_version":"{}","optimization_version":"balanced45_rot2_lean_cache_v1","solver_seed":{},"macro_candidate_set_version":"{}","score":{},"V":{},"M":{},"A":{},"T":{},"input_N":{},"input_M":{},"input_T":{},"expanded":{},"slack":{},"completed":{},"macro_btop6_macros":"{}","macro_btop6_best_macro":"{}","macro_btop6_best_b_rank":{},"macro_btop6_best_score":{},"macro_greedy_search_best_macro":"{}","macro_greedy_search_score":{},"true_order_dp_candidate_score":{},"true_order_dp_candidate_gain":{},"true_order_dp_mismatch":{},"true_order_dp_fallback":{},"true_order_dp_parent_restore_failed":{},"true_order_dp_unreachable":{},"true_dp_top6_analysis_enabled":{},"true_dp_top6_candidate_count":{},"true_dp_top6_applied_count":{},"true_dp_top6_built_count":{},"true_dp_top6_safe_count":{},"true_dp_top6_fallback_count":{},"true_dp_top6_unreachable_count":{},"true_dp_top6_parent_failure_count":{},"true_dp_top6_mismatch_count":{},"true_dp_top6_output_mismatch_count":{},"true_dp_top6_expanded_mismatch_count":{},"true_dp_top6_completed_failure_count":{},"true_dp_top6_safe_failure_count":{},"true_dp_top6_baseline_score":{},"true_dp_top6_score":{},"true_dp_top6_gain":{},"true_dp_top6_selected":{},"true_dp_top6_reversal":{},"true_dp_top6_baseline_b_rank":{},"true_dp_top6_selected_b_rank":{},"true_dp_top6_macro_changed":{},"true_dp_top6_transition_time_us":{},"true_dp_top6_dp_time_us":{},"true_dp_top6_reconstruct_time_us":{},"true_dp_top6_validate_time_us":{},"true_dp_top6_total_time_us":{},"true_dp_top6_dijkstra_additional_runs":{},"true_dp_top6_cache_hit_count":{},"true_dp_top6_cache_miss_count":{},"true_dp_top6_transition_build_count":{},"true_dp_top6_transition_reuse_count":{},"true_dp_top6_enabled":{},"true_dp_top6_built":{},"true_dp_top6_safe":{},"true_dp_top6_final_selected":{},"true_dp_top6_final_gain":{},"rot3_macro_enabled":{},"rot3_candidate_count_raw":{},"rot3_candidate_count_unique":{},"rot3_candidate_count_after_filter":{},"rot3_duplicate_count":{},"rot3_existing_overlap_count":{},"rot3_best_macro":"{}","rot3_best_score":{},"rot3_best_rank_against_existing":{},"rot3_top1_macro":"{}","rot3_top2_macro":"{}","rot3_top3_macro":"{}","rot3_top4_macro":"{}","rot3_top5_macro":"{}","rot3_top6_macro":"{}","rot3_best_beats_existing_best":{},"rot3_best_enters_top6":{},"rot3_top6_count":{},"rot3_existing_top6_overlap":{},"rot3_balanced45_best_score":{},"rot3_best_gain_vs_balanced45_best":{},"rot3_top6_min_rank":{},"rot3_best_rotation_pattern":"{}","rot3_best_total_len":{},"rot3_best_f_total":{},"rot3_best_prefix_f":{},"rot3_best_suffix_f":{},"rot3_best_middle_f1":{},"rot3_best_middle_f2":{},"rot3_total_us":{},"rot3_enum_us":{},"rot3_eval_us":{},"rot3_dijkstra_run_add":{},"rot3_cache_hit_add":{},"rot3_cache_miss_add":{},"rot3_sa_enabled":{},"rot3_sa_eval_limit":{},"rot3_sa_restart_count":{},"rot3_sa_iter_per_restart":{},"rot3_sa_archive_limit":{},"rot3_sa_candidate_evaluated":{},"rot3_sa_archive_size":{},"rot3_sa_best_macro":"{}","rot3_sa_best_score":{},"rot3_sa_balanced45_best_score":{},"rot3_sa_best_gain_vs_balanced45_best":{},"rot3_sa_best_rank_against_existing":{},"rot3_sa_best_beats_existing_best":{},"rot3_sa_best_enters_top6":{},"rot3_sa_top6_count":{},"rot3_sa_top1_macro":"{}","rot3_sa_top2_macro":"{}","rot3_sa_top3_macro":"{}","rot3_sa_top4_macro":"{}","rot3_sa_top5_macro":"{}","rot3_sa_top6_macro":"{}","rot3_sa_best_rotation_pattern":"{}","rot3_sa_best_total_len":{},"rot3_sa_best_f_total":{},"rot3_sa_best_prefix_f":{},"rot3_sa_best_middle_f1":{},"rot3_sa_best_middle_f2":{},"rot3_sa_best_suffix_f":{},"rot3_sa_total_us":{},"rot3_sa_eval_us":{},"rot3_sa_dijkstra_run_add":{},"rot3_sa_cache_hit_add":{},"rot3_sa_cache_miss_add":{},"fixed_macro_cache_macro_count":{},"fixed_macro_cache_start_state_count":{},"fixed_macro_cache_dijkstra_run_count":{},"fixed_macro_cache_hit_count":{},"fixed_macro_cache_miss_count":{},"fixed_macro_cache_path_query_count":{},"fixed_macro_cache_reconstructed_path_count":{},"fixed_macro_cache_fallback_count":{},"fixed_macro_transition_matrix_build_count":{},"fixed_macro_transition_matrix_reuse_count":{},"fixed_macro_transition_matrix_entry_count":{},"fixed_macro_transition_matrix_lookup_count":{},"time_total_us":{},"time_precompute_us":{},"time_a_total_us":{},"time_b_total_us":{},"time_b_fixed_macro_45_us":{},"time_b_fixed_order_search_us":{},"time_c_total_us":{},"time_c_macro_greedy_build_us":{},"time_c_transition_matrix_us":{},"time_c_macro_greedy_search_us":{},"time_fixed_macro_dijkstra_us":{},"time_fixed_macro_path_reconstruct_us":{},"time_transition_matrix_build_us":{},"time_final_select_us":{}}}"#,
+            r#"{{"solver_version":"{}","optimization_version":"balanced45_rot2_lean_cache_v1","solver_seed":{},"macro_candidate_set_version":"{}","score":{},"V":{},"M":{},"A":{},"T":{},"input_N":{},"input_M":{},"input_T":{},"expanded":{},"slack":{},"completed":{},"macro_btop6_macros":"{}","macro_btop6_best_macro":"{}","macro_btop6_best_b_rank":{},"macro_btop6_best_score":{},"macro_greedy_search_best_macro":"{}","macro_greedy_search_score":{},"true_order_dp_candidate_score":{},"true_order_dp_candidate_gain":{},"true_order_dp_mismatch":{},"true_order_dp_fallback":{},"true_order_dp_parent_restore_failed":{},"true_order_dp_unreachable":{},"true_dp_top6_analysis_enabled":{},"true_dp_top6_candidate_count":{},"true_dp_top6_applied_count":{},"true_dp_top6_built_count":{},"true_dp_top6_safe_count":{},"true_dp_top6_fallback_count":{},"true_dp_top6_unreachable_count":{},"true_dp_top6_parent_failure_count":{},"true_dp_top6_mismatch_count":{},"true_dp_top6_output_mismatch_count":{},"true_dp_top6_expanded_mismatch_count":{},"true_dp_top6_completed_failure_count":{},"true_dp_top6_safe_failure_count":{},"true_dp_top6_baseline_score":{},"true_dp_top6_score":{},"true_dp_top6_gain":{},"true_dp_top6_selected":{},"true_dp_top6_reversal":{},"true_dp_top6_baseline_b_rank":{},"true_dp_top6_selected_b_rank":{},"true_dp_top6_macro_changed":{},"true_dp_top6_transition_time_us":{},"true_dp_top6_dp_time_us":{},"true_dp_top6_reconstruct_time_us":{},"true_dp_top6_validate_time_us":{},"true_dp_top6_total_time_us":{},"true_dp_top6_dijkstra_additional_runs":{},"true_dp_top6_cache_hit_count":{},"true_dp_top6_cache_miss_count":{},"true_dp_top6_transition_build_count":{},"true_dp_top6_transition_reuse_count":{},"true_dp_top6_enabled":{},"true_dp_top6_built":{},"true_dp_top6_safe":{},"true_dp_top6_final_selected":{},"true_dp_top6_final_gain":{},"rot3_macro_enabled":{},"rot3_candidate_count_raw":{},"rot3_candidate_count_unique":{},"rot3_candidate_count_after_filter":{},"rot3_duplicate_count":{},"rot3_existing_overlap_count":{},"rot3_best_macro":"{}","rot3_best_score":{},"rot3_best_rank_against_existing":{},"rot3_top1_macro":"{}","rot3_top2_macro":"{}","rot3_top3_macro":"{}","rot3_top4_macro":"{}","rot3_top5_macro":"{}","rot3_top6_macro":"{}","rot3_best_beats_existing_best":{},"rot3_best_enters_top6":{},"rot3_top6_count":{},"rot3_existing_top6_overlap":{},"rot3_balanced45_best_score":{},"rot3_best_gain_vs_balanced45_best":{},"rot3_top6_min_rank":{},"rot3_best_rotation_pattern":"{}","rot3_best_total_len":{},"rot3_best_f_total":{},"rot3_best_prefix_f":{},"rot3_best_suffix_f":{},"rot3_best_middle_f1":{},"rot3_best_middle_f2":{},"rot3_total_us":{},"rot3_enum_us":{},"rot3_eval_us":{},"rot3_dijkstra_run_add":{},"rot3_cache_hit_add":{},"rot3_cache_miss_add":{},"rot3_sa_enabled":{},"rot3_sa_eval_limit":{},"rot3_sa_restart_count":{},"rot3_sa_iter_per_restart":{},"rot3_sa_archive_limit":{},"rot3_sa_candidate_evaluated":{},"rot3_sa_archive_size":{},"rot3_sa_best_macro":"{}","rot3_sa_best_score":{},"rot3_sa_balanced45_best_score":{},"rot3_sa_best_gain_vs_balanced45_best":{},"rot3_sa_best_rank_against_existing":{},"rot3_sa_best_beats_existing_best":{},"rot3_sa_best_enters_top6":{},"rot3_sa_top6_count":{},"rot3_sa_top1_macro":"{}","rot3_sa_top2_macro":"{}","rot3_sa_top3_macro":"{}","rot3_sa_top4_macro":"{}","rot3_sa_top5_macro":"{}","rot3_sa_top6_macro":"{}","rot3_sa_best_rotation_pattern":"{}","rot3_sa_best_total_len":{},"rot3_sa_best_f_total":{},"rot3_sa_best_prefix_f":{},"rot3_sa_best_middle_f1":{},"rot3_sa_best_middle_f2":{},"rot3_sa_best_suffix_f":{},"rot3_sa_total_us":{},"rot3_sa_eval_us":{},"rot3_sa_dijkstra_run_add":{},"rot3_sa_cache_hit_add":{},"rot3_sa_cache_miss_add":{},"rot3_fixed_c_enabled":{},"rot3_fixed_candidate_count":{},"rot3_fixed_existing_overlap_count":{},"rot3_fixed_total_candidate_count":{},"rot3_fixed_b_topk":{},"rot3_fixed_baseline_score":{},"rot3_fixed_expanded_score":{},"rot3_fixed_union_score":{},"rot3_fixed_gain":{},"rot3_fixed_expanded_diff":{},"rot3_fixed_selected":{},"rot3_fixed_expanded_selected":{},"rot3_fixed_btop6_rot3_count":{},"rot3_fixed_btop6_existing_count":{},"rot3_fixed_btop6_rot3_best_rank":{},"rot3_fixed_btop6_best_is_rot3":{},"rot3_fixed_btop6_best_macro":"{}","rot3_fixed_btop6_macros":"{}","rot3_fixed_c_candidate_count":{},"rot3_fixed_c_best_is_rot3":{},"rot3_fixed_c_best_macro":"{}","rot3_fixed_c_best_b_rank":{},"rot3_fixed_c_score_before_true_dp":{},"rot3_fixed_true_dp_score":{},"rot3_fixed_true_dp_gain":{},"rot3_fixed_true_dp_selected":{},"rot3_fixed_mismatch":{},"rot3_fixed_fallback":{},"rot3_fixed_parent_failure":{},"rot3_fixed_unreachable":{},"rot3_fixed_completed_failure":{},"rot3_fixed_safe_failure":{},"rot3_fixed_total_us":{},"rot3_fixed_b_eval_us":{},"rot3_fixed_c_build_us":{},"rot3_fixed_c_search_us":{},"rot3_fixed_true_dp_us":{},"rot3_fixed_dijkstra_run_add":{},"rot3_fixed_cache_hit_add":{},"rot3_fixed_cache_miss_add":{},"rot3_fixed_transition_build_add":{},"rot3_fixed_transition_reuse_add":{},"fixed_macro_cache_macro_count":{},"fixed_macro_cache_start_state_count":{},"fixed_macro_cache_dijkstra_run_count":{},"fixed_macro_cache_hit_count":{},"fixed_macro_cache_miss_count":{},"fixed_macro_cache_path_query_count":{},"fixed_macro_cache_reconstructed_path_count":{},"fixed_macro_cache_fallback_count":{},"fixed_macro_transition_matrix_build_count":{},"fixed_macro_transition_matrix_reuse_count":{},"fixed_macro_transition_matrix_entry_count":{},"fixed_macro_transition_matrix_lookup_count":{},"time_total_us":{},"time_precompute_us":{},"time_a_total_us":{},"time_b_total_us":{},"time_b_fixed_macro_45_us":{},"time_b_fixed_order_search_us":{},"time_c_total_us":{},"time_c_macro_greedy_build_us":{},"time_c_transition_matrix_us":{},"time_c_macro_greedy_search_us":{},"time_fixed_macro_dijkstra_us":{},"time_fixed_macro_path_reconstruct_us":{},"time_transition_matrix_build_us":{},"time_final_select_us":{}}}"#,
             SOLVER_VERSION,
             SOLVER_SEED,
             MACRO_CANDIDATE_SET_VERSION,
@@ -7146,6 +7536,48 @@ impl Solver {
             self.rot3_macro_sa_analysis_stats.dijkstra_run_add,
             self.rot3_macro_sa_analysis_stats.cache_hit_add,
             self.rot3_macro_sa_analysis_stats.cache_miss_add,
+            self.rot3_fixed_c_analysis_stats.enabled,
+            self.rot3_fixed_c_analysis_stats.fixed_candidate_count,
+            self.rot3_fixed_c_analysis_stats.existing_overlap_count,
+            self.rot3_fixed_c_analysis_stats.total_candidate_count,
+            self.rot3_fixed_c_analysis_stats.b_topk,
+            self.rot3_fixed_c_analysis_stats.baseline_score,
+            self.rot3_fixed_c_analysis_stats.expanded_score,
+            self.rot3_fixed_c_analysis_stats.union_score,
+            self.rot3_fixed_c_analysis_stats.gain,
+            self.rot3_fixed_c_analysis_stats.expanded_diff,
+            self.rot3_fixed_c_analysis_stats.selected,
+            self.rot3_fixed_c_analysis_stats.expanded_selected,
+            self.rot3_fixed_c_analysis_stats.btop6_rot3_count,
+            self.rot3_fixed_c_analysis_stats.btop6_existing_count,
+            self.rot3_fixed_c_analysis_stats.btop6_rot3_best_rank,
+            self.rot3_fixed_c_analysis_stats.btop6_best_is_rot3,
+            self.rot3_fixed_c_analysis_stats.btop6_best_macro.as_str(),
+            self.rot3_fixed_c_analysis_stats.btop6_macros.as_str(),
+            self.rot3_fixed_c_analysis_stats.c_candidate_count,
+            self.rot3_fixed_c_analysis_stats.c_best_is_rot3,
+            self.rot3_fixed_c_analysis_stats.c_best_macro.as_str(),
+            self.rot3_fixed_c_analysis_stats.c_best_b_rank,
+            self.rot3_fixed_c_analysis_stats.c_score_before_true_dp,
+            self.rot3_fixed_c_analysis_stats.true_dp_score,
+            self.rot3_fixed_c_analysis_stats.true_dp_gain,
+            self.rot3_fixed_c_analysis_stats.true_dp_selected,
+            self.rot3_fixed_c_analysis_stats.mismatch,
+            self.rot3_fixed_c_analysis_stats.fallback,
+            self.rot3_fixed_c_analysis_stats.parent_failure,
+            self.rot3_fixed_c_analysis_stats.unreachable,
+            self.rot3_fixed_c_analysis_stats.completed_failure,
+            self.rot3_fixed_c_analysis_stats.safe_failure,
+            self.rot3_fixed_c_analysis_stats.total_us,
+            self.rot3_fixed_c_analysis_stats.b_eval_us,
+            self.rot3_fixed_c_analysis_stats.c_build_us,
+            self.rot3_fixed_c_analysis_stats.c_search_us,
+            self.rot3_fixed_c_analysis_stats.true_dp_us,
+            self.rot3_fixed_c_analysis_stats.dijkstra_run_add,
+            self.rot3_fixed_c_analysis_stats.cache_hit_add,
+            self.rot3_fixed_c_analysis_stats.cache_miss_add,
+            self.rot3_fixed_c_analysis_stats.transition_build_add,
+            self.rot3_fixed_c_analysis_stats.transition_reuse_add,
             cache.len(),
             cache_start_state_count,
             cache_stats.dijkstra_run_count,
