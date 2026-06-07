@@ -1,5 +1,129 @@
 # Log
 
+## 2026-06-XX TODO: 動的固定マクロ探索を全列挙化しresult.csvへ統合する
+
+### 変更内容
+
+* 回転0〜1個・長さ2〜16の固定マクロ候補285件を全列挙。
+* 多点開始山登り・近傍探索・restart・archive履歴を削除。
+* 全候補をB順序へ1回ずつ評価し、safe候補のB上位6をdynamic top6として選択。
+* dynamic top6各マクロのC探索を、マクロ文字列由来の独立固定seedで個別評価。
+* fixed-onlyは通常baseline結果をそのまま利用。
+* unionはfixed-only baselineとdynamic-onlyの既評価候補をmergeして算出し、再探索しない。
+* `union <= fixed-only`、`union <= dynamic-only`をassert。
+* 動的分析項目を通常result JSONへ追加し、result.csvで全seedを確認可能にした。
+* daily 150をtrain 0..99、validation 100..149に分けて集計。
+* 動的探索専用stderrログと不要な山登りコードを削除。
+* simulator.pyへ動的系列の最小集計を追加。
+
+### 設定
+
+* macro length: `2..=16`
+* rotation count: `0..=1`
+* exhaustive candidate count: `285`
+* dynamic version: `dynamic_macro_exhaustive_v1_len2_16_rot0_1`
+* train: `0..99`
+* validation: `100..149`
+
+### 通常実行確認
+
+* baseline daily: `34,394`
+* 50ケース換算: `11,464.67`
+* 通常score一致: 確認
+* 通常提出モードへの副作用: なし
+
+### 全列挙統計
+
+* candidate count: `285`
+* 候補評価総数: `42,750`
+* safe総数: `42,557`
+* unsafe総数: `193`
+* safe count平均: `283.71`
+* unsafe count平均: `1.29`
+* 全候補safe seed: `142/150`
+* fixed45 overlap平均: `1.63/6`
+* fixed B-top6 overlap平均: `1.63/6`
+* suffix F-run 3以上top6数: `593/900`
+* suffix F-run 3以上を含むseed数: `141/150`
+* suffix F-run 3以上平均: `3.95/6`
+* suffix最大平均: `5.49`
+* suffix最大値: `11`
+* enum時間平均: `121us`
+* B評価時間平均: `3,718,240us`
+* B Dijkstra時間平均: `3,685,412us`
+
+### dynamic-only
+
+* daily合計: `33,566`
+* baselineとの差: `-828`
+* 改善 / 同値 / 悪化seed: `105 / 27 / 18`
+* 最大改善 / 最大悪化: `71 / 6`
+* train合計: `22,223`
+* train gain: `545`
+* validation合計: `11,343`
+* validation gain: `283`
+* dynamic bestが現行45外のseed数: `107`
+* C構築時間平均: `116,102us`
+* C探索時間平均: `332,115us`
+* C真DP時間平均: `3,723us`
+
+### union
+
+* daily合計: `33,518`
+* baselineとの差: `-876`
+* 改善 / 同値 / 悪化seed: `105 / 45 / 0`
+* 最大改善 / 最大悪化: `71 / 0`
+* train合計: `22,186`
+* train gain: `582`
+* validation合計: `11,332`
+* validation gain: `294`
+* union invariant違反: `0`
+* dynamic由来best数: `90`
+* fixed由来best数: `27`
+* duplicate由来best数: `33`
+* union候補数平均: `6.99`
+* merge時間平均: `13us`
+
+### N帯別傾向
+
+* N=10〜12:
+
+  * suffix F-run 3以上平均: 約`3.2/6`
+  * suffix最大平均: `4.56`
+  * prefix平均: `4.04`
+  * suffix平均: `2.85`
+* N=13〜16:
+
+  * suffix F-run 3以上平均: 約`4.0/6`
+  * suffix最大平均: `5.63`
+  * prefix平均: `4.86`
+  * suffix平均: `3.57`
+* N=17〜20:
+
+  * suffix F-run 3以上平均: 約`4.7/6`
+  * suffix最大平均: `6.25`
+  * prefix平均: `6.89`
+  * suffix平均: `4.24`
+
+### 考察
+
+* 全列挙により山登りの探索漏れ・重複試行を除去できた。
+* dynamic-onlyはfixed-onlyを828改善し、固定45を置換できる可能性を示した。
+* unionはさらに48改善し、固定候補にも一部補完価値が残った。
+* train・validationの改善率はほぼ同等で、過学習の兆候は小さい。
+* 末尾F-run 3以上は141/150 seedでtop6に入り、探索上重要だった。
+* Nが大きいほどprefix・suffixとも長いマクロが選ばれた。
+* 実験時間の大半は285候補分のDijkstraであり、そのまま提出利用はできない。
+* 候補集合をN帯別に45前後まで圧縮できれば、提出可能化の見込みがある。
+
+### 判断
+
+* 動的全列挙の方向性は継続する。
+* dynamic-onlyは固定45置換候補、unionは理論上限として扱う。
+* 次は全列挙結果からN帯別の頻出・高寄与候補集合を作る。
+* 各N帯の候補数を20〜40程度へ絞り、全体候補数45前後でdailyと実行時間を評価する。
+* 10,000 seed分析は行わない。
+
 ## 2026-06-XX TODO: 実行時間を無視した動的固定マクロ探索を追加する
 
 ### 変更内容
