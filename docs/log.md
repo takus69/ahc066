@@ -1,5 +1,202 @@
 # Log
 
+## 2026-06-XX TODO: 通常候補集合をN帯別rot3 Balanced45へ置換する
+
+### 変更内容
+
+* 通常モードの固定マクロ候補集合を、現行N帯別Balanced45からN帯別rot3 Balanced45へ置換。
+* 候補数は各N帯45件を維持。
+* B上位6、C探索、C上位6 true DP、最終候補比較、Solver内部seed、近傍比率、macro_reselect無効は維持。
+* `macro_candidate_set_version`を`n_band_rot3_balanced45_v1`へ更新。
+* `optimization_version`を`balanced45_rot3_top6_true_dp_v1`へ更新。
+* `simulator.py`は変更なし。
+
+### 実行条件
+
+* baseline: `32,133`
+* 比較対象: rot3 compressed Balanced45分析結果 `30,087`
+* daily seed: `0..149`
+* C探索: 各候補`30,000`反復
+* 近傍比率: swap / insert / segment relocate = `4 : 4 : 2`
+* segment relocate長: `2..=4`
+* macro_reselect: 無効
+
+### 候補集合version
+
+* `macro_candidate_set_version`: `n_band_rot3_balanced45_v1`
+* `optimization_version`: `balanced45_rot3_top6_true_dp_v1`
+* `solver_version`: `v17_rot3_balanced45_v1`
+
+### N帯別候補内訳
+
+* Small `10..12`: rot3 `21`, existing `24`, total `45`
+* Medium `13..16`: rot3 `27`, existing `18`, total `45`
+* Large `17..20`: rot3 `26`, existing `19`, total `45`
+
+### 確認結果
+
+* release build: 成功
+* quick: 成功
+* daily: `30,080`
+* 50ケース換算: `10,026.67`
+* mean: `200.53`
+* median: `177.0`
+* min / max: `58 / 587`
+* baseline `32,133`との差: `-2,053`
+* 分析Balanced45 `30,087`との差: `-7`
+* train `0..99`: `19,829`
+* validation `100..149`: `10,251`
+* train gain: `1,342`
+* validation gain: `711`
+* 改善 / 同値 / 悪化seed: `108 / 42 / 0`
+* 最大gain: `59`
+* min slack: `35`
+* completed: `150/150`
+* `V == M`: `150/150`
+* `A <= T`: `150/150`
+* `expanded <= T`: `150/150`
+
+### N / M / T帯別gain
+
+#### N帯別
+
+| N帯              | baseline |       今回 |  gain |  改善 / 同値 / 悪化 | C best rot3 |
+| --------------- | -------: | -------: | ----: | ------------: | ----------: |
+| Small `10..12`  |  `6,073` |  `5,739` | `334` | `23 / 18 / 0` |        `23` |
+| Medium `13..16` | `14,744` | `13,873` | `871` | `52 / 21 / 0` |        `53` |
+| Large `17..20`  | `11,316` | `10,468` | `848` |  `33 / 3 / 0` |        `33` |
+
+#### M帯別
+
+| M帯              | baseline |       今回 |    gain |  改善 / 同値 / 悪化 | C best rot3 |
+| --------------- | -------: | -------: | ------: | ------------: | ----------: |
+| low `5..11`     |  `6,743` |  `6,407` |   `336` | `32 / 24 / 0` |        `34` |
+| medium `12..19` |  `8,596` |  `8,068` |   `528` | `32 / 12 / 0` |        `31` |
+| high `20..40`   | `16,794` | `15,605` | `1,189` |  `44 / 6 / 0` |        `44` |
+
+#### T帯別
+
+| T帯                  | baseline |       今回 |    gain |  改善 / 同値 / 悪化 | C best rot3 |
+| ------------------- | -------: | -------: | ------: | ------------: | ----------: |
+| low `282..1674`     |  `6,942` |  `6,577` |   `365` | `26 / 24 / 0` |        `26` |
+| medium `1704..3205` | `10,063` |  `9,483` |   `580` | `39 / 11 / 0` |        `40` |
+| high `3234..21404`  | `15,128` | `14,020` | `1,108` |  `43 / 7 / 0` |        `43` |
+
+### B top6 / C bestのrot3採用状況
+
+* B top6にrot3が1件以上入ったseed数: `130/150`
+* B top6が全部rot3だったseed数: `90/150`
+* B top6 bestがrot3だったseed数: `109/150`
+* C bestがrot3だったseed数: `109/150`
+* B top6内rot3数平均: `4.48/6`
+* top6 true DP final selected: `9/150`
+* top6 true DP final gain合計: `16`
+
+#### B top6内rot3数分布
+
+| rot3数 | seed数 |
+| ----: | ----: |
+|     0 |    20 |
+|     1 |     6 |
+|     2 |     3 |
+|     3 |    11 |
+|     4 |    13 |
+|     5 |     7 |
+|     6 |    90 |
+
+### C best頻度上位
+
+| 頻度 | macro              |
+| -: | ------------------ |
+|  8 | `FFFFLFFFFFFFFRFR` |
+|  7 | `FFFFRFFFFFFFLFL`  |
+|  6 | `FFFFLFFFFFFFRFR`  |
+|  6 | `FFFFRFFFFFFLFL`   |
+|  6 | `FFFFFFLFFFFFRFR`  |
+|  6 | `FFFFFLFFFFFRFR`   |
+|  6 | `FFFFRFFFFFFFFLFL` |
+|  6 | `FFFFLFFFFFFRFR`   |
+|  5 | `FFFFFFLFFFFFFRFR` |
+|  5 | `FFFFFFFLFFFFFRFR` |
+|  5 | `FFFFFFLFFFFRFR`   |
+
+### 大改善seed
+
+| seed |  N |  M |     T | baseline |  今回 | gain | C best             |
+| ---: | -: | -: | ----: | -------: | --: | ---: | ------------------ |
+|  136 | 18 | 25 |  4747 |      448 | 389 |   59 | `FFFFLFFFFFFFRFR`  |
+|   82 | 17 | 29 | 10087 |      530 | 471 |   59 | `FFFFLFFFFFFFFRFR` |
+|   92 | 11 | 19 |  1661 |      286 | 228 |   58 | `FFFFFLFFFFFFRFR`  |
+|   63 | 18 | 33 |  7201 |      578 | 526 |   52 | `FFFFFFLFFFFFFRFR` |
+|   14 | 17 | 25 |  4223 |      440 | 390 |   50 | `FFFFFFLFFFFFRFR`  |
+|  138 | 19 | 22 |  3660 |      451 | 403 |   48 | `FFFFFFRFFFFFLFL`  |
+|   71 | 20 | 29 | 15404 |      462 | 415 |   47 | `FFFFFFLFFFFFFRFR` |
+|   32 | 16 | 31 |  5271 |      582 | 536 |   46 | `FFFFLFFFFFFFFRFR` |
+|   34 | 16 | 28 |  6537 |      407 | 361 |   46 | `FFFFFRFFFFFFFLFL` |
+|  135 | 19 | 25 |  2760 |      390 | 346 |   44 | `FFFFRFFFFFFFFLFL` |
+
+### safety
+
+* mismatch: `0`
+* fallback: `0`
+* parent failure: `0`
+* unreachable: `0`
+* completed failure: `0`
+* safe failure: `0`
+
+### 時間
+
+* simulator平均 / 最大: `2.1940s / 5.5409s`
+* 内部total平均 / 最大: `1,107,335us / 4,448,255us`
+* B固定マクロ評価平均 / 最大: `497,622us / 2,169,703us`
+* fixed macro Dijkstra平均 / 最大: `704,208us / 2,971,153us`
+* transition matrix平均 / 最大: `172,723us / 819,511us`
+* C total平均 / 最大: `351,601us / 1,359,545us`
+* C build平均 / 最大: `47,485us / 270,710us`
+* C search平均 / 最大: `304,116us / 1,088,835us`
+* top6 true DP total平均 / 最大: `3,457us / 24,362us`
+
+#### 旧baselineとの時間比較
+
+| 項目                     |   旧baseline |            今回 |           増加 |
+| ---------------------- | ----------: | ------------: | -----------: |
+| simulator平均            |   `1.5858s` |     `2.1940s` |    `+0.608s` |
+| 内部total平均              | `815,640us` | `1,107,335us` | `+291,695us` |
+| B固定マクロ評価平均             | `367,804us` |   `497,622us` | `+129,818us` |
+| fixed macro Dijkstra平均 | `512,727us` |   `704,208us` | `+191,481us` |
+| C search平均             | `222,286us` |   `304,116us` |  `+81,830us` |
+
+### 遅いseed
+
+| seed |  N |  M |     T | score |       内部total |
+| ---: | -: | -: | ----: | ----: | ------------: |
+|   75 | 19 | 37 | 17710 |   450 | `4,448,255us` |
+|  130 | 20 | 40 |  4026 |   587 | `4,336,085us` |
+|   71 | 20 | 29 | 15404 |   415 | `3,810,861us` |
+|   63 | 18 | 33 |  7201 |   526 | `3,582,990us` |
+|   60 | 19 | 32 | 10144 |   445 | `3,456,611us` |
+
+### 考察
+
+* 通常モードでN帯別rot3 Balanced45候補を採用した結果、daily `30,080`となり、分析値`30,087`をさらに7改善した。
+* seed 50で通常最終比較側の候補が分析Balanced45系列より7良く、既存最終比較を維持した効果が出た。
+* baseline `32,133`から2,053改善し、50ケース換算で約684改善した。
+* trainで1,342、validationで711改善し、両方で大幅改善した。
+* 改善seedは108、悪化seedは0であり、score面では正式採用すべき候補集合である。
+* High M、High T、Large Nで特に強く、順位改善に必要な高scoreケース改善と方向が一致している。
+* B top6が全てrot3になるseedが90あり、rot3が固定マクロ候補集合の主力になった。
+* safetyは問題なく、completed、`V == M`、`A <= T`、`expanded <= T`は全seedで成立した。
+* 一方で実行時間は大きく悪化した。内部total平均は約1.11秒、simulator平均は約2.19秒であり、前回提出時間1,850msを考えると、そのまま提出するにはTLEリスクが高い。
+* 特にHigh N / High M / High Tのseedでfixed macro DijkstraとC searchが重くなっている。
+* score面では採用確定だが、提出前に高速化または時間安全化が必要である。
+
+### 判断
+
+* N帯別rot3 Balanced45候補集合はscore面では正式採用する。
+* ただし、このまま提出するのは実行時間リスクが高い。
+* 次TODOは、rot3 Balanced45採用版の高速化・時間安全化とする。
+* score改善が非常に大きいため、多少scoreを削ってでも2秒制限内に収める価値がある。
+
 ## 2026-06-XX TODO: 75候補からN帯別45候補を再選定する
 
 ### 変更内容
