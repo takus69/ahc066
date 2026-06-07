@@ -300,11 +300,21 @@ const BAND_FIXED_INSURANCE_MACROS: &[&str] = &[
 const TRUE_ORDER_DP_ANALYSIS_PREFIX: &str = "TRUE_ORDER_DP_ANALYSIS\t";
 const ENABLE_TRUE_ORDER_DP_CANDIDATE: bool = true;
 const TRUE_DP_TOP6_ANALYSIS_ENV: &str = "AHC066_TRUE_DP_TOP6_ANALYSIS";
+const BC_ALT_ANALYSIS_ENV: &str = "AHC066_BC_ALTERNATING_ANALYSIS";
 
 fn true_dp_top6_analysis_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
         std::env::var(TRUE_DP_TOP6_ANALYSIS_ENV)
+            .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+            .unwrap_or(false)
+    })
+}
+
+fn bc_alt_analysis_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        std::env::var(BC_ALT_ANALYSIS_ENV)
             .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
             .unwrap_or(false)
     })
@@ -1113,6 +1123,54 @@ struct TrueDpTop6AnalysisStats {
 }
 
 #[derive(Clone, Debug, Default)]
+struct BcAltAnalysisStats {
+    enabled: bool,
+    round_count: usize,
+    baseline_score: usize,
+    round1_score: usize,
+    union_score: usize,
+    gain: isize,
+    round1_selected: bool,
+    union_selected: bool,
+    round0_best_macro_index: isize,
+    round1_best_macro_index: isize,
+    round0_best_b_rank: isize,
+    round1_best_b_rank: isize,
+    macro_changed: bool,
+    round1_top6_overlap_count: usize,
+    round1_top6_new_count: usize,
+    round1_c_candidate_count: usize,
+    round1_c_built_count: usize,
+    round1_c_safe_count: usize,
+    round1_true_dp_selected: bool,
+    round1_true_dp_gain: isize,
+    mismatch: usize,
+    fallback: usize,
+    parent_failure: usize,
+    unreachable: usize,
+    completed_failure: usize,
+    safe_failure: usize,
+    total_us: u64,
+    b_eval_us: u64,
+    c_build_us: u64,
+    c_search_us: u64,
+    true_dp_us: u64,
+    dijkstra_run_add: usize,
+    cache_hit_add: usize,
+    cache_miss_add: usize,
+    transition_build_add: usize,
+    transition_reuse_add: usize,
+}
+
+#[derive(Clone, Debug)]
+struct BcAltTrueDpBest {
+    candidate: Vec<char>,
+    score: usize,
+    b_rank: isize,
+    macro_name: &'static str,
+}
+
+#[derive(Clone, Debug, Default)]
 struct FixedMacroTransitionMatrixStats {
     build_count: usize,
     reuse_count: usize,
@@ -1718,6 +1776,7 @@ struct Solver {
     true_order_dp_analysis_search_orders: Vec<TrueOrderDpAnalysisOrder>,
     true_order_dp_candidate_stats: TrueOrderDpCandidateStats,
     true_dp_top6_analysis_stats: TrueDpTop6AnalysisStats,
+    bc_alt_analysis_stats: BcAltAnalysisStats,
     true_dp_best_insertion_source: Option<MacroGreedySearchResult>,
     dynamic_macro_analysis_order: Option<Vec<usize>>,
     dynamic_macro_search_stats: DynamicMacroSearchStats,
@@ -1787,6 +1846,7 @@ impl Solver {
             true_order_dp_analysis_search_orders: Vec::new(),
             true_order_dp_candidate_stats: TrueOrderDpCandidateStats::default(),
             true_dp_top6_analysis_stats: TrueDpTop6AnalysisStats::default(),
+            bc_alt_analysis_stats: BcAltAnalysisStats::default(),
             true_dp_best_insertion_source: None,
             dynamic_macro_analysis_order: None,
             dynamic_macro_search_stats: DynamicMacroSearchStats::default(),
@@ -2065,6 +2125,13 @@ impl Solver {
             true_dp_top6_candidate,
             macro_reselect_candidate,
             macro_union_candidate,
+        );
+        let bc_alt_baseline_score = self.evaluate_candidate(&self.answer).score;
+        self.analyze_bc_alternating(
+            macro_greedy_search_result.as_ref(),
+            &b_top6,
+            bc_alt_baseline_score,
+            &graph,
         );
         if ENABLE_STAGE_TIMING_LOG {
             let mut timing = self.stage_timing_stats.borrow_mut();
@@ -4968,6 +5035,220 @@ impl Solver {
         best_candidate
     }
 
+    fn fixed_macro_candidate_index_by_name(&self, name: &str) -> isize {
+        fixed_macro_candidates_for_n(self.input.n)
+            .iter()
+            .position(|&(candidate_name, _, _)| candidate_name == name)
+            .map(|index| index as isize)
+            .unwrap_or(-1)
+    }
+
+    fn rank_fixed_macros_for_order(
+        &mut self,
+        order: &[usize],
+        graph: &[Vec<usize>],
+    ) -> Vec<&'static str> {
+        let mut ranked = Vec::new();
+        for (candidate_index, &(name, macro_ops, _)) in
+            fixed_macro_candidates_for_n(self.input.n).iter().enumerate()
+        {
+            let candidate = self.build_fixed_macro_candidate(order, macro_ops, graph);
+            let eval = self.evaluate_candidate(&candidate);
+            if eval.safe {
+                ranked.push((eval.score, candidate_index, name));
+            }
+        }
+        ranked.sort_by_key(|&(score, candidate_index, _)| (score, candidate_index));
+        ranked.into_iter().map(|(_, _, name)| name).collect()
+    }
+
+    fn evaluate_true_dp_sources_for_bc_alt(
+        &mut self,
+        sources: &[MacroGreedySearchResult],
+        b_top6: &[&'static str],
+        graph: &[Vec<usize>],
+    ) -> Option<BcAltTrueDpBest> {
+        let true_dp_start = Instant::now();
+        let mut best: Option<BcAltTrueDpBest> = None;
+        for source in sources {
+            let source_eval = self.evaluate_candidate(&source.candidate);
+            if !source_eval.safe {
+                continue;
+            }
+            let rank = b_top6
+                .iter()
+                .position(|&name| name == source.macro_name)
+                .map(|index| index as isize + 1)
+                .unwrap_or(-1);
+            let (candidate, stats) = self.evaluate_true_order_dp_source(
+                Some(source),
+                graph,
+                source_eval.score,
+            );
+
+            self.bc_alt_analysis_stats.mismatch += usize::from(stats.mismatch);
+            self.bc_alt_analysis_stats.fallback += usize::from(stats.fallback);
+            self.bc_alt_analysis_stats.parent_failure += usize::from(stats.parent_restore_failed);
+            self.bc_alt_analysis_stats.unreachable += usize::from(stats.unreachable);
+            self.bc_alt_analysis_stats.completed_failure += usize::from(stats.built && !stats.completed);
+            self.bc_alt_analysis_stats.safe_failure += usize::from(!stats.safe);
+
+            let Some(candidate) = candidate else {
+                continue;
+            };
+            if !stats.safe || stats.mismatch {
+                continue;
+            }
+            let should_update = best
+                .as_ref()
+                .map_or(true, |current| stats.score < current.score);
+            if should_update {
+                best = Some(BcAltTrueDpBest {
+                    candidate,
+                    score: stats.score,
+                    b_rank: rank,
+                    macro_name: source.macro_name,
+                });
+            }
+        }
+
+        self.bc_alt_analysis_stats.true_dp_us = true_dp_start.elapsed().as_micros() as u64;
+        best
+    }
+
+    fn analyze_bc_alternating(
+        &mut self,
+        round0_source: Option<&MacroGreedySearchResult>,
+        round0_b_top6: &[&'static str],
+        baseline_score: usize,
+        graph: &[Vec<usize>],
+    ) {
+        let enabled = bc_alt_analysis_enabled();
+        self.bc_alt_analysis_stats = BcAltAnalysisStats {
+            enabled,
+            round_count: if enabled { 1 } else { 0 },
+            baseline_score,
+            round1_score: baseline_score,
+            union_score: baseline_score,
+            round0_best_macro_index: round0_source
+                .map(|source| self.fixed_macro_candidate_index_by_name(source.macro_name))
+                .unwrap_or(-1),
+            round0_best_b_rank: best_b_rank_for_macro(round0_source, round0_b_top6),
+            ..BcAltAnalysisStats::default()
+        };
+        if !enabled {
+            return;
+        }
+
+        let Some(round0_source) = round0_source else {
+            return;
+        };
+
+        let total_start = Instant::now();
+        let cache_before = self.fixed_macro_cache_stats.borrow().clone();
+        let transition_before = self.fixed_macro_transition_matrix_stats.borrow().clone();
+
+        let normal_macro_greedy_stats = self.macro_greedy_stats.clone();
+        let normal_macro_greedy_search_stats = self.macro_greedy_search_stats.clone();
+
+        let b_start = Instant::now();
+        let ranked = self.rank_fixed_macros_for_order(&round0_source.order, graph);
+        let round1_b_top6: Vec<&'static str> = ranked
+            .iter()
+            .copied()
+            .take(MACRO_UNION_TOP_K)
+            .collect();
+        self.bc_alt_analysis_stats.b_eval_us = b_start.elapsed().as_micros() as u64;
+        self.bc_alt_analysis_stats.round1_top6_overlap_count = round1_b_top6
+            .iter()
+            .filter(|&&name| round0_b_top6.iter().any(|&base| base == name))
+            .count();
+        self.bc_alt_analysis_stats.round1_top6_new_count = round1_b_top6
+            .len()
+            .saturating_sub(self.bc_alt_analysis_stats.round1_top6_overlap_count);
+
+        let c_build_start = Instant::now();
+        let (_, round1_seeds) = self.analyze_macro_greedy_candidates(
+            &round0_source.order,
+            graph,
+            &round1_b_top6,
+            "bc_alt_round1_balanced45_v1",
+        );
+        self.bc_alt_analysis_stats.c_build_us = c_build_start.elapsed().as_micros() as u64;
+
+        let c_search_start = Instant::now();
+        let (round1_best_result, round1_results) =
+            self.analyze_macro_greedy_search(&round1_seeds, graph);
+        self.bc_alt_analysis_stats.c_search_us = c_search_start.elapsed().as_micros() as u64;
+        let round1_c_safe_count = round1_results
+            .iter()
+            .filter(|result| self.evaluate_candidate(&result.candidate).safe)
+            .count();
+        self.bc_alt_analysis_stats.round1_c_candidate_count = round1_results.len();
+        self.bc_alt_analysis_stats.round1_c_built_count = round1_results.len();
+        self.bc_alt_analysis_stats.round1_c_safe_count = round1_c_safe_count;
+
+        let mut round1_score = self.input.t * self.input.m;
+        let mut round1_best_macro_name = "";
+        let mut round1_best_b_rank = -1isize;
+
+        if let Some(result) = round1_best_result.as_ref() {
+            let eval = self.evaluate_candidate(&result.candidate);
+            if eval.safe {
+                round1_score = eval.score;
+                round1_best_macro_name = result.macro_name;
+                round1_best_b_rank = best_b_rank_for_macro(Some(result), &round1_b_top6);
+            }
+        }
+
+        if let Some(true_dp_best) =
+            self.evaluate_true_dp_sources_for_bc_alt(&round1_results, &round1_b_top6, graph)
+        {
+            let true_dp_eval = self.evaluate_candidate(&true_dp_best.candidate);
+            if true_dp_eval.safe && true_dp_best.score < round1_score {
+                self.bc_alt_analysis_stats.round1_true_dp_selected = true;
+                self.bc_alt_analysis_stats.round1_true_dp_gain =
+                    round1_score as isize - true_dp_best.score as isize;
+                round1_score = true_dp_best.score;
+                round1_best_macro_name = true_dp_best.macro_name;
+                round1_best_b_rank = true_dp_best.b_rank;
+            }
+        }
+
+        self.macro_greedy_stats = normal_macro_greedy_stats;
+        self.macro_greedy_search_stats = normal_macro_greedy_search_stats;
+
+        self.bc_alt_analysis_stats.round1_score = round1_score;
+        self.bc_alt_analysis_stats.union_score = baseline_score.min(round1_score);
+        self.bc_alt_analysis_stats.gain =
+            baseline_score as isize - self.bc_alt_analysis_stats.union_score as isize;
+        self.bc_alt_analysis_stats.round1_selected = round1_score < baseline_score;
+        self.bc_alt_analysis_stats.union_selected = round1_score < baseline_score;
+        self.bc_alt_analysis_stats.round1_best_macro_index =
+            self.fixed_macro_candidate_index_by_name(round1_best_macro_name);
+        self.bc_alt_analysis_stats.round1_best_b_rank = round1_best_b_rank;
+        self.bc_alt_analysis_stats.macro_changed = self.bc_alt_analysis_stats.round1_best_macro_index >= 0
+            && self.bc_alt_analysis_stats.round0_best_macro_index
+                != self.bc_alt_analysis_stats.round1_best_macro_index;
+
+        let cache_after = self.fixed_macro_cache_stats.borrow().clone();
+        let transition_after = self.fixed_macro_transition_matrix_stats.borrow().clone();
+        self.bc_alt_analysis_stats.dijkstra_run_add = cache_after
+            .dijkstra_run_count
+            .saturating_sub(cache_before.dijkstra_run_count);
+        self.bc_alt_analysis_stats.cache_hit_add =
+            cache_after.hit_count.saturating_sub(cache_before.hit_count);
+        self.bc_alt_analysis_stats.cache_miss_add =
+            cache_after.miss_count.saturating_sub(cache_before.miss_count);
+        self.bc_alt_analysis_stats.transition_build_add = transition_after
+            .build_count
+            .saturating_sub(transition_before.build_count);
+        self.bc_alt_analysis_stats.transition_reuse_add = transition_after
+            .reuse_count
+            .saturating_sub(transition_before.reuse_count);
+        self.bc_alt_analysis_stats.total_us = total_start.elapsed().as_micros() as u64;
+    }
+
     fn restore_true_fixed_macro_order_dp(
         &self,
         order: &[usize],
@@ -6081,7 +6362,7 @@ impl Solver {
         let true_dp = &self.true_order_dp_candidate_stats;
 
         eprintln!(
-            r#"{{"solver_version":"{}","optimization_version":"balanced45_rot2_lean_cache_v1","solver_seed":{},"macro_candidate_set_version":"{}","score":{},"V":{},"M":{},"A":{},"T":{},"input_N":{},"input_M":{},"input_T":{},"expanded":{},"slack":{},"completed":{},"macro_btop6_macros":"{}","macro_btop6_best_macro":"{}","macro_btop6_best_b_rank":{},"macro_btop6_best_score":{},"macro_greedy_search_best_macro":"{}","macro_greedy_search_score":{},"true_order_dp_candidate_score":{},"true_order_dp_candidate_gain":{},"true_order_dp_mismatch":{},"true_order_dp_fallback":{},"true_order_dp_parent_restore_failed":{},"true_order_dp_unreachable":{},"true_dp_top6_analysis_enabled":{},"true_dp_top6_candidate_count":{},"true_dp_top6_applied_count":{},"true_dp_top6_built_count":{},"true_dp_top6_safe_count":{},"true_dp_top6_fallback_count":{},"true_dp_top6_unreachable_count":{},"true_dp_top6_parent_failure_count":{},"true_dp_top6_mismatch_count":{},"true_dp_top6_output_mismatch_count":{},"true_dp_top6_expanded_mismatch_count":{},"true_dp_top6_completed_failure_count":{},"true_dp_top6_safe_failure_count":{},"true_dp_top6_baseline_score":{},"true_dp_top6_score":{},"true_dp_top6_gain":{},"true_dp_top6_selected":{},"true_dp_top6_reversal":{},"true_dp_top6_baseline_b_rank":{},"true_dp_top6_selected_b_rank":{},"true_dp_top6_macro_changed":{},"true_dp_top6_transition_time_us":{},"true_dp_top6_dp_time_us":{},"true_dp_top6_reconstruct_time_us":{},"true_dp_top6_validate_time_us":{},"true_dp_top6_total_time_us":{},"true_dp_top6_dijkstra_additional_runs":{},"true_dp_top6_cache_hit_count":{},"true_dp_top6_cache_miss_count":{},"true_dp_top6_transition_build_count":{},"true_dp_top6_transition_reuse_count":{},"true_dp_top6_enabled":{},"true_dp_top6_built":{},"true_dp_top6_safe":{},"true_dp_top6_final_selected":{},"true_dp_top6_final_gain":{},"fixed_macro_cache_macro_count":{},"fixed_macro_cache_start_state_count":{},"fixed_macro_cache_dijkstra_run_count":{},"fixed_macro_cache_hit_count":{},"fixed_macro_cache_miss_count":{},"fixed_macro_cache_path_query_count":{},"fixed_macro_cache_reconstructed_path_count":{},"fixed_macro_cache_fallback_count":{},"fixed_macro_transition_matrix_build_count":{},"fixed_macro_transition_matrix_reuse_count":{},"fixed_macro_transition_matrix_entry_count":{},"fixed_macro_transition_matrix_lookup_count":{},"time_total_us":{},"time_precompute_us":{},"time_a_total_us":{},"time_b_total_us":{},"time_b_fixed_macro_45_us":{},"time_b_fixed_order_search_us":{},"time_c_total_us":{},"time_c_macro_greedy_build_us":{},"time_c_transition_matrix_us":{},"time_c_macro_greedy_search_us":{},"time_fixed_macro_dijkstra_us":{},"time_fixed_macro_path_reconstruct_us":{},"time_transition_matrix_build_us":{},"time_final_select_us":{}}}"#,
+            r#"{{"solver_version":"{}","optimization_version":"balanced45_rot2_lean_cache_v1","solver_seed":{},"macro_candidate_set_version":"{}","score":{},"V":{},"M":{},"A":{},"T":{},"input_N":{},"input_M":{},"input_T":{},"expanded":{},"slack":{},"completed":{},"macro_btop6_macros":"{}","macro_btop6_best_macro":"{}","macro_btop6_best_b_rank":{},"macro_btop6_best_score":{},"macro_greedy_search_best_macro":"{}","macro_greedy_search_score":{},"true_order_dp_candidate_score":{},"true_order_dp_candidate_gain":{},"true_order_dp_mismatch":{},"true_order_dp_fallback":{},"true_order_dp_parent_restore_failed":{},"true_order_dp_unreachable":{},"true_dp_top6_analysis_enabled":{},"true_dp_top6_candidate_count":{},"true_dp_top6_applied_count":{},"true_dp_top6_built_count":{},"true_dp_top6_safe_count":{},"true_dp_top6_fallback_count":{},"true_dp_top6_unreachable_count":{},"true_dp_top6_parent_failure_count":{},"true_dp_top6_mismatch_count":{},"true_dp_top6_output_mismatch_count":{},"true_dp_top6_expanded_mismatch_count":{},"true_dp_top6_completed_failure_count":{},"true_dp_top6_safe_failure_count":{},"true_dp_top6_baseline_score":{},"true_dp_top6_score":{},"true_dp_top6_gain":{},"true_dp_top6_selected":{},"true_dp_top6_reversal":{},"true_dp_top6_baseline_b_rank":{},"true_dp_top6_selected_b_rank":{},"true_dp_top6_macro_changed":{},"true_dp_top6_transition_time_us":{},"true_dp_top6_dp_time_us":{},"true_dp_top6_reconstruct_time_us":{},"true_dp_top6_validate_time_us":{},"true_dp_top6_total_time_us":{},"true_dp_top6_dijkstra_additional_runs":{},"true_dp_top6_cache_hit_count":{},"true_dp_top6_cache_miss_count":{},"true_dp_top6_transition_build_count":{},"true_dp_top6_transition_reuse_count":{},"true_dp_top6_enabled":{},"true_dp_top6_built":{},"true_dp_top6_safe":{},"true_dp_top6_final_selected":{},"true_dp_top6_final_gain":{},"bc_alt_enabled":{},"bc_alt_round_count":{},"bc_alt_baseline_score":{},"bc_alt_round1_score":{},"bc_alt_union_score":{},"bc_alt_gain":{},"bc_alt_round1_selected":{},"bc_alt_union_selected":{},"bc_alt_round0_best_macro_index":{},"bc_alt_round1_best_macro_index":{},"bc_alt_round0_best_b_rank":{},"bc_alt_round1_best_b_rank":{},"bc_alt_macro_changed":{},"bc_alt_round1_top6_overlap_count":{},"bc_alt_round1_top6_new_count":{},"bc_alt_round1_c_candidate_count":{},"bc_alt_round1_c_built_count":{},"bc_alt_round1_c_safe_count":{},"bc_alt_round1_true_dp_selected":{},"bc_alt_round1_true_dp_gain":{},"bc_alt_mismatch":{},"bc_alt_fallback":{},"bc_alt_parent_failure":{},"bc_alt_unreachable":{},"bc_alt_completed_failure":{},"bc_alt_safe_failure":{},"bc_alt_total_us":{},"bc_alt_b_eval_us":{},"bc_alt_c_build_us":{},"bc_alt_c_search_us":{},"bc_alt_true_dp_us":{},"bc_alt_dijkstra_run_add":{},"bc_alt_cache_hit_add":{},"bc_alt_cache_miss_add":{},"bc_alt_transition_build_add":{},"bc_alt_transition_reuse_add":{},"fixed_macro_cache_macro_count":{},"fixed_macro_cache_start_state_count":{},"fixed_macro_cache_dijkstra_run_count":{},"fixed_macro_cache_hit_count":{},"fixed_macro_cache_miss_count":{},"fixed_macro_cache_path_query_count":{},"fixed_macro_cache_reconstructed_path_count":{},"fixed_macro_cache_fallback_count":{},"fixed_macro_transition_matrix_build_count":{},"fixed_macro_transition_matrix_reuse_count":{},"fixed_macro_transition_matrix_entry_count":{},"fixed_macro_transition_matrix_lookup_count":{},"time_total_us":{},"time_precompute_us":{},"time_a_total_us":{},"time_b_total_us":{},"time_b_fixed_macro_45_us":{},"time_b_fixed_order_search_us":{},"time_c_total_us":{},"time_c_macro_greedy_build_us":{},"time_c_transition_matrix_us":{},"time_c_macro_greedy_search_us":{},"time_fixed_macro_dijkstra_us":{},"time_fixed_macro_path_reconstruct_us":{},"time_transition_matrix_build_us":{},"time_final_select_us":{}}}"#,
             SOLVER_VERSION,
             SOLVER_SEED,
             MACRO_CANDIDATE_SET_VERSION,
@@ -6144,6 +6425,42 @@ impl Solver {
             self.true_dp_top6_analysis_stats.normal_safe,
             self.true_dp_top6_analysis_stats.normal_selected,
             self.true_dp_top6_analysis_stats.normal_gain,
+            self.bc_alt_analysis_stats.enabled,
+            self.bc_alt_analysis_stats.round_count,
+            self.bc_alt_analysis_stats.baseline_score,
+            self.bc_alt_analysis_stats.round1_score,
+            self.bc_alt_analysis_stats.union_score,
+            self.bc_alt_analysis_stats.gain,
+            self.bc_alt_analysis_stats.round1_selected,
+            self.bc_alt_analysis_stats.union_selected,
+            self.bc_alt_analysis_stats.round0_best_macro_index,
+            self.bc_alt_analysis_stats.round1_best_macro_index,
+            self.bc_alt_analysis_stats.round0_best_b_rank,
+            self.bc_alt_analysis_stats.round1_best_b_rank,
+            self.bc_alt_analysis_stats.macro_changed,
+            self.bc_alt_analysis_stats.round1_top6_overlap_count,
+            self.bc_alt_analysis_stats.round1_top6_new_count,
+            self.bc_alt_analysis_stats.round1_c_candidate_count,
+            self.bc_alt_analysis_stats.round1_c_built_count,
+            self.bc_alt_analysis_stats.round1_c_safe_count,
+            self.bc_alt_analysis_stats.round1_true_dp_selected,
+            self.bc_alt_analysis_stats.round1_true_dp_gain,
+            self.bc_alt_analysis_stats.mismatch,
+            self.bc_alt_analysis_stats.fallback,
+            self.bc_alt_analysis_stats.parent_failure,
+            self.bc_alt_analysis_stats.unreachable,
+            self.bc_alt_analysis_stats.completed_failure,
+            self.bc_alt_analysis_stats.safe_failure,
+            self.bc_alt_analysis_stats.total_us,
+            self.bc_alt_analysis_stats.b_eval_us,
+            self.bc_alt_analysis_stats.c_build_us,
+            self.bc_alt_analysis_stats.c_search_us,
+            self.bc_alt_analysis_stats.true_dp_us,
+            self.bc_alt_analysis_stats.dijkstra_run_add,
+            self.bc_alt_analysis_stats.cache_hit_add,
+            self.bc_alt_analysis_stats.cache_miss_add,
+            self.bc_alt_analysis_stats.transition_build_add,
+            self.bc_alt_analysis_stats.transition_reuse_add,
             cache.len(),
             cache_start_state_count,
             cache_stats.dijkstra_run_count,

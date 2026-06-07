@@ -1,5 +1,234 @@
 # Log
 
+## 2026-06-XX TODO: B/C交互最適化を時間無視で行う
+
+### 変更内容
+
+* `AHC066_BC_ALTERNATING_ANALYSIS=1`の専用分析モードを追加。
+* Round 0のC探索後best順序に対して、通常と同じN帯別Balanced 45候補を再評価し、Round 1のB上位6を作成。
+* Round 1 B上位6それぞれに、通常と同じ`macro_greedy` + `macro_greedy_search 30,000` + C上位6 true DPを適用。
+* Round 1系列は通常stdoutへ採用せず、現行baseline / round1 / unionのscore差分、macro変更、top6 overlap、正当性、追加時間をresult JSONへ追加。
+* 通常モードでは交互最適化を実行せず、通常最終候補選択・stdout・RNG系列を維持。
+* `simulator.py`は変更なし。
+
+### 実行条件
+
+* baseline: `32,133`
+* daily seed: `0..149`
+* Solver内部seed: 既存値を維持
+* 候補集合: N帯別Balanced 45のみ
+* Round数: `1`
+* C探索: 各候補`30,000`反復
+* 近傍比率: swap / insert / segment relocate = `4 : 4 : 2`
+* segment relocate長: `2..=4`
+* macro_reselect: 無効
+
+### 全体結果
+
+* release build: 成功
+* quick: 成功
+* 分析モード無効daily: `32,133`
+* baseline完全一致: 確認
+* bc_alt baseline daily: `32,133`
+* bc_alt round1 daily: `32,128`
+* bc_alt union daily: `32,126`
+* union gain: `7`
+* round1単独差: `-5`
+* round1 改善 / 同値 / 悪化seed: `5 / 143 / 2`
+* union 改善 / 同値 / 悪化seed: `5 / 145 / 0`
+* selected seed数: `5`
+* 最大gain: `2`
+* mean: `214.22`
+* median: `189.0`
+* min / max: `58 / 623`
+* 50ケース換算: `10,711.00`
+
+### train / validation
+
+* train `0..99` baseline: `21,171`
+* train round1: `21,170`
+* train union: `21,168`
+* train gain: `3`
+* train round1 改善 / 同値 / 悪化seed: `2 / 96 / 2`
+* train union 改善 / 同値 / 悪化seed: `2 / 98 / 0`
+* validation `100..149` baseline: `10,962`
+* validation round1: `10,958`
+* validation union: `10,958`
+* validation gain: `4`
+* validation round1 改善 / 同値 / 悪化seed: `3 / 47 / 0`
+* validation union 改善 / 同値 / 悪化seed: `3 / 47 / 0`
+
+### macro changed / top6 overlap
+
+* macro changed seed数: `16`
+* selected seed数: `5`
+* macro changedだが未selected seed数: `11`
+* top6 overlap平均: `4.13 / 6`
+* top6 new平均: `1.87 / 6`
+* top6 overlap分布:
+
+  * 1: `1`
+  * 2: `12`
+  * 3: `33`
+  * 4: `40`
+  * 5: `48`
+  * 6: `16`
+* top6 new分布:
+
+  * 0: `16`
+  * 1: `48`
+  * 2: `40`
+  * 3: `33`
+  * 4: `12`
+  * 5: `1`
+
+### B rank分布
+
+* round0 best B rank:
+
+  * 1: `85`
+  * 2: `36`
+  * 3: `14`
+  * 4: `5`
+  * 5: `7`
+  * 6: `3`
+* round1 best B rank:
+
+  * 1: `133`
+  * 2: `7`
+  * 3: `3`
+  * 4: `4`
+  * 6: `3`
+
+### selected seed
+
+| seed | gain | round0 B rank | round1 B rank | top6 overlap | top6 new |
+| ---: | ---: | ------------: | ------------: | -----------: | -------: |
+|   13 |    1 |             1 |             4 |            4 |        2 |
+|   34 |    2 |             2 |             6 |            2 |        4 |
+|  109 |    2 |             4 |             2 |            3 |        3 |
+|  115 |    1 |             2 |             3 |            3 |        3 |
+|  128 |    1 |             2 |             3 |            3 |        3 |
+
+### Round1単独悪化seed
+
+| seed |  N |  M |    T | baseline | round1 | union |
+| ---: | -: | -: | ---: | -------: | -----: | ----: |
+|   16 | 16 | 26 | 3679 |      293 |    294 |   293 |
+|   59 | 13 | 23 | 6767 |      258 |    259 |   258 |
+
+### 帯別gain
+
+#### N帯別
+
+* Small `N=10..12`
+
+  * seed数: `41`
+  * gain: `2`
+  * 改善seed: `2`
+* Medium `N=13..16`
+
+  * seed数: `73`
+  * gain: `5`
+  * 改善seed: `3`
+* Large `N=17..20`
+
+  * seed数: `36`
+  * gain: `0`
+  * 改善seed: `0`
+
+#### M帯別
+
+* low `M=5..11`
+
+  * seed数: `56`
+  * gain: `3`
+  * 改善seed: `2`
+* medium `M=12..19`
+
+  * seed数: `44`
+  * gain: `1`
+  * 改善seed: `1`
+* high `M=20..40`
+
+  * seed数: `50`
+  * gain: `3`
+  * 改善seed: `2`
+
+#### T帯別
+
+* low `T=282..1674`
+
+  * gain: `3`
+  * 改善seed: `2`
+* medium `T=1704..3205`
+
+  * gain: `2`
+  * 改善seed: `2`
+* high `T=3234..21404`
+
+  * gain: `2`
+  * 改善seed: `1`
+
+#### slack帯別
+
+* low `20..966`
+
+  * gain: `3`
+  * 改善seed: `2`
+* medium `989..2206`
+
+  * gain: `1`
+  * 改善seed: `1`
+* high `2383..19369`
+
+  * gain: `3`
+  * 改善seed: `2`
+
+### 追加時間
+
+* bc_alt total平均 / 最大: `257,013us / 1,382,743us`
+* B再評価平均 / 最大: `80,918us / 430,132us`
+* C build平均 / 最大: `11,192us / 100,988us`
+* C search平均 / 最大: `161,225us / 900,122us`
+* true DP平均 / 最大: `3,546us / 29,047us`
+* Dijkstra追加run: `70,446`
+* cache hit / miss add: `2,407,284 / 70,446`
+* transition build / reuse add: `280 / 618`
+* 内部total平均 / 最大: `1,089,988us / 4,638,065us`
+* simulator平均 / 最大: `1.9345s / 5.6525s`
+
+### safety
+
+* mismatch / fallback / parent failure / unreachable: `0 / 0 / 0 / 0`
+* completed failure / safe failure: `0 / 0`
+* completed: `150/150`
+* `V == M`: `150/150`
+* `A <= T`: `150/150`
+* `expanded <= T`: `150/150`
+* min slack: `20`
+* Round1 C候補数 / built / safe: `898 / 898 / 898`
+
+### 考察
+
+* C best順序でB候補を再評価すると、top6は平均1.87件入れ替わった。
+* macro changedは16seedで発生し、B/C交互最適化の機構自体は機能している。
+* しかし、unionでscore改善に残ったのは5seed、合計gainは7だけだった。
+* Round1単独では2seed悪化したため、通常採用する場合でもbaselineとのunion比較が必須である。
+* Round1 bestはB順位1位が133/150seedとなり、再評価後B順位とC結果の整合性は上がったが、最終score改善にはほとんどつながらなかった。
+* Large Nではgain 0であり、現在必要な大規模改善には寄与していない。
+* 追加時間は平均257msで、gain 7に対する費用対効果は悪い。
+* 以前のmacro_reselectが弱かった理由は、再探索しなかったことだけではない。再選択後に再C探索しても改善上限は小さかった。
+* 現在のB上位6とC探索は、同一候補集合内ではかなり収束しており、次は候補集合そのものを広げる方が有望と考えられる。
+
+### 判断
+
+* B/C交互最適化1ラウンドは通常採用しない。
+* union gainが7で判断基準の10未満であり、追加時間も平均257msと重い。
+* 2ラウンド目の実装は優先しない。
+* このTODOは分析完了として終了する。
+* 次は、回転2個候補で大幅改善した流れを継続し、回転3個マクロのオフライン探索を優先する。
+
 ## 2026-06-XX TODO: C上位6真DP候補を通常最終比較へ追加する
 
 ### 変更内容
