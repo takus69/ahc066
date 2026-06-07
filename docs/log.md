@@ -1,5 +1,177 @@
 # Log
 
+## 2026-06-XX TODO: C探索後bestへ真DP best insertionを適用する
+
+### 変更内容
+
+* C探索後best順序を初期解として使用。
+* 各タスクを除去し、全挿入位置を真の向き4状態DPで評価。
+* 全候補中の最良insertを厳密改善時だけ採用。
+* 改善がなくなるまで反復し、最大pass数を32に設定。
+* 探索中はscore評価だけを行い、最終順序だけ経路復元。
+* predicted / actual一致とsafeを確認し、分析候補としてbaselineと比較。
+* 専用実験モードだけで動作し、通常提出モードは変更しない。
+
+### 設定
+
+* max passes: `32`
+* evaluation: true 4-state DP full recomputation
+* acceptance: strict lexicographic improvement of `(output, expanded)`
+* tie-break: output, expanded, from, to
+* mode: `AHC066_TRUE_DP_BEST_INSERTION=1`
+
+### 通常実行確認
+
+* baseline daily: `33,567`
+* 通常処理への副作用: なし
+
+### best insertion全体
+
+* baseline daily: `33,567`
+* best insertion daily: `33,550`
+* 50ケース換算: `11,183.33`
+* gain: `17`
+* 改善 / 同値 / 悪化seed: `13 / 137 / 0`
+* 最大gain: `3`
+* enabled: `150/150`
+* built: `150/150`
+* safe: `150/150`
+* selected: `13/150`
+* passes合計 / 平均: `198 / 1.32`
+* trials合計 / 平均: `68,056 / 453.71`
+* accepted合計 / 平均: `48 / 0.32`
+* acceptedありseed: `36/150`
+* accepted分布:
+
+  * 0回: `114`
+  * 1回: `25`
+  * 2回: `10`
+  * 3回: `1`
+* first pass output gain合計: `11`
+* 2pass目以降の追加gain: `6`
+* max single gain: `2`
+* mismatch: `0`
+* fallback: `0`
+* parent failure: `0`
+* unreachable: `0`
+* predicted output一致: `150/150`
+* predicted expanded一致: `150/150`
+* min slack: `42`
+
+### N帯別
+
+#### N=10..12
+
+* seed数: `41`
+* gain: `0`
+* 改善seed: `0`
+* gain平均: `0.000`
+* accepted平均: `0.17`
+* passes平均: `1.17`
+* trials平均: `237.1`
+* search time平均: `0.641ms`
+
+#### N=13..16
+
+* seed数: `73`
+* gain: `7`
+* 改善seed: `5`
+* gain平均: `0.096`
+* accepted平均: `0.23`
+* passes平均: `1.23`
+* trials平均: `361.4`
+* search time平均: `1.191ms`
+
+#### N=17..20
+
+* seed数: `36`
+* gain: `10`
+* 改善seed: `8`
+* gain平均: `0.278`
+* accepted平均: `0.67`
+* passes平均: `1.67`
+* trials平均: `887.6`
+* search time平均: `3.895ms`
+
+### M帯別
+
+* 境界:
+
+  * low: `M=5..11`
+  * medium: `M=12..19`
+  * high: `M=20..40`
+* low:
+
+  * seed数: `56`
+  * gain: `5`
+  * 改善seed: `4`
+* medium:
+
+  * seed数: `44`
+  * gain: `3`
+  * 改善seed: `2`
+* high:
+
+  * seed数: `50`
+  * gain: `9`
+  * 改善seed: `7`
+
+### T帯別
+
+* 境界:
+
+  * low: `T=282..1694`
+  * medium: `T=1695..3214`
+  * high: `T=3215..21404`
+* low:
+
+  * seed数: `50`
+  * gain: `5`
+  * 改善seed: `4`
+* medium:
+
+  * seed数: `50`
+  * gain: `3`
+  * 改善seed: `2`
+* high:
+
+  * seed数: `50`
+  * gain: `9`
+  * 改善seed: `7`
+
+### 時間
+
+* transition時間平均: `44.77ms`
+* search時間平均: `1.69ms`
+* DP評価時間平均: `1.28ms`
+* reconstruct時間平均: `0.053ms`
+* validate時間平均: `0.015ms`
+* total時間平均: `46.57ms`
+* simulator time平均: `1.870s`
+* simulator time最大: `5.282s`
+
+### 考察
+
+* 全タスク・全挿入位置を真DPで評価してもdaily gainは17に留まった。
+* 改善seedは13/150で、最大gainは3だった。
+* 現在のC 30,000反復探索は、単一タスクinsertに関してかなり局所最適に近い。
+* 1pass目でgain 11を得たが、反復後の追加gainは6だけだった。
+* Large N、高M、高T帯ほど改善が大きかったが、絶対gainは小さい。
+* accepted 48に対しoutput改善は17であり、expandedのみ改善した受理が多かった。
+* 探索本体は平均1.69msだが、真遷移構築を含むtotalは46.57msだった。
+* gainに対する費用対効果は低く、現時点で提出可能化・高速化する優先度は低い。
+* 単純insert不足は主要ボトルネックではない可能性が高い。
+* 交換チェインは単一insert局所最適を越えられるが、次の最優先にはしない。
+
+### 判断
+
+* best insertion実験は完了。
+* 通常提出候補としては採用しない。
+* 次の本命はtask-local proxy Bによる広域マクロ候補生成。
+* ボール→カゴ区間を主軸に、カゴ→ボール区間を弱く加重して候補を選ぶ。
+* 回転0〜2、総長拡張候補をtask-local評価し、上位候補だけ全体B評価・C探索へ渡す。
+* その後、C上位6全候補への真DP、B/C交互最適化、交換チェインの順に検討する。
+
 ## 2026-06-XX TODO: 通常固定マクロ候補をN帯別Full 45候補へ置換する
 
 ### 変更内容

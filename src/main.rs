@@ -91,6 +91,8 @@ const DYNAMIC_MACRO_MAX_LEN: usize = 16;
 const DYNAMIC_MACRO_EXPECTED_CANDIDATE_COUNT: usize = 285;
 
 const BAND_MACRO_ANALYSIS_ENV: &str = "AHC066_BAND_MACRO_ANALYSIS";
+const TRUE_DP_BEST_INSERTION_ENV: &str = "AHC066_TRUE_DP_BEST_INSERTION";
+const TRUE_DP_BEST_INSERTION_MAX_PASSES: usize = 32;
 const BAND_MACRO_VERSION: &str = "n_band_dynamic_rank_v1";
 const BAND_SMALL_MAX_N: usize = 12;
 const BAND_MEDIUM_MAX_N: usize = 16;
@@ -1208,6 +1210,43 @@ struct BandMacroSeriesResult {
 }
 
 #[derive(Clone, Debug, Default)]
+struct TrueDpBestInsertionStats {
+    enabled: bool,
+    built: bool,
+    safe: bool,
+    selected: bool,
+    baseline_score: usize,
+    score: usize,
+    gain: isize,
+    initial_true_dp_score: usize,
+    final_true_dp_score: usize,
+    passes: usize,
+    trials: usize,
+    accepted: usize,
+    gain_sum: usize,
+    max_single_gain: usize,
+    first_pass_gain: usize,
+    last_pass_gain: usize,
+    last_from: isize,
+    last_to: isize,
+    predicted_output: usize,
+    actual_output: usize,
+    predicted_expanded: usize,
+    actual_expanded: usize,
+    mismatch: bool,
+    fallback: bool,
+    parent_failure: bool,
+    unreachable: bool,
+    transition_time_us: u64,
+    search_time_us: u64,
+    dp_eval_time_us: u64,
+    reconstruct_time_us: u64,
+    validate_time_us: u64,
+    total_time_us: u64,
+    min_slack: isize,
+}
+
+#[derive(Clone, Debug, Default)]
 struct BandMacroAnalysisStats {
     enabled: bool,
     version: String,
@@ -1252,6 +1291,7 @@ struct Solver {
     true_order_dp_analysis_base_order: Option<Vec<usize>>,
     true_order_dp_analysis_search_orders: Vec<TrueOrderDpAnalysisOrder>,
     true_order_dp_candidate_stats: TrueOrderDpCandidateStats,
+    true_dp_best_insertion_source: Option<MacroGreedySearchResult>,
     dynamic_macro_analysis_order: Option<Vec<usize>>,
     dynamic_macro_search_stats: DynamicMacroSearchStats,
     fixed_macro_selection_stats: FixedMacroSelectionStats,
@@ -1309,6 +1349,7 @@ impl Solver {
             true_order_dp_analysis_base_order: None,
             true_order_dp_analysis_search_orders: Vec::new(),
             true_order_dp_candidate_stats: TrueOrderDpCandidateStats::default(),
+            true_dp_best_insertion_source: None,
             dynamic_macro_analysis_order: None,
             dynamic_macro_search_stats: DynamicMacroSearchStats::default(),
             fixed_macro_selection_stats: FixedMacroSelectionStats::default(),
@@ -1481,6 +1522,10 @@ impl Solver {
             timing.c_btop6_search_us += elapsed;
             timing.c_transition_matrix_us +=
                 timing.transition_matrix_build_us.saturating_sub(transition_before_c);
+        }
+
+        if std::env::var_os(TRUE_DP_BEST_INSERTION_ENV).is_some() {
+            self.true_dp_best_insertion_source = macro_greedy_search_result.clone();
         }
 
         let stage_start = Instant::now();
@@ -7029,6 +7074,208 @@ impl Solver {
         stats
     }
 
+    fn run_true_dp_best_insertion_analysis(
+        &mut self,
+        source: &MacroGreedySearchResult,
+        baseline_score: usize,
+    ) -> TrueDpBestInsertionStats {
+        let total_start = Instant::now();
+        let mut stats = TrueDpBestInsertionStats {
+            enabled: true,
+            baseline_score,
+            score: baseline_score,
+            last_from: -1,
+            last_to: -1,
+            ..TrueDpBestInsertionStats::default()
+        };
+        let graph = self.build_graph();
+        let macro_ops = match fixed_macro_candidates_for_n(self.input.n)
+            .iter()
+            .find(|&&(name, _, _)| name == source.macro_name)
+            .map(|&(_, ops, _)| ops)
+        {
+            Some(ops) => ops,
+            None => {
+                stats.fallback = true;
+                stats.parent_failure = true;
+                stats.total_time_us = total_start.elapsed().as_micros() as u64;
+                return stats;
+            }
+        };
+
+        let transition_start = Instant::now();
+        let matrix = self.build_true_fixed_macro_transition_matrix_for_analysis(macro_ops, &graph);
+        stats.transition_time_us = transition_start.elapsed().as_micros() as u64;
+
+        let dp_start = Instant::now();
+        let initial = self.evaluate_true_fixed_macro_order_dp_for_analysis(
+            &source.order,
+            &matrix.matrix,
+        );
+        stats.dp_eval_time_us += dp_start.elapsed().as_micros() as u64;
+        if !initial.reachable {
+            stats.fallback = true;
+            stats.unreachable = true;
+            stats.total_time_us = total_start.elapsed().as_micros() as u64;
+            return stats;
+        }
+        stats.initial_true_dp_score = initial.output_cost;
+        let mut current_order = source.order.clone();
+        let mut current_key = (initial.output_cost, initial.expanded_cost);
+
+        let search_start = Instant::now();
+        for _ in 0..TRUE_DP_BEST_INSERTION_MAX_PASSES {
+            stats.passes += 1;
+            let mut best: Option<((usize, usize, usize, usize), Vec<usize>)> = None;
+            let m = current_order.len();
+            for from in 0..m {
+                let task = current_order[from];
+                let mut reduced = current_order.clone();
+                reduced.remove(from);
+                for to in 0..=reduced.len() {
+                    if to == from {
+                        continue;
+                    }
+                    stats.trials += 1;
+                    let mut candidate_order = reduced.clone();
+                    candidate_order.insert(to, task);
+                    let dp_start = Instant::now();
+                    let eval = self.evaluate_true_fixed_macro_order_dp_for_analysis(
+                        &candidate_order,
+                        &matrix.matrix,
+                    );
+                    stats.dp_eval_time_us += dp_start.elapsed().as_micros() as u64;
+                    if !eval.reachable {
+                        continue;
+                    }
+                    let key = (eval.output_cost, eval.expanded_cost, from, to);
+                    if (eval.output_cost, eval.expanded_cost) >= current_key {
+                        continue;
+                    }
+                    if best.as_ref().map_or(true, |(best_key, _)| key < *best_key) {
+                        best = Some((key, candidate_order));
+                    }
+                }
+            }
+            let Some((best_key, best_order)) = best else {
+                break;
+            };
+            let gain = current_key.0.saturating_sub(best_key.0);
+            if stats.accepted == 0 {
+                stats.first_pass_gain = gain;
+            }
+            stats.last_pass_gain = gain;
+            stats.max_single_gain = stats.max_single_gain.max(gain);
+            stats.gain_sum += gain;
+            stats.accepted += 1;
+            stats.last_from = best_key.2 as isize;
+            stats.last_to = best_key.3 as isize;
+            current_key = (best_key.0, best_key.1);
+            current_order = best_order;
+        }
+        stats.search_time_us = search_start.elapsed().as_micros() as u64;
+        stats.final_true_dp_score = current_key.0;
+        stats.predicted_output = current_key.0;
+        stats.predicted_expanded = current_key.1;
+
+        let reconstruct_start = Instant::now();
+        let restored = self.restore_true_fixed_macro_order_dp(&current_order, &matrix);
+        let (predicted_output, predicted_expanded, pickup_dirs, end_dirs) = match restored {
+            Some(value) => value,
+            None => {
+                stats.fallback = true;
+                stats.parent_failure = true;
+                stats.reconstruct_time_us = reconstruct_start.elapsed().as_micros() as u64;
+                stats.total_time_us = total_start.elapsed().as_micros() as u64;
+                return stats;
+            }
+        };
+        let candidate = match self.reconstruct_true_fixed_macro_candidate(
+            &current_order,
+            macro_ops,
+            &graph,
+            &pickup_dirs,
+            &end_dirs,
+        ) {
+            Some(candidate) => candidate,
+            None => {
+                stats.fallback = true;
+                stats.parent_failure = true;
+                stats.reconstruct_time_us = reconstruct_start.elapsed().as_micros() as u64;
+                stats.total_time_us = total_start.elapsed().as_micros() as u64;
+                return stats;
+            }
+        };
+        stats.reconstruct_time_us = reconstruct_start.elapsed().as_micros() as u64;
+        stats.predicted_output = predicted_output;
+        stats.predicted_expanded = predicted_expanded;
+
+        let validate_start = Instant::now();
+        let eval = self.evaluate_candidate(&candidate);
+        stats.validate_time_us = validate_start.elapsed().as_micros() as u64;
+        stats.actual_output = candidate.len();
+        stats.actual_expanded = eval.expanded;
+        stats.safe = eval.safe;
+        stats.min_slack = eval.slack;
+        stats.mismatch = predicted_output != candidate.len()
+            || predicted_expanded != eval.expanded;
+        stats.built = true;
+        stats.selected = eval.safe && !stats.mismatch && eval.score < baseline_score;
+        stats.score = if stats.selected { eval.score } else { baseline_score };
+        stats.gain = baseline_score as isize - stats.score as isize;
+        if stats.mismatch || !eval.safe || eval.score > stats.initial_true_dp_score {
+            stats.fallback = true;
+            stats.selected = false;
+            stats.score = baseline_score;
+            stats.gain = 0;
+        }
+        stats.total_time_us = total_start.elapsed().as_micros() as u64;
+        stats
+    }
+
+    fn true_dp_best_insertion_result_output(&self, stats: &TrueDpBestInsertionStats) {
+        eprintln!(
+            r#"{{"score":{},"input_N":{},"input_M":{},"input_T":{},"true_dp_best_insertion_enabled":{},"true_dp_best_insertion_built":{},"true_dp_best_insertion_safe":{},"true_dp_best_insertion_selected":{},"true_dp_best_insertion_baseline_score":{},"true_dp_best_insertion_score":{},"true_dp_best_insertion_gain":{},"true_dp_best_insertion_initial_true_dp_score":{},"true_dp_best_insertion_final_true_dp_score":{},"true_dp_best_insertion_passes":{},"true_dp_best_insertion_trials":{},"true_dp_best_insertion_accepted":{},"true_dp_best_insertion_gain_sum":{},"true_dp_best_insertion_max_single_gain":{},"true_dp_best_insertion_first_pass_gain":{},"true_dp_best_insertion_last_pass_gain":{},"true_dp_best_insertion_last_from":{},"true_dp_best_insertion_last_to":{},"true_dp_best_insertion_predicted_output":{},"true_dp_best_insertion_actual_output":{},"true_dp_best_insertion_predicted_expanded":{},"true_dp_best_insertion_actual_expanded":{},"true_dp_best_insertion_mismatch":{},"true_dp_best_insertion_fallback":{},"true_dp_best_insertion_parent_failure":{},"true_dp_best_insertion_unreachable":{},"true_dp_best_insertion_transition_time_us":{},"true_dp_best_insertion_search_time_us":{},"true_dp_best_insertion_dp_eval_time_us":{},"true_dp_best_insertion_reconstruct_time_us":{},"true_dp_best_insertion_validate_time_us":{},"true_dp_best_insertion_total_time_us":{},"true_dp_best_insertion_min_slack":{}}}"#,
+            stats.score,
+            self.input.n,
+            self.input.m,
+            self.input.t,
+            stats.enabled,
+            stats.built,
+            stats.safe,
+            stats.selected,
+            stats.baseline_score,
+            stats.score,
+            stats.gain,
+            stats.initial_true_dp_score,
+            stats.final_true_dp_score,
+            stats.passes,
+            stats.trials,
+            stats.accepted,
+            stats.gain_sum,
+            stats.max_single_gain,
+            stats.first_pass_gain,
+            stats.last_pass_gain,
+            stats.last_from,
+            stats.last_to,
+            stats.predicted_output,
+            stats.actual_output,
+            stats.predicted_expanded,
+            stats.actual_expanded,
+            stats.mismatch,
+            stats.fallback,
+            stats.parent_failure,
+            stats.unreachable,
+            stats.transition_time_us,
+            stats.search_time_us,
+            stats.dp_eval_time_us,
+            stats.reconstruct_time_us,
+            stats.validate_time_us,
+            stats.total_time_us,
+            stats.min_slack,
+        );
+    }
+
     fn result(&self, analysis_output_enabled: bool) {
         // stderrにはローカル評価用のresult JSONを出す。
         // score は必須。補助指標は simulator.py が追加列として拾う。
@@ -7436,6 +7683,8 @@ fn main() {
         std::env::var_os(DYNAMIC_MACRO_SEARCH_ENV).is_some();
     let band_macro_analysis_enabled =
         std::env::var_os(BAND_MACRO_ANALYSIS_ENV).is_some();
+    let true_dp_best_insertion_enabled =
+        std::env::var_os(TRUE_DP_BEST_INSERTION_ENV).is_some();
 
     // All modes execute the normal solve exactly once.
     solver.solve();
@@ -7536,9 +7785,30 @@ fn main() {
         let baseline_best_macro = solver.macro_btop6_stats.best_macro.clone();
         Some(solver.run_band_macro_analysis(&base_order, baseline_score, &baseline_best_macro))
     } else { None };
+    let true_dp_best_insertion_stats = if true_dp_best_insertion_enabled {
+        let baseline_score = solver.evaluate_candidate(&solver.answer).score;
+        let source = solver.true_dp_best_insertion_source.clone();
+        let mut analysis_solver = Solver::new(SOLVER_SEED, start, solver.input.clone());
+        Some(match source.as_ref() {
+            Some(source) => analysis_solver.run_true_dp_best_insertion_analysis(source, baseline_score),
+            None => TrueDpBestInsertionStats {
+                enabled: true,
+                baseline_score,
+                score: baseline_score,
+                fallback: true,
+                unreachable: true,
+                ..TrueDpBestInsertionStats::default()
+            },
+        })
+    } else {
+        None
+    };
     // Normal mode remains byte-for-byte on the existing result path.
     solver.result(analysis_output_enabled);
     if let Some(stats) = band_macro_stats.as_ref() {
         solver.band_macro_result_output(stats);
+    }
+    if let Some(stats) = true_dp_best_insertion_stats.as_ref() {
+        solver.true_dp_best_insertion_result_output(stats);
     }
 }
