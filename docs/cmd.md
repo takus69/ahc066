@@ -13,3 +13,8 @@ cat .\in\0000.txt | .\target\release\ahc066.exe > .\out\0000.txt
 cargo build --release
 python .\simulator.py
 ```
+
+```
+python simulator.py --analyze-fixed-macros --trial 10000
+python simulator.py --verify-analysis-equivalence --trial 150
+```

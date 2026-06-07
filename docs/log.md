@@ -1,5 +1,116 @@
 # Log
 
+## 2026-06-XX TODO: 構造化した固定マクロ族を列挙し10,000 seedで評価する
+
+### 変更内容
+
+* `F^k`, `F^kR`, `F^kL`, `F^kRF`, `F^kLF`, `F^kRFF`, `F^kLFF`の7族について、`k=2..=12`の77候補を構造的に生成。
+* 通常solve完了後、SA後の通常B評価順序に対して構造化候補だけを評価する独立分析モードを追加。
+* 分析評価は独立Solverで行い、通常SolverのRNG、キャッシュ、探索統計、候補選択、最終出力へ影響させない構造とした。
+* 現行45候補分析とは環境変数、stderr prefix、parser、CSV、validationを分離。
+* 構造化候補集合内順位と、現行45候補との重複除去和集合順位を出力。
+* 現行45のbest更新、top6侵入、6位との差、押し出された既存候補を集計。
+* N・M・T帯別、train・validation別のsummaryを追加。
+* `MACRO_GREEDY_SEARCH_VERSION`を実際の30,000反復・近傍比率4:4:2・segment relocate長2〜4に合わせて修正。
+
+### 追加分析モード
+
+```text
+AHC066_STRUCTURED_MACRO_ANALYSIS=1
+```
+
+```powershell
+python simulator.py --analyze-structured-fixed-macros --trial 10000
+```
+
+### 追加CSV
+
+* `structured_fixed_macro_seed_detail.csv`
+* `structured_fixed_macro_candidate_summary.csv`
+* `structured_fixed_macro_displacement_summary.csv`
+
+### 確認結果
+
+* release build: 成功
+* 構造化候補数: `77`
+* 現行45候補との重複: `45`
+* 新規候補: `32`
+* 10,000 seed完了
+* detail行数: `770,000`
+* seed範囲: `0..9999`
+* 各seed候補数: `77`
+* train seed数: `8,000`
+* validation seed数: `2,000`
+* resultとdetailのN・M・T: 全件一致
+* structured candidate safe: `766,746/770,000`
+* structured candidate unsafeまたは未完了: `3,254`
+* structured candidateの`A <= T`: `770,000/770,000`
+* structured candidateの`expanded <= T`: `770,000/770,000`
+* 通常最終解completed: `10,000/10,000`
+* 通常最終解`V == M`: `10,000/10,000`
+* 通常最終解`A <= T`: `10,000/10,000`
+* 通常最終解`expanded <= T`: `10,000/10,000`
+* 通常最終解min slack: `5`
+* score合計: `2,345,611`
+* 50ケース換算: `11,728.06`
+* mean: `234.56`
+* median: `204.0`
+* min / max: `43 / 1,007`
+
+### 弱候補3個
+
+| 候補         | best | top6 | validation best | validation top6 |
+| ---------- | ---: | ---: | --------------: | --------------: |
+| `FFL`      |    0 |    6 |               0 |               0 |
+| `FFR`      |    2 |    9 |               1 |               1 |
+| `FFFFFFFF` |    1 |   10 |               0 |               1 |
+
+3候補をすべて削除した場合の10,000 seed全体の損失:
+
+* best score合計: `+5`
+* top6 score合計: `+173`
+* 6位score合計: `+57`
+
+3候補は引き続き入れ替え対象として妥当。
+
+### 有力新候補
+
+特に`F^kRFF`・`F^kLFF`族が強かった。
+
+3枠入れ替えのtrain top6 score最良組合せ:
+
+* `FFFFFFFRFF` (`F^7RFF`)
+* `FFFFFFFFFRFF` (`F^9RFF`)
+* `FFFFFFFLFF` (`F^7LFF`)
+
+弱候補3個を上記3候補へ置換した場合のB評価改善:
+
+| 指標             |    train | validation |       全体 |
+| -------------- | -------: | ---------: | -------: |
+| best score合計改善 |  `3,728` |      `897` |  `4,625` |
+| top6 score合計改善 | `41,497` |   `10,903` | `52,400` |
+| 6位score合計改善    |  `8,362` |    `2,159` | `10,521` |
+
+trainだけでなくvalidationでも改善しており、次のC探索検証候補と判断する。
+
+### 考察
+
+* 現行45候補の歯抜けには、既存候補より明確に強い候補が存在した。
+* 特に`F^kRFF`・`F^kLFF`族の奇数kに有力候補が集中した。
+* `FFL`、`FFR`、`FFFFFFFF`の削除損失は非常に小さい。
+* `F^7RFF`、`F^9RFF`、`F^7LFF`への置換はtrain・validationの両方でB top6品質を改善した。
+* B評価改善がC 30,000反復後の最終scoreへ残るかは150 seedで確認する必要がある。
+* 構造化候補分析用の10,000 seed結果は今後のオフライン分析に再利用し、同一候補集合での再実行は原則不要。
+* 今後はsimulator.pyと詳細ログの追加を抑え、通常dailyと必要最小限の指標で評価する。
+
+### 判断
+
+* 現行45候補は今回の分析実装時点では変更しない。
+* 次TODOは、弱候補3個を`F^7RFF`、`F^9RFF`、`F^7LFF`へ置換し、150 seedでB上位6＋C 30,000反復後の最終scoreを比較する。
+* 次TODOではsimulator.pyを変更しない。
+* 10,000 seed再実行は行わない。
+* 文字列近傍探索は3枠入れ替えのC検証後に判断する。
+
 ## 2026-06-07 TODO: C探索対象を現行固定6からB評価上位6へ置き換える
 
 ### 変更内容

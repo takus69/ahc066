@@ -22,16 +22,27 @@ DAILY_TRIAL = 150
 FIXED_MACRO_ANALYSIS_TRIAL = 10_000
 ANALYSIS_ENV = "AHC066_FIXED_MACRO_ANALYSIS"
 ANALYSIS_PREFIX = "FIXED_MACRO_ANALYSIS\t"
+STRUCTURED_ANALYSIS_ENV = "AHC066_STRUCTURED_MACRO_ANALYSIS"
+STRUCTURED_ANALYSIS_PREFIX = "STRUCTURED_MACRO_ANALYSIS\t"
 
 RAW_ANALYSIS_CSV = Path("fixed_macro_seed_detail.csv")
 CANDIDATE_SUMMARY_CSV = Path("fixed_macro_candidate_summary.csv")
 PAIRWISE_SUMMARY_CSV = Path("fixed_macro_pairwise_summary.csv")
 REMOVAL_SUMMARY_CSV = Path("fixed_macro_removal_summary.csv")
 
+STRUCTURED_RAW_CSV = Path("structured_fixed_macro_seed_detail.csv")
+STRUCTURED_SUMMARY_CSV = Path("structured_fixed_macro_candidate_summary.csv")
+STRUCTURED_DISPLACEMENT_CSV = Path("structured_fixed_macro_displacement_summary.csv")
+STRUCTURED_CANDIDATE_COUNT = 77
+N_BANDS = ((10, 13, "N_10_13"), (14, 17, "N_14_17"), (18, 20, "N_18_20"))
+M_BANDS = ((0, 10, "M_le_10"), (11, 20, "M_11_20"), (21, 10**9, "M_ge_21"))
+T_BANDS = ((0, 5000, "T_le_5000"), (5001, 10000, "T_5001_10000"), (10001, 10**9, "T_ge_10001"))
+
 PROGRESS_INTERVAL_SECONDS = 1.0
 STDERR_TAIL_LINES = 20
 RESULT_IGNORE_KEYS = {"analysis_output_enabled", "fixed_macro_candidate_analysis"}
 RESULT_IGNORE_PREFIXES = ("time_",)
+REQUIRED_RESULT_KEYS = {"score", "input_N", "input_M", "input_T"}
 EXPECTED_FIXED_MACROS = [
     "FF", "FFF", "FFFF", "FFFFFF", "FFFFFFFF", "FFFR", "FFFFR", "FFFFRF",
     "FFFFFFR", "FFFFFFFFR", "FFFL", "FFFFL", "FFFFLF", "FFFFFR", "FFFFFFFR",
@@ -52,8 +63,9 @@ def parse_result(output_str: str) -> dict:
     if len(json_lines) != 1:
         raise ValueError(f"expected exactly one prefix-free result JSON, found {len(json_lines)}")
     result = json.loads(json_lines[0])
-    if "score" not in result:
-        raise ValueError(f"result JSON must contain score: {result}")
+    missing = sorted(REQUIRED_RESULT_KEYS - set(result))
+    if missing:
+        raise ValueError(f"result JSON missing required keys {missing}: {result}")
     return result
 
 
@@ -62,6 +74,14 @@ def parse_fixed_macro_analysis(output_str: str) -> list[dict]:
     for line in output_str.splitlines():
         if line.startswith(ANALYSIS_PREFIX):
             records.append(json.loads(line[len(ANALYSIS_PREFIX):]))
+    return records
+
+
+def parse_structured_macro_analysis(output_str: str) -> list[dict]:
+    records = []
+    for line in output_str.splitlines():
+        if line.startswith(STRUCTURED_ANALYSIS_PREFIX):
+            records.append(json.loads(line[len(STRUCTURED_ANALYSIS_PREFIX):]))
     return records
 
 
@@ -90,18 +110,21 @@ def print_progress(completed: int, total: int, start: float, last_seed: int,
     )
 
 
-def run_solver_capture(i: int, analysis: bool) -> dict:
+def run_solver_capture(i: int, mode: str) -> dict:
     input_path = INPUT_DIR / f"{i:04}.txt"
     if not input_path.exists():
         raise FileNotFoundError(f"input file not found: {input_path}")
     if not BIN_PATH.exists():
         raise FileNotFoundError(f"solver binary not found: {BIN_PATH.resolve()}")
+    if mode not in {"normal", "fixed", "structured"}:
+        raise ValueError(f"unknown solver mode: {mode}")
     env = os.environ.copy()
-    if analysis:
+    env.pop(ANALYSIS_ENV, None)
+    env.pop(STRUCTURED_ANALYSIS_ENV, None)
+    if mode == "fixed":
         env[ANALYSIS_ENV] = "1"
-    else:
-        env.pop(ANALYSIS_ENV, None)
-    mode = "analysis" if analysis else "normal"
+    elif mode == "structured":
+        env[STRUCTURED_ANALYSIS_ENV] = "1"
     start = time.time()
     with input_path.open("r", encoding="utf-8") as stdin:
         completed = subprocess.run(
@@ -124,7 +147,7 @@ def run_solver_capture(i: int, analysis: bool) -> dict:
 
 def normal_case_worker(i: int) -> dict:
     try:
-        captured = run_solver_capture(i, analysis=False)
+        captured = run_solver_capture(i, mode="normal")
         OUTPUT_DIR.mkdir(exist_ok=True)
         (OUTPUT_DIR / f"{i:04}.txt").write_text(captured["stdout"], encoding="utf-8")
         row = {"i": i, "score": captured["result"]["score"], "time": captured["time"]}
@@ -178,7 +201,7 @@ def validate_analysis_rows(seed: int, rows: list[dict], result: dict) -> None:
 
 def analysis_case_worker(i: int) -> dict:
     try:
-        captured = run_solver_capture(i, analysis=True)
+        captured = run_solver_capture(i, mode="fixed")
         rows = parse_fixed_macro_analysis(captured["stderr"])
         validate_analysis_rows(i, rows, captured["result"])
         OUTPUT_DIR.mkdir(exist_ok=True)
@@ -196,20 +219,156 @@ def analysis_case_worker(i: int) -> dict:
                 "traceback": traceback.format_exc()}
 
 
+def _expected_structured_candidates() -> list[dict]:
+    families = [
+        ("F^k", "", 0),
+        ("F^kR", "R", 0),
+        ("F^kL", "L", 0),
+        ("F^kRF", "R", 1),
+        ("F^kLF", "L", 1),
+        ("F^kRFF", "R", 2),
+        ("F^kLFF", "L", 2),
+    ]
+    rows = []
+    seen = set()
+    for family, rotation_type, trailing_f_count in families:
+        for k in range(2, 13):
+            macro = "F" * k + rotation_type + "F" * trailing_f_count
+            if macro in seen:
+                continue
+            seen.add(macro)
+            rows.append({
+                "candidate_index": len(rows),
+                "macro": macro,
+                "family": family,
+                "k": k,
+                "total_length": len(macro),
+                "max_f_run": max(k, trailing_f_count),
+                "rotation_count": 0 if not rotation_type else 1,
+                "rotation_type": rotation_type or "none",
+                "trailing_f_count": trailing_f_count,
+                "overlaps_existing_45": macro in set(EXPECTED_FIXED_MACROS),
+            })
+    return rows
+
+
+EXPECTED_STRUCTURED_CANDIDATES = _expected_structured_candidates()
+
+
+def validate_structured_rows(seed: int, rows: list[dict], result: dict) -> None:
+    if len(rows) != STRUCTURED_CANDIDATE_COUNT:
+        raise ValueError(
+            f"seed={seed}: structured rows {len(rows)} != {STRUCTURED_CANDIDATE_COUNT}"
+        )
+    rows_by_index = sorted(rows, key=lambda row: row["candidate_index"])
+    indices = [row["candidate_index"] for row in rows_by_index]
+    if indices != list(range(STRUCTURED_CANDIDATE_COUNT)):
+        raise ValueError(f"seed={seed}: structured candidate_index mismatch")
+    macros = [row["macro"] for row in rows_by_index]
+    if len(set(macros)) != STRUCTURED_CANDIDATE_COUNT:
+        raise ValueError(f"seed={seed}: duplicate structured macro")
+    for expected, actual in zip(EXPECTED_STRUCTURED_CANDIDATES, rows_by_index):
+        for key, value in expected.items():
+            if actual.get(key) != value:
+                raise ValueError(
+                    f"seed={seed}: structured metadata mismatch "
+                    f"index={actual.get('candidate_index')} key={key} "
+                    f"actual={actual.get(key)} expected={value}"
+                )
+        for key in ("input_N", "input_M", "input_T"):
+            if actual[key] != result[key]:
+                raise ValueError(f"seed={seed}: structured detail/result {key} mismatch")
+        completed = bool(actual["completed"])
+        v_equals_m = int(actual["V"]) == int(actual["M"])
+        expected_safe = (
+            completed
+            and int(actual["A"]) <= int(actual["input_T"])
+            and int(actual["expanded"]) <= int(actual["input_T"])
+        )
+        if completed != v_equals_m:
+            raise ValueError(f"seed={seed}: completed and V == M mismatch")
+        if bool(actual["safe"]) != expected_safe:
+            raise ValueError(f"seed={seed}: structured safe mismatch")
+        if int(actual["slack"]) != int(actual["input_T"]) - int(actual["expanded"]):
+            raise ValueError(f"seed={seed}: structured slack mismatch")
+
+    safe_rows = [row for row in rows if row["safe"]]
+    structured_ranks = sorted(int(row["structured_rank"]) for row in safe_rows)
+    if structured_ranks != list(range(1, len(safe_rows) + 1)):
+        raise ValueError(f"seed={seed}: structured ranks are not continuous")
+    union_ranks = [int(row["union_rank"]) for row in safe_rows]
+    if any(rank <= 0 for rank in union_ranks):
+        raise ValueError(f"seed={seed}: safe row has no union rank")
+    if sum(bool(row["structured_is_best"]) for row in rows) != 1:
+        raise ValueError(f"seed={seed}: structured best count must be 1")
+    if sum(bool(row["structured_is_top6"]) for row in rows) != 6:
+        raise ValueError(f"seed={seed}: structured top6 count must be 6")
+
+
+def structured_analysis_case_worker(i: int) -> dict:
+    try:
+        captured = run_solver_capture(i, mode="structured")
+        rows = parse_structured_macro_analysis(captured["stderr"])
+        validate_structured_rows(i, rows, captured["result"])
+        split = "train" if i < 8000 else "validation"
+        for row in rows:
+            row["seed"] = i
+            row["split"] = split
+        result_row = {"i": i, "score": captured["result"]["score"], "time": captured["time"]}
+        for key, value in captured["result"].items():
+            result_row.setdefault(key, value)
+        return {"ok": True, "seed": i, "analysis_rows": rows, "result_row": result_row}
+    except Exception as exc:
+        return {
+            "ok": False,
+            "seed": i,
+            "mode": "structured",
+            "error": repr(exc),
+            "traceback": traceback.format_exc(),
+        }
+
+
+def comparable_result(result: dict) -> dict:
+    """Remove only explicitly allowed analysis/timing differences.
+
+    Every current or future result key is compared automatically unless it is
+    listed in RESULT_IGNORE_KEYS or matches RESULT_IGNORE_PREFIXES.
+    """
+    return {
+        key: value
+        for key, value in result.items()
+        if key not in RESULT_IGNORE_KEYS
+        and not key.startswith(RESULT_IGNORE_PREFIXES)
+    }
+
+
 def compare_results(normal: dict, analysis: dict) -> dict | None:
-    keys = sorted(set(normal) | set(analysis))
-    for key in keys:
-        if key in RESULT_IGNORE_KEYS or key.startswith(RESULT_IGNORE_PREFIXES):
-            continue
-        if normal.get(key) != analysis.get(key):
-            return {"column": key, "normal": normal.get(key), "analysis": analysis.get(key)}
+    normal_cmp = comparable_result(normal)
+    analysis_cmp = comparable_result(analysis)
+
+    normal_keys = set(normal_cmp)
+    analysis_keys = set(analysis_cmp)
+    if normal_keys != analysis_keys:
+        return {
+            "column": "__key_set__",
+            "normal": sorted(normal_keys - analysis_keys),
+            "analysis": sorted(analysis_keys - normal_keys),
+        }
+
+    for key in sorted(normal_keys):
+        if normal_cmp[key] != analysis_cmp[key]:
+            return {
+                "column": key,
+                "normal": normal_cmp[key],
+                "analysis": analysis_cmp[key],
+            }
     return None
 
 
 def verify_case_worker(i: int) -> dict:
     try:
-        normal = run_solver_capture(i, analysis=False)
-        analysis = run_solver_capture(i, analysis=True)
+        normal = run_solver_capture(i, mode="normal")
+        analysis = run_solver_capture(i, mode="fixed")
         base = {
             "seed": i,
             "solver_version": normal["result"].get("solver_version"),
@@ -513,9 +672,169 @@ def run_fixed_macro_analysis(trial: int = FIXED_MACRO_ANALYSIS_TRIAL):
     print(f"wrote: {REMOVAL_SUMMARY_CSV}")
 
 
+def _band_label(value: int, bands: tuple[tuple[int, int, str], ...]) -> str:
+    for lower, upper, label in bands:
+        if lower <= value <= upper:
+            return label
+    raise ValueError(f"value {value} outside configured bands")
+
+
+def add_structured_bands(raw: pd.DataFrame) -> pd.DataFrame:
+    raw = raw.copy()
+    raw["n_band"] = raw["input_N"].map(lambda x: _band_label(int(x), N_BANDS))
+    raw["m_band"] = raw["input_M"].map(lambda x: _band_label(int(x), M_BANDS))
+    raw["t_band"] = raw["input_T"].map(lambda x: _band_label(int(x), T_BANDS))
+    return raw
+
+
+def validate_full_structured_analysis(
+    raw: pd.DataFrame, result_df: pd.DataFrame, trial: int
+) -> None:
+    expected_rows = trial * STRUCTURED_CANDIDATE_COUNT
+    if len(raw) != expected_rows:
+        raise ValueError(f"structured row count mismatch: {len(raw)} != {expected_rows}")
+    expected_seeds = list(range(trial))
+    if sorted(raw["seed"].unique().tolist()) != expected_seeds:
+        raise ValueError(f"structured seed range mismatch: expected 0..{trial - 1}")
+    if raw.duplicated(["seed", "candidate_index"]).any():
+        raise ValueError("duplicate structured seed/candidate_index rows")
+    if raw.duplicated(["seed", "macro"]).any():
+        raise ValueError("duplicate structured seed/macro rows")
+    per_seed = raw.groupby("seed").size()
+    if not (per_seed == STRUCTURED_CANDIDATE_COUNT).all():
+        raise ValueError("structured candidate count mismatch per seed")
+    for key in ("input_N", "input_M", "input_T"):
+        detail_values = raw.groupby("seed")[key].first().sort_index()
+        result_values = result_df.set_index("i")[key].sort_index()
+        if not detail_values.equals(result_values):
+            raise ValueError(f"structured result/detail {key} mismatch")
+    if trial == 10_000:
+        split_seed_counts = raw.groupby("split")["seed"].nunique().to_dict()
+        if split_seed_counts.get("train", 0) != 8000:
+            raise ValueError("structured train seed count mismatch")
+        if split_seed_counts.get("validation", 0) != 2000:
+            raise ValueError("structured validation seed count mismatch")
+    completed_matches = raw["completed"].astype(bool) == (raw["V"] == raw["M"])
+    if not completed_matches.all():
+        raise ValueError("structured completed / V == M mismatch")
+    safe_expected = (
+        raw["completed"].astype(bool)
+        & (raw["A"] <= raw["input_T"])
+        & (raw["expanded"] <= raw["input_T"])
+    )
+    if not (raw["safe"].astype(bool) == safe_expected).all():
+        raise ValueError("structured safe consistency mismatch")
+
+
+def build_structured_summary(raw: pd.DataFrame) -> pd.DataFrame:
+    records = []
+    for (candidate_index, macro), group in raw.groupby(
+        ["candidate_index", "macro"], sort=True
+    ):
+        ranked = group[group["structured_rank"] > 0]["structured_rank"]
+        best = group[group["structured_rank"] == 1]
+        top6 = group[(group["structured_rank"] > 0) & (group["structured_rank"] <= 6)]
+        train = group[group["split"] == "train"]
+        valid = group[group["split"] == "validation"]
+        first = group.iloc[0]
+        row = {
+            "candidate_index": int(candidate_index),
+            "macro": macro,
+            "family": first["family"],
+            "k": int(first["k"]),
+            "total_length": int(first["total_length"]),
+            "max_f_run": int(first["max_f_run"]),
+            "rotation_count": int(first["rotation_count"]),
+            "rotation_type": first["rotation_type"],
+            "trailing_f_count": int(first["trailing_f_count"]),
+            "overlaps_existing_45": bool(first["overlaps_existing_45"]),
+            "safe_count": int(group["safe"].sum()),
+            "best_count": int((group["structured_rank"] == 1).sum()),
+            "top2_count": int(((group["structured_rank"] > 0) & (group["structured_rank"] <= 2)).sum()),
+            "top3_count": int(((group["structured_rank"] > 0) & (group["structured_rank"] <= 3)).sum()),
+            "top6_count": int(((group["structured_rank"] > 0) & (group["structured_rank"] <= 6)).sum()),
+            "mean_rank": float(ranked.mean()) if len(ranked) else np.nan,
+            "median_rank": float(ranked.median()) if len(ranked) else np.nan,
+            "train_best_count": int((train["structured_rank"] == 1).sum()),
+            "validation_best_count": int((valid["structured_rank"] == 1).sum()),
+            "train_top6_count": int(((train["structured_rank"] > 0) & (train["structured_rank"] <= 6)).sum()),
+            "validation_top6_count": int(((valid["structured_rank"] > 0) & (valid["structured_rank"] <= 6)).sum()),
+            "best_mean_N": float(best["input_N"].mean()) if len(best) else np.nan,
+            "best_mean_M": float(best["input_M"].mean()) if len(best) else np.nan,
+            "best_mean_T": float(best["input_T"].mean()) if len(best) else np.nan,
+            "top6_mean_N": float(top6["input_N"].mean()) if len(top6) else np.nan,
+            "top6_mean_M": float(top6["input_M"].mean()) if len(top6) else np.nan,
+            "top6_mean_T": float(top6["input_T"].mean()) if len(top6) else np.nan,
+            "updates_existing_45_best_count": int(group["updates_existing_45_best"].sum()),
+            "enters_existing_45_top6_count": int(group["enters_existing_45_top6"].sum()),
+            "train_updates_existing_45_best_count": int(train["updates_existing_45_best"].sum()),
+            "validation_updates_existing_45_best_count": int(valid["updates_existing_45_best"].sum()),
+            "train_enters_existing_45_top6_count": int(train["enters_existing_45_top6"].sum()),
+            "validation_enters_existing_45_top6_count": int(valid["enters_existing_45_top6"].sum()),
+            "mean_score_delta_vs_existing_45_sixth": float(group["score_delta_vs_existing_45_sixth"].mean()),
+        }
+        for _, _, label in N_BANDS:
+            subset = group[group["n_band"] == label]
+            row[f"{label}_best_count"] = int((subset["structured_rank"] == 1).sum())
+            row[f"{label}_top6_count"] = int(((subset["structured_rank"] > 0) & (subset["structured_rank"] <= 6)).sum())
+        for _, _, label in M_BANDS:
+            subset = group[group["m_band"] == label]
+            row[f"{label}_best_count"] = int((subset["structured_rank"] == 1).sum())
+            row[f"{label}_top6_count"] = int(((subset["structured_rank"] > 0) & (subset["structured_rank"] <= 6)).sum())
+        for _, _, label in T_BANDS:
+            subset = group[group["t_band"] == label]
+            row[f"{label}_best_count"] = int((subset["structured_rank"] == 1).sum())
+            row[f"{label}_top6_count"] = int(((subset["structured_rank"] > 0) & (subset["structured_rank"] <= 6)).sum())
+        records.append(row)
+    return pd.DataFrame(records).sort_values("candidate_index")
+
+
+def build_structured_displacement_summary(raw: pd.DataFrame) -> pd.DataFrame:
+    displaced = raw[
+        raw["enters_existing_45_top6"].astype(bool)
+        & (raw["displaced_existing_macro"].astype(str) != "")
+    ]
+    if displaced.empty:
+        return pd.DataFrame(columns=[
+            "candidate_index", "macro", "displaced_existing_macro", "split", "count"
+        ])
+    return (
+        displaced.groupby(
+            ["candidate_index", "macro", "displaced_existing_macro", "split"],
+            sort=True,
+        )
+        .size()
+        .rename("count")
+        .reset_index()
+        .sort_values(["candidate_index", "split", "count"], ascending=[True, True, False])
+    )
+
+
+def run_structured_macro_analysis(trial: int = FIXED_MACRO_ANALYSIS_TRIAL):
+    cases = collect_unordered(
+        structured_analysis_case_worker, trial, "structured macro analysis"
+    )
+    raw = pd.DataFrame([row for case in cases for row in case["analysis_rows"]])
+    result_df = pd.DataFrame([case["result_row"] for case in cases]).sort_values("i")
+    raw = raw.sort_values(["seed", "candidate_index"])
+    validate_full_structured_analysis(raw, result_df, trial)
+    raw = add_structured_bands(raw)
+    summary = build_structured_summary(raw)
+    displacement = build_structured_displacement_summary(raw)
+    result_df.to_csv(RESULT_CSV, index=False)
+    raw.to_csv(STRUCTURED_RAW_CSV, index=False)
+    summary.to_csv(STRUCTURED_SUMMARY_CSV, index=False)
+    displacement.to_csv(STRUCTURED_DISPLACEMENT_CSV, index=False)
+    print(f"wrote: {RESULT_CSV}")
+    print(f"wrote: {STRUCTURED_RAW_CSV}")
+    print(f"wrote: {STRUCTURED_SUMMARY_CSV}")
+    print(f"wrote: {STRUCTURED_DISPLACEMENT_CSV}")
+
+
 def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument("--analyze-fixed-macros", action="store_true")
+    parser.add_argument("--analyze-structured-fixed-macros", action="store_true")
     parser.add_argument("--verify-analysis-equivalence", action="store_true")
     parser.add_argument("--trial", type=int, default=None)
     return parser.parse_args()
@@ -527,5 +846,7 @@ if __name__ == "__main__":
         run_verify_analysis_equivalence(args.trial or DAILY_TRIAL)
     elif args.analyze_fixed_macros:
         run_fixed_macro_analysis(args.trial or FIXED_MACRO_ANALYSIS_TRIAL)
+    elif args.analyze_structured_fixed_macros:
+        run_structured_macro_analysis(args.trial or FIXED_MACRO_ANALYSIS_TRIAL)
     else:
         run_simulate(args.trial or DAILY_TRIAL)

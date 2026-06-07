@@ -2,7 +2,7 @@ use proconio::input;
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, VecDeque};
+use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -77,9 +77,13 @@ const MACRO_UNION_VERSION: &str = "disabled_btop6_replacement_v1";
 const MACRO_UNION_TOP_K: usize = 6;
 const ENABLE_MACRO_BTOP6: bool = true;
 const FIXED_MACRO_ANALYSIS_ENV: &str = "AHC066_FIXED_MACRO_ANALYSIS";
+const STRUCTURED_MACRO_ANALYSIS_ENV: &str = "AHC066_STRUCTURED_MACRO_ANALYSIS";
+const STRUCTURED_MACRO_ANALYSIS_PREFIX: &str = "STRUCTURED_MACRO_ANALYSIS\t";
+const STRUCTURED_MACRO_K_MIN: usize = 2;
+const STRUCTURED_MACRO_K_MAX: usize = 12;
 const MACRO_BTOP6_VERSION: &str = "b_top6_only_v1";
 const MACRO_GREEDY_SEARCH_ITER: usize = 30000;
-const MACRO_GREEDY_SEARCH_VERSION: &str = "hc20_swap4_insert6_v1";
+const MACRO_GREEDY_SEARCH_VERSION: &str = "hc30000_swap4_insert4_segment_relocate2_len2_4_v1";
 const FIXED_MACRO_PATH_CACHE_VERSION: &str = "lazy_start_state_v1";
 const MACRO_GREEDY_CANDIDATE_SET_VERSION: &str = "top6_v1";
 const MACRO_GREEDY_CANDIDATE_NAMES: &[&str] = &[
@@ -401,6 +405,42 @@ struct FixedMacroCandidateAnalysisRecord {
     expanded: usize,
     slack: isize,
     rank: usize,
+}
+
+#[derive(Clone, Debug)]
+struct StructuredMacroCandidate {
+    candidate_index: usize,
+    macro_name: String,
+    macro_ops: Vec<char>,
+    family: &'static str,
+    k: usize,
+    total_length: usize,
+    max_f_run: usize,
+    rotation_count: usize,
+    rotation_type: &'static str,
+    trailing_f_count: usize,
+    overlaps_existing_45: bool,
+}
+
+#[derive(Clone, Debug)]
+struct StructuredMacroAnalysisRecord {
+    candidate: StructuredMacroCandidate,
+    safe: bool,
+    score: usize,
+    completed: bool,
+    v: usize,
+    a: usize,
+    expanded: usize,
+    slack: isize,
+    structured_rank: usize,
+    union_rank: usize,
+    existing_45_rank: usize,
+    updates_existing_best: bool,
+    enters_existing_top6: bool,
+    existing_45_best_score: usize,
+    existing_45_sixth_score: usize,
+    score_delta_vs_existing_45_sixth: isize,
+    displaced_existing_macro: String,
 }
 
 impl Default for FixedMacroAnalysis {
@@ -778,6 +818,7 @@ struct Solver {
     route_bias_selection_stats: RouteBiasSelectionStats,
     fixed_macro_analysis: FixedMacroAnalysis,
     fixed_macro_candidate_analysis_records: Vec<FixedMacroCandidateAnalysisRecord>,
+    structured_macro_analysis_order: Option<Vec<usize>>,
     fixed_macro_selection_stats: FixedMacroSelectionStats,
     fixed_order_search_stats: FixedOrderSearchStats,
     macro_greedy_stats: MacroGreedyStats,
@@ -829,6 +870,7 @@ impl Solver {
             route_bias_selection_stats: RouteBiasSelectionStats::default(),
             fixed_macro_analysis: FixedMacroAnalysis::default(),
             fixed_macro_candidate_analysis_records: Vec::new(),
+            structured_macro_analysis_order: None,
             fixed_macro_selection_stats: FixedMacroSelectionStats::default(),
             fixed_order_search_stats: FixedOrderSearchStats::default(),
             macro_greedy_stats: MacroGreedyStats::default(),
@@ -894,6 +936,12 @@ impl Solver {
         if ENABLE_STAGE_TIMING_LOG {
             self.stage_timing_stats.borrow_mut().a_order_search_us +=
                 stage_start.elapsed().as_micros() as u64;
+        }
+
+        // Structured macro analysis is observer-only. Preserve only the normal B input order,
+        // and only when its dedicated environment variable is enabled.
+        if std::env::var_os(STRUCTURED_MACRO_ANALYSIS_ENV).is_some() {
+            self.structured_macro_analysis_order = Some(order.clone());
         }
 
         let stage_start = Instant::now();
@@ -4430,6 +4478,213 @@ impl Solver {
         }
     }
 
+    fn generate_structured_macro_candidates() -> Vec<StructuredMacroCandidate> {
+        let families: [(&str, &str, usize); 7] = [
+            ("F^k", "", 0),
+            ("F^kR", "R", 0),
+            ("F^kL", "L", 0),
+            ("F^kRF", "R", 1),
+            ("F^kLF", "L", 1),
+            ("F^kRFF", "R", 2),
+            ("F^kLFF", "L", 2),
+        ];
+        let mut seen = HashSet::new();
+        let mut candidates = Vec::new();
+        for &(family, rotation_type, trailing_f_count) in &families {
+            for k in STRUCTURED_MACRO_K_MIN..=STRUCTURED_MACRO_K_MAX {
+                let mut macro_ops = vec!['F'; k];
+                if !rotation_type.is_empty() {
+                    macro_ops.push(rotation_type.chars().next().unwrap());
+                }
+                macro_ops.extend(std::iter::repeat('F').take(trailing_f_count));
+                let macro_name: String = macro_ops.iter().collect();
+                if !seen.insert(macro_name.clone()) {
+                    continue;
+                }
+                let overlaps_existing_45 = FIXED_MACRO_CANDIDATES
+                    .iter()
+                    .any(|&(name, _, _)| name == macro_name);
+                let candidate_index = candidates.len();
+                candidates.push(StructuredMacroCandidate {
+                    candidate_index,
+                    macro_name,
+                    macro_ops,
+                    family,
+                    k,
+                    total_length: k + usize::from(!rotation_type.is_empty()) + trailing_f_count,
+                    max_f_run: k.max(trailing_f_count),
+                    rotation_count: usize::from(!rotation_type.is_empty()),
+                    rotation_type: if rotation_type.is_empty() { "none" } else { rotation_type },
+                    trailing_f_count,
+                    overlaps_existing_45,
+                });
+            }
+        }
+        candidates
+    }
+
+    fn analyze_structured_macro_candidates(
+        &mut self,
+        order: &[usize],
+        existing_records: &[FixedMacroCandidateAnalysisRecord],
+    ) -> Vec<StructuredMacroAnalysisRecord> {
+        let graph = self.build_graph();
+        let candidates = Self::generate_structured_macro_candidates();
+        let mut records = Vec::with_capacity(candidates.len());
+
+        let mut existing_safe: Vec<(usize, usize, &str)> = existing_records
+            .iter()
+            .filter(|record| record.safe)
+            .map(|record| (record.score, record.macro_index, record.macro_name))
+            .collect();
+        existing_safe.sort_by_key(|&(score, index, _)| (score, index));
+        let existing_best_score = existing_safe.first().map_or(0, |row| row.0);
+        let existing_sixth_score = existing_safe.get(5).map_or(0, |row| row.0);
+        let existing_top6: Vec<&str> = existing_safe.iter().take(6).map(|row| row.2).collect();
+        let existing_rank_by_name: HashMap<&str, usize> = existing_safe
+            .iter()
+            .enumerate()
+            .map(|(rank, row)| (row.2, rank + 1))
+            .collect();
+
+        for candidate in candidates {
+            let answer = self.build_fixed_macro_candidate(order, &candidate.macro_ops, &graph);
+            let simulation = self.simulate_ops(&answer);
+            let completed = simulation.completed_count == self.input.m;
+            let slack = self.input.t as isize - simulation.expanded as isize;
+            let safe = answer.len() <= self.input.t && simulation.expanded <= self.input.t && completed;
+            let score = self.score_from_values(simulation.completed_count, answer.len());
+
+            let mut single_union = existing_safe.clone();
+            if !candidate.overlaps_existing_45 && safe {
+                single_union.push((score, FIXED_MACRO_CANDIDATES.len() + candidate.candidate_index, ""));
+                single_union.sort_by_key(|&(row_score, index, _)| (row_score, index));
+            }
+            let single_enters_top6 = !candidate.overlaps_existing_45
+                && safe
+                && single_union.iter().take(6).any(|row| row.1 == FIXED_MACRO_CANDIDATES.len() + candidate.candidate_index);
+            let displaced_existing_macro = if single_enters_top6 {
+                existing_top6
+                    .iter()
+                    .find(|&&name| !single_union.iter().take(6).any(|row| row.2 == name))
+                    .copied()
+                    .unwrap_or("")
+                    .to_string()
+            } else {
+                String::new()
+            };
+
+            records.push(StructuredMacroAnalysisRecord {
+                existing_45_rank: existing_rank_by_name
+                    .get(candidate.macro_name.as_str())
+                    .copied()
+                    .unwrap_or(0),
+                updates_existing_best: !candidate.overlaps_existing_45
+                    && safe
+                    && score < existing_best_score,
+                enters_existing_top6: single_enters_top6,
+                existing_45_best_score: existing_best_score,
+                existing_45_sixth_score: existing_sixth_score,
+                score_delta_vs_existing_45_sixth: score as isize - existing_sixth_score as isize,
+                displaced_existing_macro,
+                candidate,
+                safe,
+                score,
+                completed,
+                v: simulation.completed_count,
+                a: answer.len(),
+                expanded: simulation.expanded,
+                slack,
+                structured_rank: 0,
+                union_rank: 0,
+            });
+        }
+
+        let mut structured_ranked: Vec<(usize, usize)> = records
+            .iter()
+            .filter(|record| record.safe)
+            .map(|record| (record.score, record.candidate.candidate_index))
+            .collect();
+        structured_ranked.sort_by_key(|&(score, index)| (score, index));
+        for (rank, &(_, index)) in structured_ranked.iter().enumerate() {
+            records[index].structured_rank = rank + 1;
+        }
+
+        let mut union_ranked: Vec<(usize, usize, String)> = existing_safe
+            .iter()
+            .map(|&(score, index, name)| (score, index, name.to_string()))
+            .collect();
+        for record in &records {
+            if record.safe && !record.candidate.overlaps_existing_45 {
+                union_ranked.push((
+                    record.score,
+                    FIXED_MACRO_CANDIDATES.len() + record.candidate.candidate_index,
+                    record.candidate.macro_name.clone(),
+                ));
+            }
+        }
+        union_ranked.sort_by_key(|row| (row.0, row.1));
+        let union_rank_by_name: HashMap<String, usize> = union_ranked
+            .iter()
+            .enumerate()
+            .map(|(rank, row)| (row.2.clone(), rank + 1))
+            .collect();
+        for record in &mut records {
+            record.union_rank = union_rank_by_name
+                .get(record.candidate.macro_name.as_str())
+                .copied()
+                .unwrap_or(0);
+        }
+
+        records
+    }
+
+    fn structured_macro_analysis_output(
+        &self,
+        records: &[StructuredMacroAnalysisRecord],
+    ) {
+        for record in records {
+            eprintln!(
+                r#"{}{{"input_N":{},"input_M":{},"input_T":{},"candidate_index":{},"macro":"{}","family":"{}","k":{},"total_length":{},"max_f_run":{},"rotation_count":{},"rotation_type":"{}","trailing_f_count":{},"overlaps_existing_45":{},"safe":{},"score":{},"completed":{},"V":{},"M":{},"A":{},"expanded":{},"slack":{},"structured_rank":{},"structured_is_best":{},"structured_is_top6":{},"union_rank":{},"union_is_best":{},"union_is_top6":{},"existing_45_rank":{},"updates_existing_45_best":{},"enters_existing_45_top6":{},"existing_45_best_score":{},"existing_45_sixth_score":{},"score_delta_vs_existing_45_sixth":{},"displaced_existing_macro":"{}"}}"#,
+                STRUCTURED_MACRO_ANALYSIS_PREFIX,
+                self.input.n,
+                self.input.m,
+                self.input.t,
+                record.candidate.candidate_index,
+                record.candidate.macro_name,
+                record.candidate.family,
+                record.candidate.k,
+                record.candidate.total_length,
+                record.candidate.max_f_run,
+                record.candidate.rotation_count,
+                record.candidate.rotation_type,
+                record.candidate.trailing_f_count,
+                record.candidate.overlaps_existing_45,
+                record.safe,
+                record.score,
+                record.completed,
+                record.v,
+                self.input.m,
+                record.a,
+                record.expanded,
+                record.slack,
+                record.structured_rank,
+                record.structured_rank == 1,
+                record.structured_rank > 0 && record.structured_rank <= 6,
+                record.union_rank,
+                record.union_rank == 1,
+                record.union_rank > 0 && record.union_rank <= 6,
+                record.existing_45_rank,
+                record.updates_existing_best,
+                record.enters_existing_top6,
+                record.existing_45_best_score,
+                record.existing_45_sixth_score,
+                record.score_delta_vs_existing_45_sixth,
+                record.displaced_existing_macro,
+            );
+        }
+    }
+
     fn fixed_macro_candidate_analysis_output(&self) {
         for record in &self.fixed_macro_candidate_analysis_records {
             let macro_length = record.macro_name.len();
@@ -4803,13 +5058,28 @@ fn main() {
     let mut solver = Solver::new(SOLVER_SEED, start, input);
 
     let analysis_output_enabled = std::env::var_os(FIXED_MACRO_ANALYSIS_ENV).is_some();
+    let structured_analysis_enabled =
+        std::env::var_os(STRUCTURED_MACRO_ANALYSIS_ENV).is_some();
 
-    // Analysis mode is observer-only: solve exactly once through the normal path.
+    // All modes execute the normal solve exactly once.
     solver.solve();
     solver.ans();
     if analysis_output_enabled {
         solver.fixed_macro_candidate_analysis_output();
     }
-    // Keep the normal result JSON as the unique final stderr JSON line.
+    if structured_analysis_enabled {
+        let order = solver
+            .structured_macro_analysis_order
+            .as_ref()
+            .expect("structured analysis order must be preserved")
+            .clone();
+        let mut analysis_solver = Solver::new(SOLVER_SEED, start, solver.input.clone());
+        let records = analysis_solver.analyze_structured_macro_candidates(
+            &order,
+            &solver.fixed_macro_candidate_analysis_records,
+        );
+        analysis_solver.structured_macro_analysis_output(&records);
+    }
+    // The normal result JSON remains unique and is emitted after all prefixed analysis rows.
     solver.result(analysis_output_enabled);
 }
