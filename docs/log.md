@@ -1,5 +1,105 @@
 # Log
 
+## 2026-06-XX TODO: 真の1タスク4×4固定マクロ遷移コストを比較用に追加する
+
+### 変更内容
+
+* 現行4×4遷移行列を維持したまま、比較用の真の1タスク4×4遷移行列を追加。
+* 各start_dir / end_dirについてpickup方向4通りを評価し、`(output_cost, expanded_cost)`辞書順の最小コストを採用。
+* 比較用処理は`AHC066_TRUE_TRANSITION_ANALYSIS=1`の専用分析モードだけで実行し、通常探索・候補選択・最終出力には使用しない。
+* 分析対象は通常solveで選択されたB上位6。
+* 現行比較用Solverと真値比較用Solverを分離し、独立したキャッシュ・統計で分析。
+* 通常result JSONとは別に`TRUE_TRANSITION_ANALYSIS` prefix付き1行をstderrへ出力。
+* simulator.pyは変更なし。
+
+### 通常実行確認
+
+* daily合計: `34,554`
+* 50ケース換算: `11,518.00`
+* mean: `230.36`
+* median: `200.0`
+* min / max: `60 / 725`
+* baselineとの差: `0`
+* completed: `150/150`
+* `V == M`: `150/150`
+* `A <= T`: `150/150`
+* `expanded <= T`: `150/150`
+* min slack: `59`
+
+### seed 0 真の遷移行列比較
+
+* input N / M / T: `15 / 29 / 1674`
+* 分析対象: B上位6
+* 比較マクロ数: `6`
+* 比較タスク数: `174`
+* 比較エントリ数: `81,432`
+* 両方reachable: `81,432`
+* currentのみreachable: `0`
+* trueのみreachable: `0`
+* 両方unreachable: `0`
+* true < current: `9,256`
+* true == current: `72,176`
+* true > current: `0`
+* 改善率: `11.36%`
+* output improvement sum: `7,767`
+* output improvement max: `2`
+* output improvement average: `0.839`
+* expanded improvement sum: `41,068`
+* expanded improvement max: `60`
+* 改善タスク数: `145/174`
+* 改善行列数: `5/6`
+* pickup方向相違数: `33,411`
+* pickup方向変更による改善数: `9,256`
+* 現行行列構築時間: `218,859us`
+* 真の行列構築時間: `213,396us`
+* 時間比率: `0.975`
+
+### 考察
+
+* pickup方向を局所最適の1方向へ固定する現行近似には、広範囲な改善余地がある。
+* 比較エントリの約11.36%で真の遷移コストが改善した。
+* 174タスク・マクロ組のうち145で改善があり、6マクロ中5マクロで改善した。
+* trueがcurrentより悪化するケースは0で、理論上期待される関係と一致した。
+* output costの1セル当たり改善は最大2だが、改善箇所が多いため順序全体での累積改善が期待できる。
+* 真の行列構築時間は現行と同等であり、少なくともこのseedでは追加計算コストは問題にならなかった。
+* `compared_cell_count`は単純な4×4セル数より大きいため、次TODOで実際のカウント単位を確認する。
+
+### 判断
+
+* 比較実装は正しく動作している可能性が高い。
+* 真の順序DPへ進む価値は十分にある。
+* 次TODOは、同一順序・同一固定マクロに対する真の向き4状態DP評価器の追加とする。
+* 通常探索・候補復元にはまだ適用しない。
+* 次段階でもsimulator.py変更・10,000 seed実行は行わない。
+
+### seed 1 真の遷移行列比較
+
+* input N / M / T: `13 / 11 / 3205`
+* 分析対象: B上位6
+* 比較マクロ数: `6`
+* 比較タスク数: `66`
+* 比較エントリ数: `11,880`
+* 両方reachable: `11,880`
+* currentのみreachable: `0`
+* trueのみreachable: `0`
+* 両方unreachable: `0`
+* true < current: `2,373`
+* true == current: `9,507`
+* true > current: `0`
+* 改善率: `19.97%`
+* output improvement sum: `2,229`
+* output improvement max: `2`
+* output improvement average: `0.939`
+* expanded improvement sum: `6,524`
+* expanded improvement max: `20`
+* 改善タスク数: `51/66`
+* 改善行列数: `6/6`
+* pickup方向相違数: `6,585`
+* pickup方向変更による改善数: `2,373`
+* 現行行列構築時間: `56,951us`
+* 真の行列構築時間: `57,339us`
+* 時間比率: `1.007`
+
 ## 2026-06-XX TODO: segment reverse近傍の比率を4:4:2:1で再検証する
 
 ### 変更内容
