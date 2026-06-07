@@ -89,6 +89,53 @@ const DYNAMIC_MACRO_MIN_LEN: usize = 2;
 const DYNAMIC_MACRO_MAX_LEN: usize = 16;
 const DYNAMIC_MACRO_EXPECTED_CANDIDATE_COUNT: usize = 285;
 
+const BAND_MACRO_ANALYSIS_ENV: &str = "AHC066_BAND_MACRO_ANALYSIS";
+const BAND_MACRO_VERSION: &str = "n_band_dynamic_rank_v1";
+const BAND_SMALL_MAX_N: usize = 12;
+const BAND_MEDIUM_MAX_N: usize = 16;
+const BAND_COMPACT_COUNT: usize = 24;
+const BAND_MEDIUM_COUNT: usize = 36;
+const BAND_FULL_COUNT: usize = 45;
+const BAND_SMALL_MACROS: &[&str] = &[
+    "FFFFFFFLF", "FFFFFFFLFF", "FFRFFFFF", "FFRFFF", "FRFFFF", "FFFFFRF",
+    "FFFFLFFFFFFF", "FFFFRFFF", "FFFFLFFF", "FLFFFFF", "FFFLFFF", "FFFLFFFF",
+    "RFFFF", "FFLFFF", "FFFFFFFRFFF", "FFLFFFF", "FFFFFFFLFFF", "FFFFFFLFFFF",
+    "FFLFF", "FFFFFFRF", "FFFFR", "FFFFRFF", "FFFFFFRFF", "FFFFFFFL",
+    "FFFRF", "FFFFFFFR", "FFFLF", "FFFFLFFFFFF", "FFFFFLFF", "FFRF",
+    "FRFFFFF", "LFFFFF", "FFFFFFFRFF", "FFFFRF", "FLFFFF", "FFFR",
+    "FFFFFFLF", "FRFFF", "FFRFFFF", "FFFRFF", "FFFRFFFF", "FFFFFLF",
+    "FFFFFFFFLFF", "FFFRFFF", "FFFFLFFFFF",
+];
+const BAND_MEDIUM_MACROS: &[&str] = &[
+    "FFFFRFFF", "FFFFFFFRF", "FFFFFFFLF", "FFFFRFF", "FFFFFFFFFFFFRFFF",
+    "FFFFFFFRFFFFF", "FFFLFFFFFFF", "FFFLFFFFFF", "FFFFFFFRFFFF", "FRFFFF",
+    "FFFLFFFF", "FFLFFFFF", "FFFFLFFFFF", "FFFLFFFFF", "FFFFFRFFF",
+    "FFFFFFFFLFF", "FFFFFFLFF", "FFFFFFFRFF", "FFFFFRFFFFFFFFF", "FLFFFFFFFF",
+    "FFFFRFFFF", "FFFFFFFFFRFFFFF", "FFFFFFLFFFFF", "FFFFFFFFFLFFFF", "FRFFFFFFF",
+    "FFFFFFFFLFFFF", "FFFFLFFFFFFF", "FFFFFFFRFFF", "FFFFFFFFRFFFF", "FFFFFFLFFF",
+    "FFLFFFFFF", "FFLFFFF", "FRFFFFF", "FRFFF", "FFFFFFL", "RFFFFF",
+    "FFFFFRFF", "FFFFLFFFFFF", "FFFFFFFFFLFF", "FFFFFFRFFFFF", "FFFFLFF",
+    "FFFFFL", "FFFFFFFFLF", "FFFFFFFFFL", "FFFFFFFFFRFF",
+];
+const BAND_LARGE_MACROS: &[&str] = &[
+    "FFFFFFFFFFRFFFF", "FFFFFFFFFFFRFFFF", "FFFFFFFFFFFFLFFF", "FFFFFFRFFFFFFF",
+    "FFFFFFFFFFFFLFF", "FFFFFFLFFFFF", "FFFFFFFFFFFFRFFF", "FFFFFFFFFRFFFFF",
+    "FFFFFFFLFFFFFF", "FFFFFFFFFLFFFF", "FFFFFFLFFFFFFF", "FFFFFFFFFLFFF",
+    "FFFFFRFFFFFFF", "FFFFRFFF", "FFFRFFFFFFFF", "FFRFFFFFFF",
+    "FFFFFFFFFFFLFFF", "FFFFFRFF", "FFFFFLFFFFFFFFFF", "FFLFFFFFFFF",
+    "FFFFFFFRFFF", "FFFFFFFFFFLFFF", "FFFFLFFFFFFFFFF", "FFRFFFFF",
+    "FFFFFFFFLFFF", "FFFFFFRFFFFFFFFF", "FFFFFFFFRF", "FFFFFFFFFRFF",
+    "FFFFFRFFF", "FFFFFFFFFFL", "FFFLFFFFFFF", "FFFFFFFFFLFFFFF",
+    "FFLFFFF", "FFFFFFRFF", "FFFFFFFFFRFFFF", "FFFFFFFFFFRFFF",
+    "FFFFFFFFRFFFF", "FFFFFRFFFFFF", "FFFFFFFFFRFFF", "FFFFFFFFRFFF",
+    "FFFFFFFRFF", "FFFFFFRFFF", "FFFFFFRFFFF", "FFFFFRFFFFFFFF",
+    "FFFFFFFFFFFRFFF",
+];
+const BAND_FIXED_INSURANCE_MACROS: &[&str] = &[
+    "FFFFFFRFF", "FFFFFLF", "FFFFFFFFLFF", "FFFFFFLFF", "FFFFFFFFFR",
+    "FFFFFFFFFRF", "FFFFFFFLF", "FFFFFL", "FFFFLF", "FFFFR",
+];
+
 const TRUE_ORDER_DP_ANALYSIS_PREFIX: &str = "TRUE_ORDER_DP_ANALYSIS\t";
 const ENABLE_TRUE_ORDER_DP_CANDIDATE: bool = true;
 const STRUCTURED_MACRO_K_MIN: usize = 2;
@@ -1078,6 +1125,76 @@ struct DynamicCSeriesResult {
     slack: isize,
 }
 
+
+#[derive(Clone, Copy, Debug)]
+enum NBand {
+    Small,
+    Medium,
+    Large,
+}
+
+impl NBand {
+    fn from_n(n: usize) -> Self {
+        if n <= BAND_SMALL_MAX_N { Self::Small }
+        else if n <= BAND_MEDIUM_MAX_N { Self::Medium }
+        else { Self::Large }
+    }
+    fn name(self) -> &'static str {
+        match self { Self::Small => "small", Self::Medium => "medium", Self::Large => "large" }
+    }
+    fn macros(self) -> &'static [&'static str] {
+        match self { Self::Small => BAND_SMALL_MACROS, Self::Medium => BAND_MEDIUM_MACROS, Self::Large => BAND_LARGE_MACROS }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct BandMacroSeriesResult {
+    name: String,
+    candidate_count: usize,
+    top6_macros: String,
+    fixed45_overlap_count: usize,
+    suffix_ge3_count: usize,
+    score: usize,
+    best_macro: String,
+    best_b_rank: isize,
+    best_outside_fixed45: bool,
+    b_eval_time_us: u64,
+    b_dijkstra_time_us: u64,
+    b_transition_time_us: u64,
+    c_build_time_us: u64,
+    c_search_time_us: u64,
+    true_dp_time_us: u64,
+    completed: bool,
+    v_eq_m: bool,
+    a_le_t: bool,
+    expanded_le_t: bool,
+    min_slack: isize,
+    mismatch: bool,
+    fallback: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+struct BandMacroAnalysisStats {
+    enabled: bool,
+    version: String,
+    n_band: String,
+    compact_count: usize,
+    medium_count: usize,
+    full_count: usize,
+    insurance_count: usize,
+    recommended_count: usize,
+    baseline: BandMacroSeriesResult,
+    compact: BandMacroSeriesResult,
+    medium: BandMacroSeriesResult,
+    full: BandMacroSeriesResult,
+    insured: BandMacroSeriesResult,
+    best_series: String,
+    best_macro: String,
+    best_b_rank: isize,
+    best_outside_fixed45: bool,
+    experiment_total_time_us: u64,
+}
+
 struct Solver {
     rng: StdRng,
     start: Instant,
@@ -1235,7 +1352,9 @@ impl Solver {
         if std::env::var_os(TRUE_ORDER_DP_ANALYSIS_ENV).is_some() {
             self.true_order_dp_analysis_base_order = Some(order.clone());
         }
-        if std::env::var_os(DYNAMIC_MACRO_SEARCH_ENV).is_some() {
+        if std::env::var_os(DYNAMIC_MACRO_SEARCH_ENV).is_some()
+            || std::env::var_os(BAND_MACRO_ANALYSIS_ENV).is_some()
+        {
             self.dynamic_macro_analysis_order = Some(order.clone());
         }
 
@@ -6341,6 +6460,351 @@ impl Solver {
         }
     }
 
+
+    fn suffix_f_run(name: &str) -> usize {
+        name.as_bytes().iter().rev().take_while(|&&c| c == b'F').count()
+    }
+
+    fn band_macro_names(band: NBand, limit: usize, insurance: bool) -> Vec<String> {
+        let mut result = Vec::new();
+        let mut seen = HashSet::new();
+        for &name in band.macros().iter().take(limit) {
+            if seen.insert(name) { result.push(name.to_string()); }
+        }
+        if insurance {
+            for &name in BAND_FIXED_INSURANCE_MACROS {
+                if seen.insert(name) { result.push(name.to_string()); }
+            }
+        }
+        result
+    }
+
+    fn run_band_macro_series(
+        input: &Input,
+        start: Instant,
+        base_order: &[usize],
+        series_name: &str,
+        names: &[String],
+    ) -> BandMacroSeriesResult {
+        let mut solver = Solver::new(DYNAMIC_MACRO_SEARCH_SEED, start, input.clone());
+        let graph = solver.build_graph();
+        let fixed45: HashSet<&str> = FIXED_MACRO_CANDIDATES.iter().map(|&(n, _, _)| n).collect();
+        let b_start = Instant::now();
+        let mut ranked = Vec::new();
+        for (index, name) in names.iter().enumerate() {
+            let ops: Vec<char> = name.chars().collect();
+            let Some(shape) = DynamicMacroShape::from_ops(&ops) else { continue; };
+            let eval = solver.evaluate_dynamic_macro_for_b(base_order, &shape, &graph);
+            if eval.safe { ranked.push((eval.score, index, shape)); }
+        }
+        ranked.sort_by_key(|x| (x.0, x.1));
+        let b_eval_time_us = b_start.elapsed().as_micros() as u64;
+        let timing = solver.stage_timing_stats.borrow();
+        let b_dijkstra_time_us = timing.fixed_macro_dijkstra_us;
+        let b_transition_time_us = timing.transition_matrix_build_us;
+        drop(timing);
+        let top6: Vec<DynamicMacroShape> = ranked.iter().take(6).map(|x| x.2.clone()).collect();
+        let top6_names: Vec<String> = top6.iter().map(DynamicMacroShape::to_name).collect();
+        let mut result = BandMacroSeriesResult {
+            name: series_name.to_string(), candidate_count: names.len(),
+            top6_macros: top6_names.join("|"),
+            fixed45_overlap_count: top6_names.iter().filter(|n| fixed45.contains(n.as_str())).count(),
+            suffix_ge3_count: top6_names.iter().filter(|n| Self::suffix_f_run(n) >= 3).count(),
+            score: input.t * input.m, best_b_rank: -1, min_slack: input.t as isize,
+            b_eval_time_us, b_dijkstra_time_us, b_transition_time_us, ..BandMacroSeriesResult::default()
+        };
+        let mut c_results = Vec::new();
+        for shape in &top6 {
+            let c = Self::run_dynamic_single_c_series(input, start, shape);
+            result.c_build_time_us += c.build_time_us;
+            result.c_search_time_us += c.search_time_us;
+            result.true_dp_time_us += c.true_dp_time_us;
+            c_results.push(c);
+        }
+        c_results.sort_by_key(|c| (c.score, top6_names.iter().position(|n| n == &c.best_macro).unwrap_or(usize::MAX)));
+        if let Some(best) = c_results.iter().find(|c| c.safe) {
+            result.score = best.score;
+            result.best_macro = best.best_macro.clone();
+            result.best_b_rank = top6_names.iter().position(|n| n == &best.best_macro).map(|x| x as isize + 1).unwrap_or(-1);
+            result.best_outside_fixed45 = !fixed45.contains(best.best_macro.as_str());
+            result.completed = best.completed;
+            result.v_eq_m = best.completed;
+            result.a_le_t = best.a <= input.t;
+            result.expanded_le_t = best.expanded <= input.t;
+            result.min_slack = best.slack;
+        } else { result.fallback = true; }
+        result
+    }
+
+    fn run_band_macro_analysis(
+        &self,
+        base_order: &[usize],
+        baseline_score: usize,
+        baseline_best_macro: &str,
+    ) -> BandMacroAnalysisStats {
+        let experiment_start = Instant::now();
+        let band = NBand::from_n(self.input.n);
+        let compact_names = Self::band_macro_names(band, BAND_COMPACT_COUNT, false);
+        let medium_names = Self::band_macro_names(band, BAND_MEDIUM_COUNT, false);
+        let full_names = Self::band_macro_names(band, BAND_FULL_COUNT, false);
+        let insured_names = Self::band_macro_names(band, BAND_MEDIUM_COUNT, true);
+        let baseline_eval = self.evaluate_candidate(&self.answer);
+        let baseline_top6: Vec<&str> = self
+            .macro_btop6_stats
+            .macros
+            .split('|')
+            .filter(|name| !name.is_empty())
+            .collect();
+        let fixed45: HashSet<&str> =
+            FIXED_MACRO_CANDIDATES.iter().map(|&(name, _, _)| name).collect();
+        let baseline_timing = self.stage_timing_stats.borrow();
+        let baseline = BandMacroSeriesResult {
+            name: "baseline".to_string(),
+            candidate_count: FIXED_MACRO_CANDIDATES.len(),
+            top6_macros: self.macro_btop6_stats.macros.clone(),
+            fixed45_overlap_count: baseline_top6
+                .iter()
+                .filter(|name| fixed45.contains(**name))
+                .count(),
+            suffix_ge3_count: baseline_top6
+                .iter()
+                .filter(|name| Self::suffix_f_run(name) >= 3)
+                .count(),
+            score: baseline_score,
+            best_macro: baseline_best_macro.to_string(),
+            best_b_rank: self.macro_btop6_stats.best_b_rank as isize,
+            best_outside_fixed45: false,
+            b_eval_time_us: baseline_timing.b_fixed_macro_45_us,
+            b_dijkstra_time_us: baseline_timing.fixed_macro_dijkstra_us,
+            b_transition_time_us: baseline_timing.transition_matrix_build_us,
+            c_build_time_us: baseline_timing.c_btop6_build_us,
+            c_search_time_us: baseline_timing.c_btop6_search_us,
+            true_dp_time_us: 0,
+            completed: baseline_eval.completed,
+            v_eq_m: baseline_eval.completed,
+            a_le_t: baseline_eval.a <= self.input.t,
+            expanded_le_t: baseline_eval.expanded <= self.input.t,
+            min_slack: baseline_eval.slack,
+            ..BandMacroSeriesResult::default()
+        };
+        drop(baseline_timing);
+        let compact = Self::run_band_macro_series(&self.input, self.start, base_order, "compact", &compact_names);
+        let medium = Self::run_band_macro_series(&self.input, self.start, base_order, "medium", &medium_names);
+        let full = Self::run_band_macro_series(&self.input, self.start, base_order, "full", &full_names);
+        let insured = Self::run_band_macro_series(&self.input, self.start, base_order, "insured", &insured_names);
+        let mut best = &baseline;
+        for candidate in [&compact, &medium, &full, &insured] {
+            if candidate.completed && candidate.score < best.score { best = candidate; }
+        }
+        let best_series = best.name.clone();
+        let best_macro = best.best_macro.clone();
+        let best_b_rank = best.best_b_rank;
+        let best_outside_fixed45 = best.best_outside_fixed45;
+        BandMacroAnalysisStats {
+            enabled: true, version: BAND_MACRO_VERSION.to_string(), n_band: band.name().to_string(),
+            compact_count: compact_names.len(), medium_count: medium_names.len(), full_count: full_names.len(),
+            insurance_count: BAND_FIXED_INSURANCE_MACROS.len(), recommended_count: insured_names.len(),
+            baseline, compact, medium, full, insured,
+            best_series, best_macro, best_b_rank, best_outside_fixed45,
+            experiment_total_time_us: experiment_start.elapsed().as_micros() as u64,
+        }
+    }
+
+    fn band_macro_result_output(&self, stats: &BandMacroAnalysisStats) {
+        fn json_string(value: &str) -> String {
+            let mut escaped = String::with_capacity(value.len() + 2);
+            escaped.push('"');
+            for c in value.chars() {
+                match c {
+                    '"' => escaped.push_str("\\\""),
+                    '\\' => escaped.push_str("\\\\"),
+                    '\n' => escaped.push_str("\\n"),
+                    '\r' => escaped.push_str("\\r"),
+                    '\t' => escaped.push_str("\\t"),
+                    c if c.is_control() => {
+                        use std::fmt::Write;
+                        let _ = write!(escaped, "\\u{:04x}", c as u32);
+                    }
+                    c => escaped.push(c),
+                }
+            }
+            escaped.push('"');
+            escaped
+        }
+
+        fn push_series_fields(
+            fields: &mut Vec<String>,
+            prefix: &str,
+            series: &BandMacroSeriesResult,
+            baseline_score: usize,
+        ) {
+            let gain = baseline_score as isize - series.score as isize;
+            fields.push(format!("\"{prefix}_score\":{}", series.score));
+            fields.push(format!("\"{prefix}_gain\":{gain}"));
+            fields.push(format!(
+                "\"{prefix}_candidate_count\":{}",
+                series.candidate_count
+            ));
+            fields.push(format!(
+                "\"{prefix}_fixed45_overlap_count\":{}",
+                series.fixed45_overlap_count
+            ));
+            fields.push(format!(
+                "\"{prefix}_suffix_ge3_count\":{}",
+                series.suffix_ge3_count
+            ));
+            fields.push(format!(
+                "\"{prefix}_top6_macros\":{}",
+                json_string(&series.top6_macros)
+            ));
+            fields.push(format!(
+                "\"{prefix}_best_macro\":{}",
+                json_string(&series.best_macro)
+            ));
+            fields.push(format!(
+                "\"{prefix}_best_b_rank\":{}",
+                series.best_b_rank
+            ));
+            fields.push(format!(
+                "\"{prefix}_best_outside_fixed45\":{}",
+                series.best_outside_fixed45
+            ));
+            fields.push(format!(
+                "\"{prefix}_b_eval_time_us\":{}",
+                series.b_eval_time_us
+            ));
+            fields.push(format!(
+                "\"{prefix}_b_dijkstra_time_us\":{}",
+                series.b_dijkstra_time_us
+            ));
+            fields.push(format!(
+                "\"{prefix}_b_transition_time_us\":{}",
+                series.b_transition_time_us
+            ));
+            fields.push(format!(
+                "\"{prefix}_c_build_time_us\":{}",
+                series.c_build_time_us
+            ));
+            fields.push(format!(
+                "\"{prefix}_c_search_time_us\":{}",
+                series.c_search_time_us
+            ));
+            fields.push(format!(
+                "\"{prefix}_true_dp_time_us\":{}",
+                series.true_dp_time_us
+            ));
+            fields.push(format!(
+                "\"{prefix}_completed\":{}",
+                series.completed
+            ));
+            fields.push(format!("\"{prefix}_v_eq_m\":{}", series.v_eq_m));
+            fields.push(format!("\"{prefix}_a_le_t\":{}", series.a_le_t));
+            fields.push(format!(
+                "\"{prefix}_expanded_le_t\":{}",
+                series.expanded_le_t
+            ));
+            fields.push(format!(
+                "\"{prefix}_min_slack\":{}",
+                series.min_slack
+            ));
+            fields.push(format!(
+                "\"{prefix}_mismatch\":{}",
+                series.mismatch
+            ));
+            fields.push(format!(
+                "\"{prefix}_fallback\":{}",
+                series.fallback
+            ));
+        }
+
+        let baseline_score = stats.baseline.score;
+        let mut fields = vec![
+            format!("\"score\":{baseline_score}"),
+            format!("\"input_N\":{}", self.input.n),
+            format!("\"input_M\":{}", self.input.m),
+            format!("\"input_T\":{}", self.input.t),
+            format!("\"band_macro_enabled\":{}", stats.enabled),
+            format!(
+                "\"band_macro_version\":{}",
+                json_string(&stats.version)
+            ),
+            format!(
+                "\"band_macro_n_band\":{}",
+                json_string(&stats.n_band)
+            ),
+            format!(
+                "\"band_macro_compact_count\":{}",
+                stats.compact_count
+            ),
+            format!(
+                "\"band_macro_medium_count\":{}",
+                stats.medium_count
+            ),
+            format!("\"band_macro_full_count\":{}", stats.full_count),
+            format!(
+                "\"band_macro_insurance_count\":{}",
+                stats.insurance_count
+            ),
+            format!(
+                "\"band_macro_recommended_count\":{}",
+                stats.recommended_count
+            ),
+            format!(
+                "\"band_macro_best_series\":{}",
+                json_string(&stats.best_series)
+            ),
+            format!(
+                "\"band_macro_best_macro\":{}",
+                json_string(&stats.best_macro)
+            ),
+            format!(
+                "\"band_macro_best_b_rank\":{}",
+                stats.best_b_rank
+            ),
+            format!(
+                "\"band_macro_best_outside_fixed45\":{}",
+                stats.best_outside_fixed45
+            ),
+            format!(
+                "\"band_macro_experiment_total_time_us\":{}",
+                stats.experiment_total_time_us
+            ),
+        ];
+
+        push_series_fields(
+            &mut fields,
+            "band_macro_baseline",
+            &stats.baseline,
+            baseline_score,
+        );
+        push_series_fields(
+            &mut fields,
+            "band_macro_compact",
+            &stats.compact,
+            baseline_score,
+        );
+        push_series_fields(
+            &mut fields,
+            "band_macro_medium",
+            &stats.medium,
+            baseline_score,
+        );
+        push_series_fields(
+            &mut fields,
+            "band_macro_full",
+            &stats.full,
+            baseline_score,
+        );
+        push_series_fields(
+            &mut fields,
+            "band_macro_insured",
+            &stats.insured,
+            baseline_score,
+        );
+
+        eprintln!("{{{}}}", fields.join(","));
+    }
+
     fn run_dynamic_macro_experiment(
         &self,
         base_order: &[usize],
@@ -6929,6 +7393,8 @@ fn main() {
         std::env::var_os(TRUE_ORDER_DP_ANALYSIS_ENV).is_some();
     let dynamic_macro_search_enabled =
         std::env::var_os(DYNAMIC_MACRO_SEARCH_ENV).is_some();
+    let band_macro_analysis_enabled =
+        std::env::var_os(BAND_MACRO_ANALYSIS_ENV).is_some();
 
     // All modes execute the normal solve exactly once.
     solver.solve();
@@ -7022,6 +7488,16 @@ fn main() {
             &baseline_best_macro,
         );
     }
-    // The normal result JSON remains unique and is emitted after all prefixed analysis rows.
+    let band_macro_stats = if band_macro_analysis_enabled {
+        let base_order = solver.dynamic_macro_analysis_order.as_ref()
+            .expect("band macro analysis order must be preserved").clone();
+        let baseline_score = solver.evaluate_candidate(&solver.answer).score;
+        let baseline_best_macro = solver.macro_btop6_stats.best_macro.clone();
+        Some(solver.run_band_macro_analysis(&base_order, baseline_score, &baseline_best_macro))
+    } else { None };
+    // Normal mode remains byte-for-byte on the existing result path.
     solver.result(analysis_output_enabled);
+    if let Some(stats) = band_macro_stats.as_ref() {
+        solver.band_macro_result_output(stats);
+    }
 }

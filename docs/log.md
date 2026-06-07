@@ -1,5 +1,135 @@
 # Log
 
+## 2026-06-XX TODO: 動的全列挙結果からN帯別候補集合へ圧縮する
+
+### 変更内容
+
+* dynamic exhaustive 285候補のresult.csvを集計。
+* N=10..12、13..16、17..20の3帯ごとに有力固定マクロを選定。
+* 各N帯についてCompact / Medium / Full-size候補集合を定義。
+* unionでfixed由来bestだったseedを分析し、fixed insurance候補を選定。
+* 各候補集合をB評価し、上位6へ従来のC探索・真DP候補を適用。
+* マクロ文字列由来の独立RNGで系列間比較を公平化。
+* 通常提出モードは変更せず、専用分析モードだけで比較。
+* simulator.pyへ系列別・N帯別・train/validation別集計を追加。
+
+### 候補数
+
+| N帯     | Compact | Medium | Full | Insurance込み |
+| ------ | ------: | -----: | ---: | ----------: |
+| 10..12 |      24 |     36 |   45 |          43 |
+| 13..16 |      24 |     36 |   45 |          43 |
+| 17..20 |      24 |     36 |   45 |          45 |
+
+### 通常実行確認
+
+* baseline daily: `34,394`
+* 通常score一致: 確認
+* 通常提出モードへの副作用: なし
+
+### 全体結果
+
+| 系列       |  daily | baseline差 |  改善 |  同値 | 悪化 |
+| -------- | -----: | --------: | --: | --: | -: |
+| baseline | 34,394 |         0 |   0 | 150 |  0 |
+| compact  | 33,711 |      -683 |  94 |  20 | 36 |
+| medium   | 33,582 |      -812 | 104 |  24 | 22 |
+| full     | 33,550 |      -844 | 107 |  26 | 17 |
+| insured  | 33,567 |      -827 | 104 |  26 | 20 |
+
+### train / validation
+
+| 系列      | train score | train gain | validation score | validation gain |
+| ------- | ----------: | ---------: | ---------------: | --------------: |
+| compact |      22,312 |        456 |           11,399 |             227 |
+| medium  |      22,236 |        532 |           11,346 |             280 |
+| full    |      22,208 |        560 |           11,342 |             284 |
+| insured |      22,224 |        544 |           11,343 |             283 |
+
+### N帯別
+
+#### N=10..12
+
+* seed数: `41`
+* compact gain: `100`
+* medium gain: `123`
+* full gain: `123`
+* insured gain: `123`
+
+#### N=13..16
+
+* seed数: `73`
+* compact gain: `211`
+* medium gain: `272`
+* full gain: `304`
+* insured gain: `285`
+
+#### N=17..20
+
+* seed数: `36`
+* compact gain: `372`
+* medium gain: `417`
+* full gain: `417`
+* insured gain: `419`
+
+### 系列間比較
+
+* Compact → Medium:
+
+  * Medium改善: `31`
+  * 同値: `117`
+  * Compact改善: `2`
+  * 合計改善: `129`
+* Medium → Full:
+
+  * Full改善: `7`
+  * 同値: `143`
+  * Medium改善: `0`
+  * 合計改善: `32`
+* Full → Insured:
+
+  * Full改善: `6`
+  * 同値: `141`
+  * Insured改善: `3`
+  * Fullが合計`17`良い
+
+### safety
+
+* 全系列completed: `150/150`
+* 全系列`V == M`: `150/150`
+* 全系列`A <= T`: `150/150`
+* 全系列`expanded <= T`: `150/150`
+* mismatch: `0`
+* fallback: `0`
+* min slack: `42`
+
+### 実行時間
+
+* 実験全系列total平均: 約`3.99秒/seed`
+* Full B評価平均: 約`609ms`
+* Full B Dijkstra平均: 約`604ms`
+* Full C build平均: 約`127ms`
+* Full C search平均: 約`341ms`
+* Full true DP平均: 約`3.9ms`
+
+### 考察
+
+* Full-size 45候補はbaselineを844改善した。
+* dynamic exhaustive union改善876のうち約96.3%を、45候補だけで維持した。
+* FullはMediumに対して悪化seed0で、7seedを追加改善した。
+* train・validationとも約2.4%改善し、一貫性がある。
+* fixed insuranceはLarge帯で2改善したが、全体ではFullより17悪化した。
+* 現行45にない候補が92/150seedでbestとなり、N帯別候補集合は固定45の探索漏れを補っている。
+* 候補数45を維持できるため、提出可能化の見込みは高い。
+
+### 判断
+
+* N帯別Full-size 45候補を採用候補とする。
+* fixed insuranceは採用しない。
+* 次TODOは、通常モードの固定45候補をN帯別Full 45候補へ置換し、単独dailyと実行時間を確認する。
+* Compact / Medium / insured比較系列は通常実行から外す。
+* 10,000 seed分析は行わない。
+
 ## 2026-06-XX TODO: 動的固定マクロ探索を全列挙化しresult.csvへ統合する
 
 ### 変更内容
