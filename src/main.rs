@@ -100,6 +100,145 @@ const TASK_LOCAL_PROXY_MAX_LEN: usize = 16;
 const TASK_LOCAL_PROXY_TOP_K: usize = 30;
 const ROT2_FIXED_EXPANSION_ENV: &str = "AHC066_ROT2_FIXED_EXPANSION";
 const ROT2_FIXED_EXPANSION_VERSION: &str = "rot2_fixed20_v1_from_task_local_20seed";
+
+const ROT2_RESELECT_ENV: &str = "AHC066_ROT2_RESELECT_45";
+const ROT2_RESELECT_VERSION: &str = "rot2_reselect45_v1_from_v20_5";
+
+const ROT2_RESELECT_SMALL_FREQUENCY: &[&str] = &[
+    "FFFFFFFFLFFFL", "FFRFFFFFLF", "FFFFFFFRFFFFFR", "FFFFFFLFFFL",
+    "FFRFFFFFFFLF", "FRFFFF", "FFRFFF", "FFRFFFFF",
+    "FFFFFFFFLFFFFL", "FFFFFFFLFFFFL", "FFFFRFF", "FFFFLFFFL",
+    "FFFFR", "FFFLFFFFFFFFFFRF", "RFFFF", "RFFFLFFF",
+    "FFFRF", "FFFFFRF", "FFLFFF", "FFFFFFFL",
+    "FFFFFFFLFF", "FFFFFFFR", "FRFFFFF", "FFFLF",
+    "FFFFLFFFFFF", "FFRF", "FFFLFFF", "FLFFFFF",
+    "FFLFF", "FFFFRF", "FFFFFFFFFLFFFFL", "LFFFFFFFFLFF",
+    "FRFFF", "FFFR", "FFFRFFF", "FFFRFFFFFLF",
+    "FFRFFFF", "FFFRFF", "FFFFFLFF", "FFFRFFFF",
+    "FFFFFLF", "FFLFFFF", "FFFFRFFF", "FLFFFF",
+    "FFFFFFRF",
+];
+
+const ROT2_RESELECT_SMALL_GAIN: &[&str] = &[
+    "FFFFFFFFLFFFL", "FFRFFFFFFFLF", "FFRFFFFFLF", "FFFFFFFRFFFFFR",
+    "FFFFFFLFFFL", "FFFLFFFFFFFFFFRF", "FFFFFFFLFFFFL", "RFFFLFFF",
+    "FFFFFFFFLFFFFL", "FFFFLFFFL", "FRFFFF", "FFRFFF",
+    "FFRFFFFF", "FFFFRFF", "FFFFR", "FFFFFRF",
+    "RFFFF", "FFFRF", "FFFFFFFLFF", "FFLFFF",
+    "FFFFFFFL", "FFFFFFFR", "FFFLF", "FRFFFFF",
+    "FLFFFFF", "FFFLFFF", "FFFFLFFFFFF", "FFRF",
+    "FFLFF", "FFFFRF", "LFFFFFFFFLFF", "FFFFFFFFFLFFFFL",
+    "FRFFF", "FFFR", "FFFRFFF", "FFFFFLFF",
+    "FFRFFFF", "FFFRFF", "FFFRFFFF", "FFFRFFFFFLF",
+    "FFFFRFFF", "FFLFFFF", "FFFFFFRF", "FLFFFF",
+    "FFFFFLF",
+];
+
+const ROT2_RESELECT_SMALL_BALANCED: &[&str] = &[
+    "FFFFFFFFLFFFL", "FFRFFFFFLF", "FFRFFFFFFFLF", "FFFFFFFRFFFFFR",
+    "FFFFFFLFFFL", "FRFFFF", "FFFFFFFLFFFFL", "FFFFFFFFLFFFFL",
+    "FFRFFF", "FFFLFFFFFFFFFFRF", "FFRFFFFF", "FFFFLFFFL",
+    "RFFFLFFF", "FFFFRFF", "FFFFR", "RFFFF",
+    "FFFFFRF", "FFFRF", "FFLFFF", "FFFFFFFLFF",
+    "FFFFFFFL", "FFFFFFFR", "FFFLF", "FRFFFFF",
+    "FFFFLFFFFFF", "FLFFFFF", "FFFLFFF", "FFRF",
+    "FFLFF", "FFFFRF", "LFFFFFFFFLFF", "FFFFFFFFFLFFFFL",
+    "FRFFF", "FFFR", "FFFRFFF", "FFRFFFF",
+    "FFFFFLFF", "FFFRFF", "FFFRFFFFFLF", "FFFRFFFF",
+    "FFFFRFFF", "FFLFFFF", "FFFFFLF", "FFFFFFRF",
+    "FLFFFF",
+];
+
+const ROT2_RESELECT_MEDIUM_FREQUENCY: &[&str] = &[
+    "FFFRFFFFFLF", "FFFFFFFFLFFFL", "FFFFFFFFFRFFR", "FFFFRFF",
+    "FFRFFFFFFFLF", "FFRFFFFFLF", "FFFFFFFFLFFFFL", "FFFFFFFFFLFFFFL",
+    "FFFFFFLFFFL", "RFFFLFFF", "FFFFFFLFFFFFRF", "FFFRFFFFFLFFFF",
+    "FFFLFFFFFFFFFRFF", "FFLFFFFF", "FRFFFF", "RFFFFF",
+    "FFFFFFFLF", "FFFFFFFRFF", "FFFFFFFLFFFFL", "FFFFFFFRFFFFFR",
+    "FRFFFFF", "FFFFRFFF", "FFFFFRFFF", "FFLFFFF",
+    "FFFFFL", "FFFLFFFFF", "FFFFFFFFFFFRFFR", "FFFFFFL",
+    "FFFLFFFFFF", "FFLFFFFFF", "FRFFF", "FFFFFFLFFF",
+    "FFFFFFFFFLFFFLF", "FLFFFFFFFF", "FFFFLFFFFF", "FFFFFFFFFFFFRFFF",
+    "FFFFFFFFFL", "LFFFFFFFFLFF", "FFFFFFFFFRFF", "FFFLFFFF",
+    "FFFFFRFF", "FFFFFFFRFFF", "FFFFRFFFF", "FFFLFFFFFFFFFFRF",
+    "FFFFFFFFLFF",
+];
+
+const ROT2_RESELECT_MEDIUM_GAIN: &[&str] = &[
+    "FFFRFFFFFLFFFF", "FFFLFFFFFFFFFRFF", "FFFFFFFFLFFFL", "FFRFFFFFFFLF",
+    "FFFRFFFFFLF", "FFRFFFFFLF", "FFFFFFLFFFFFRF", "FFFFFFFFFLFFFFL",
+    "FFFFFFFFLFFFFL", "FFFFFFFFFRFFR", "FFFFFFFRFFFFFR", "FFFFFFFFFFFRFFR",
+    "LFFFFFFFFLFF", "RFFFLFFF", "FFFFFFFFFLFFFLF", "FFFFFFLFFFL",
+    "FFFFFFFLFFFFL", "FFLFFFFFF", "FFFFRFF", "FRFFFF",
+    "FFLFFFFF", "RFFFFF", "FFFFFFFLF", "FFFFFFFRFF",
+    "FFFFRFFF", "FRFFFFF", "FFFFFRFFF", "FFLFFFF",
+    "FFFFFL", "FFFLFFFFF", "FFFLFFFFFF", "FFFFFFL",
+    "FFFFFFLFFF", "FRFFF", "FFFFLFFFFF", "FLFFFFFFFF",
+    "FFFFFFFFFFFFRFFF", "FFFFFFFFFL", "FFFFFFFFFRFF", "FFFLFFFF",
+    "FFFFFRFF", "FFFFFFFRFFF", "FFFFRFFFF", "FFFLFFFFFFFFFFRF",
+    "FFFFFFFFLFF",
+];
+
+const ROT2_RESELECT_MEDIUM_BALANCED: &[&str] = &[
+    "FFFFFFFFLFFFL", "FFFRFFFFFLF", "FFRFFFFFFFLF", "FFRFFFFFLF",
+    "FFFFFFFFFRFFR", "FFFRFFFFFLFFFF", "FFFLFFFFFFFFFRFF", "FFFFFFFFFLFFFFL",
+    "FFFFFFFFLFFFFL", "FFFFFFLFFFFFRF", "FFFFRFF", "RFFFLFFF",
+    "FFFFFFLFFFL", "FFFFFFFRFFFFFR", "FRFFFF", "FFLFFFFF",
+    "FFFFFFFLFFFFL", "RFFFFF", "FFFFFFFFFFFRFFR", "FFFFFFFLF",
+    "FFFFFFFRFF", "FFFFRFFF", "FRFFFFF", "FFFFFFFFFLFFFLF",
+    "FFLFFFFFF", "FFFFFRFFF", "LFFFFFFFFLFF", "FFLFFFF",
+    "FFFFFL", "FFFLFFFFF", "FFFLFFFFFF", "FFFFFFL",
+    "FFFFFFLFFF", "FRFFF", "FFFFLFFFFF", "FLFFFFFFFF",
+    "FFFFFFFFFFFFRFFF", "FFFFFFFFFL", "FFFFFFFFFRFF", "FFFLFFFF",
+    "FFFFFRFF", "FFFFFFFRFFF", "FFFFRFFFF", "FFFLFFFFFFFFFFRF",
+    "FFFFFFFFLFF",
+];
+
+const ROT2_RESELECT_LARGE_FREQUENCY: &[&str] = &[
+    "FFFRFFFFFLF", "FFFFFFLFFFFFRF", "FFFLFFFFFFFFFFRF", "FFRFFFFFLF",
+    "FFFLFFFFFFFFFRFF", "FFFRFFFFFLFFFF", "FFFFFFFFFLFFFFL", "FFRFFFFFFF",
+    "FFRFFFFFFFLF", "FFFFFFFFFFFRFFR", "FFFFFFFFFRFFR", "FFFFFFFFLFFFL",
+    "FFFFFRFFF", "FFFFRFFF", "FFRFFFFF", "FFFRFFFFFFFF",
+    "FFFFFRFF", "FFFFFFLFFFFFFF", "FFFFFFFFFFL", "FFLFFFFFFFF",
+    "FFFFFFFRFF", "FFFFFFRFF", "FFFFFFFFLFFFFL", "FFFFFFRFFF",
+    "FFFFFFFFRFFFF", "FFFFFFFFRF", "FFFFFFFRFFF", "FFFFFFFFFFFFLFFF",
+    "FFFFFFFRFFFFFR", "FFFFFFFLFFFFL", "LFFFFFFFFLFF", "FFFFFFFFFLFFFLF",
+    "FFFFFFLFFFL", "FFFFFFFFFFRFFFF", "FFFFFLFFFFFFFFFF", "FFFFFRFFFFFFF",
+    "RFFFLFFF", "FFFFFFFLFFFFFF", "FFFLFFFFFFF", "FFLFFFF",
+    "FFFFFFFFRFFF", "FFFFFRFFFFFF", "FFFFFFRFFFF", "FFFFFFFFFRFFFFF",
+    "FFFFLFFFFFFFFFF",
+];
+
+const ROT2_RESELECT_LARGE_GAIN: &[&str] = &[
+    "FFFRFFFFFLF", "FFFFFFLFFFFFRF", "FFFLFFFFFFFFFFRF", "FFFRFFFFFLFFFF",
+    "FFRFFFFFLF", "FFFFFFFFFLFFFFL", "FFFLFFFFFFFFFRFF", "FFFFFFFFFFFRFFR",
+    "FFRFFFFFFFLF", "FFFFFFFFFRFFR", "FFFFFFFFLFFFL", "FFRFFFFFFF",
+    "FFFFRFFF", "FFFFFRFFF", "FFRFFFFF", "FFFRFFFFFFFF",
+    "FFFFFRFF", "FFFFFFLFFFFFFF", "FFLFFFFFFFF", "FFFFFFFFFFL",
+    "FFFFFFFRFF", "FFFFFFRFF", "FFFFFFFFLFFFFL", "FFFFFFFRFFF",
+    "FFFFFFFFRF", "FFFFFFFFRFFFF", "FFFFFFRFFF", "FFFFFFFFFFRFFFF",
+    "FFFFFFFFFFFFLFFF", "FFFFFLFFFFFFFFFF", "LFFFFFFFFLFF", "FFFFFFFFFLFFFLF",
+    "FFFFFFFRFFFFFR", "FFFFFFLFFFL", "FFFFFFFLFFFFL", "FFFFFFFFFFFRFFFF",
+    "FFFFFFFFFFFFLFF", "FFFFFFFFFFFFRFFF", "FFFFFFFFFRFFFFF", "FFFFFFFLFFFFFF",
+    "FFFFFFFFFLFFFF", "FFFFFRFFFFFFF", "FFFFLFFFFFFFFFF", "FFFFFFFFLFFF",
+    "FFFLFFFFFFF",
+];
+
+const ROT2_RESELECT_LARGE_BALANCED: &[&str] = &[
+    "FFFRFFFFFLF", "FFFFFFLFFFFFRF", "FFFLFFFFFFFFFFRF", "FFRFFFFFLF",
+    "FFFRFFFFFLFFFF", "FFFLFFFFFFFFFRFF", "FFFFFFFFFLFFFFL", "FFFFFFFFFFFRFFR",
+    "FFRFFFFFFFLF", "FFRFFFFFFF", "FFFFFFFFFRFFR", "FFFFFFFFLFFFL",
+    "FFFFRFFF", "FFFFFRFFF", "FFRFFFFF", "FFFRFFFFFFFF",
+    "FFFFFRFF", "FFFFFFLFFFFFFF", "FFLFFFFFFFF", "FFFFFFFFFFL",
+    "FFFFFFFRFF", "FFFFFFRFF", "FFFFFFFFLFFFFL", "FFFFFFFRFFF",
+    "FFFFFFFFRF", "FFFFFFFFRFFFF", "FFFFFFRFFF", "FFFFFFFFFFFFLFFF",
+    "FFFFFFFFFFRFFFF", "LFFFFFFFFLFF", "FFFFFFFRFFFFFR", "FFFFFFFFFLFFFLF",
+    "FFFFFLFFFFFFFFFF", "FFFFFFFLFFFFL", "FFFFFFLFFFL", "FFFFFFFLFFFFFF",
+    "FFFFFRFFFFFFF", "FFFFFFFFFFFRFFFF", "FFFFFFFFFRFFFFF", "FFFLFFFFFFF",
+    "FFFFFFFFFFFFRFFF", "FFLFFFF", "FFFFFFFFFFFFLFF", "FFFFLFFFFFFFFFF",
+    "RFFFLFFF",
+];
+
 const ROT2_FIXED_CANDIDATES: &[&str] = &[
     "FFFFFFFFLFFFFL",
     "FFFFFFFFLFFFL",
@@ -1411,6 +1550,49 @@ struct Rot2FixedExpansionStats {
 }
 
 #[derive(Clone, Debug, Default)]
+struct Rot2ReselectStats {
+    enabled: bool,
+    version: String,
+    n_band: String,
+    baseline_score: usize,
+    baseline_best_macro: String,
+    frequency: TaskLocalSeriesResult,
+    gain: TaskLocalSeriesResult,
+    balanced: TaskLocalSeriesResult,
+    expanded65: TaskLocalSeriesResult,
+    frequency_candidate_count: usize,
+    frequency_rotation0_count: usize,
+    frequency_rotation1_count: usize,
+    frequency_rotation2_count: usize,
+    frequency_current45_retained_count: usize,
+    frequency_added20_retained_count: usize,
+    gain_candidate_count: usize,
+    gain_rotation0_count: usize,
+    gain_rotation1_count: usize,
+    gain_rotation2_count: usize,
+    gain_current45_retained_count: usize,
+    gain_added20_retained_count: usize,
+    balanced_candidate_count: usize,
+    balanced_rotation0_count: usize,
+    balanced_rotation1_count: usize,
+    balanced_rotation2_count: usize,
+    balanced_current45_retained_count: usize,
+    balanced_added20_retained_count: usize,
+    frequency_candidates: String,
+    gain_candidates: String,
+    balanced_candidates: String,
+    baseline_frequency_union_score: usize,
+    baseline_gain_union_score: usize,
+    baseline_balanced_union_score: usize,
+    three_set_union_score: usize,
+    all_union_score: usize,
+    all_union_gain: isize,
+    all_union_best_source: String,
+    invariant_ok: bool,
+    total_time_us: u64,
+}
+
+#[derive(Clone, Debug, Default)]
 struct TrueDpBestInsertionStats {
     enabled: bool,
     built: bool,
@@ -1632,6 +1814,7 @@ impl Solver {
             || std::env::var_os(BAND_MACRO_ANALYSIS_ENV).is_some()
             || std::env::var_os(TASK_LOCAL_PROXY_ENV).is_some()
             || std::env::var_os(ROT2_FIXED_EXPANSION_ENV).is_some()
+            || std::env::var_os(ROT2_RESELECT_ENV).is_some()
         {
             self.dynamic_macro_analysis_order = Some(order.clone());
         }
@@ -7925,6 +8108,184 @@ impl Solver {
         stats
     }
 
+
+    fn rot2_reselect_sets_for_n(n: usize) -> (&'static [&'static str], &'static [&'static str], &'static [&'static str], &'static str) {
+        if n <= BAND_SMALL_MAX_N {
+            (ROT2_RESELECT_SMALL_FREQUENCY, ROT2_RESELECT_SMALL_GAIN, ROT2_RESELECT_SMALL_BALANCED, "small")
+        } else if n <= BAND_MEDIUM_MAX_N {
+            (ROT2_RESELECT_MEDIUM_FREQUENCY, ROT2_RESELECT_MEDIUM_GAIN, ROT2_RESELECT_MEDIUM_BALANCED, "medium")
+        } else {
+            (ROT2_RESELECT_LARGE_FREQUENCY, ROT2_RESELECT_LARGE_GAIN, ROT2_RESELECT_LARGE_BALANCED, "large")
+        }
+    }
+
+    fn rot2_reselect_candidate_counts(input: &Input, names: &[String]) -> (usize, usize, usize, usize, usize) {
+        let current: HashSet<&str> = fixed_macro_candidates_for_n(input.n).iter().map(|&(name, _, _)| name).collect();
+        let added: HashSet<&str> = ROT2_FIXED_CANDIDATES.iter().copied().collect();
+        let mut rotations = [0usize; 3];
+        for name in names {
+            let r = Self::macro_rotation_count(name).min(2);
+            rotations[r] += 1;
+        }
+        (
+            rotations[0], rotations[1], rotations[2],
+            names.iter().filter(|name| current.contains(name.as_str())).count(),
+            names.iter().filter(|name| added.contains(name.as_str())).count(),
+        )
+    }
+
+    fn run_rot2_reselect_analysis(
+        input: &Input,
+        start: Instant,
+        base_order: &[usize],
+        baseline_score: usize,
+        baseline_best_macro: &str,
+    ) -> Rot2ReselectStats {
+        let total_start = Instant::now();
+        let (frequency_raw, gain_raw, balanced_raw, band) = Self::rot2_reselect_sets_for_n(input.n);
+        let frequency_names: Vec<String> = frequency_raw.iter().map(|name| (*name).to_string()).collect();
+        let gain_names: Vec<String> = gain_raw.iter().map(|name| (*name).to_string()).collect();
+        let balanced_names: Vec<String> = balanced_raw.iter().map(|name| (*name).to_string()).collect();
+        assert_eq!(frequency_names.len(), 45);
+        assert_eq!(gain_names.len(), 45);
+        assert_eq!(balanced_names.len(), 45);
+
+        let mut expanded_names: Vec<String> = fixed_macro_candidates_for_n(input.n)
+            .iter().map(|&(name, _, _)| name.to_string()).collect();
+        let mut seen: HashSet<String> = expanded_names.iter().cloned().collect();
+        for &name in ROT2_FIXED_CANDIDATES {
+            if seen.insert(name.to_string()) { expanded_names.push(name.to_string()); }
+        }
+
+        let frequency = Self::run_task_local_stage2_series(input, start, base_order, "frequency", &frequency_names);
+        let gain = Self::run_task_local_stage2_series(input, start, base_order, "gain", &gain_names);
+        let balanced = Self::run_task_local_stage2_series(input, start, base_order, "balanced", &balanced_names);
+        let expanded65 = Self::run_task_local_stage2_series(input, start, base_order, "expanded65", &expanded_names);
+
+        let (f0,f1,f2,fc,fa)=Self::rot2_reselect_candidate_counts(input,&frequency_names);
+        let (g0,g1,g2,gc,ga)=Self::rot2_reselect_candidate_counts(input,&gain_names);
+        let (b0,b1,b2,bc,ba)=Self::rot2_reselect_candidate_counts(input,&balanced_names);
+
+        let baseline_frequency_union_score = baseline_score.min(frequency.c_score);
+        let baseline_gain_union_score = baseline_score.min(gain.c_score);
+        let baseline_balanced_union_score = baseline_score.min(balanced.c_score);
+        let three_set_union_score = frequency.c_score.min(gain.c_score).min(balanced.c_score);
+        let all_union_score = baseline_score.min(three_set_union_score).min(expanded65.c_score);
+        let all_union_best_source = if all_union_score == baseline_score { "baseline" }
+            else if all_union_score == frequency.c_score { "frequency" }
+            else if all_union_score == gain.c_score { "gain" }
+            else if all_union_score == balanced.c_score { "balanced" }
+            else { "expanded65" }.to_string();
+        let invariant_ok = all_union_score <= baseline_score
+            && all_union_score <= frequency.c_score
+            && all_union_score <= gain.c_score
+            && all_union_score <= balanced.c_score
+            && all_union_score <= expanded65.c_score;
+        assert!(invariant_ok);
+
+        Rot2ReselectStats {
+            enabled: true,
+            version: ROT2_RESELECT_VERSION.to_string(),
+            n_band: band.to_string(),
+            baseline_score,
+            baseline_best_macro: baseline_best_macro.to_string(),
+            frequency, gain, balanced, expanded65,
+            frequency_candidate_count: frequency_names.len(),
+            frequency_rotation0_count: f0, frequency_rotation1_count: f1, frequency_rotation2_count: f2,
+            frequency_current45_retained_count: fc, frequency_added20_retained_count: fa,
+            gain_candidate_count: gain_names.len(),
+            gain_rotation0_count: g0, gain_rotation1_count: g1, gain_rotation2_count: g2,
+            gain_current45_retained_count: gc, gain_added20_retained_count: ga,
+            balanced_candidate_count: balanced_names.len(),
+            balanced_rotation0_count: b0, balanced_rotation1_count: b1, balanced_rotation2_count: b2,
+            balanced_current45_retained_count: bc, balanced_added20_retained_count: ba,
+            frequency_candidates: frequency_names.join("|"),
+            gain_candidates: gain_names.join("|"),
+            balanced_candidates: balanced_names.join("|"),
+            baseline_frequency_union_score,
+            baseline_gain_union_score,
+            baseline_balanced_union_score,
+            three_set_union_score,
+            all_union_score,
+            all_union_gain: baseline_score as isize - all_union_score as isize,
+            all_union_best_source,
+            invariant_ok,
+            total_time_us: total_start.elapsed().as_micros() as u64,
+        }
+    }
+
+    fn rot2_reselect_result_output(&self, stats: &Rot2ReselectStats) {
+        fn js(v: &str) -> String { format!("{:?}", v) }
+        fn push_series(fields: &mut Vec<String>, prefix: &str, s: &TaskLocalSeriesResult, baseline: usize, t: usize) {
+            fields.push(format!("\"{}_score\":{}", prefix, s.c_score));
+            fields.push(format!("\"{}_gain\":{}", prefix, baseline as isize - s.c_score as isize));
+            fields.push(format!("\"{}_b_top6_macros\":{}", prefix, js(&s.b_top6_macros)));
+            fields.push(format!("\"{}_best_macro\":{}", prefix, js(&s.best_macro)));
+            fields.push(format!("\"{}_best_b_rank\":{}", prefix, s.best_b_rank));
+            fields.push(format!("\"{}_best_rotation_count\":{}", prefix, s.best_rotation_count));
+            fields.push(format!("\"{}_best_outside_current45\":{}", prefix, s.best_outside_current45));
+            fields.push(format!("\"{}_true_dp_selected\":{}", prefix, s.true_dp_selected));
+            fields.push(format!("\"{}_built\":{}", prefix, !s.fallback));
+            fields.push(format!("\"{}_safe\":{}", prefix, s.safe));
+            fields.push(format!("\"{}_fallback\":{}", prefix, s.fallback));
+            fields.push(format!("\"{}_completed\":{}", prefix, s.completed));
+            fields.push(format!("\"{}_v_eq_m\":{}", prefix, s.completed));
+            fields.push(format!("\"{}_a_le_t\":{}", prefix, s.a <= t));
+            fields.push(format!("\"{}_expanded_le_t\":{}", prefix, s.slack >= 0));
+            fields.push(format!("\"{}_min_slack\":{}", prefix, s.slack));
+            fields.push(format!("\"{}_c_build_time_us\":{}", prefix, s.c_build_time_us));
+            fields.push(format!("\"{}_c_search_time_us\":{}", prefix, s.c_search_time_us));
+            fields.push(format!("\"{}_true_dp_time_us\":{}", prefix, s.true_dp_time_us));
+        }
+        let mut fields = vec![
+            format!("\"score\":{}", stats.all_union_score),
+            format!("\"input_N\":{}", self.input.n),
+            format!("\"input_M\":{}", self.input.m),
+            format!("\"input_T\":{}", self.input.t),
+            format!("\"rot2_reselect_enabled\":{}", stats.enabled),
+            format!("\"rot2_reselect_version\":{}", js(&stats.version)),
+            format!("\"rot2_reselect_n_band\":{}", js(&stats.n_band)),
+            format!("\"rot2_reselect_baseline_score\":{}", stats.baseline_score),
+            format!("\"rot2_reselect_baseline_best_macro\":{}", js(&stats.baseline_best_macro)),
+            format!("\"rot2_reselect_frequency_candidate_count\":{}", stats.frequency_candidate_count),
+            format!("\"rot2_reselect_frequency_rotation0_count\":{}", stats.frequency_rotation0_count),
+            format!("\"rot2_reselect_frequency_rotation1_count\":{}", stats.frequency_rotation1_count),
+            format!("\"rot2_reselect_frequency_rotation2_count\":{}", stats.frequency_rotation2_count),
+            format!("\"rot2_reselect_frequency_current45_retained_count\":{}", stats.frequency_current45_retained_count),
+            format!("\"rot2_reselect_frequency_added20_retained_count\":{}", stats.frequency_added20_retained_count),
+            format!("\"rot2_reselect_gain_candidate_count\":{}", stats.gain_candidate_count),
+            format!("\"rot2_reselect_gain_rotation0_count\":{}", stats.gain_rotation0_count),
+            format!("\"rot2_reselect_gain_rotation1_count\":{}", stats.gain_rotation1_count),
+            format!("\"rot2_reselect_gain_rotation2_count\":{}", stats.gain_rotation2_count),
+            format!("\"rot2_reselect_gain_current45_retained_count\":{}", stats.gain_current45_retained_count),
+            format!("\"rot2_reselect_gain_added20_retained_count\":{}", stats.gain_added20_retained_count),
+            format!("\"rot2_reselect_balanced_candidate_count\":{}", stats.balanced_candidate_count),
+            format!("\"rot2_reselect_balanced_rotation0_count\":{}", stats.balanced_rotation0_count),
+            format!("\"rot2_reselect_balanced_rotation1_count\":{}", stats.balanced_rotation1_count),
+            format!("\"rot2_reselect_balanced_rotation2_count\":{}", stats.balanced_rotation2_count),
+            format!("\"rot2_reselect_balanced_current45_retained_count\":{}", stats.balanced_current45_retained_count),
+            format!("\"rot2_reselect_balanced_added20_retained_count\":{}", stats.balanced_added20_retained_count),
+            format!("\"rot2_reselect_frequency_candidates\":{}", js(&stats.frequency_candidates)),
+            format!("\"rot2_reselect_gain_candidates\":{}", js(&stats.gain_candidates)),
+            format!("\"rot2_reselect_balanced_candidates\":{}", js(&stats.balanced_candidates)),
+            format!("\"rot2_reselect_expanded65_reference_score\":{}", stats.expanded65.c_score),
+            format!("\"rot2_reselect_baseline_frequency_union_score\":{}", stats.baseline_frequency_union_score),
+            format!("\"rot2_reselect_baseline_gain_union_score\":{}", stats.baseline_gain_union_score),
+            format!("\"rot2_reselect_baseline_balanced_union_score\":{}", stats.baseline_balanced_union_score),
+            format!("\"rot2_reselect_three_set_union_score\":{}", stats.three_set_union_score),
+            format!("\"rot2_reselect_all_union_score\":{}", stats.all_union_score),
+            format!("\"rot2_reselect_all_union_gain\":{}", stats.all_union_gain),
+            format!("\"rot2_reselect_all_union_best_source\":{}", js(&stats.all_union_best_source)),
+            format!("\"rot2_reselect_invariant_ok\":{}", stats.invariant_ok),
+            format!("\"rot2_reselect_total_time_us\":{}", stats.total_time_us),
+        ];
+        push_series(&mut fields, "rot2_reselect_frequency", &stats.frequency, stats.baseline_score, self.input.t);
+        push_series(&mut fields, "rot2_reselect_gain", &stats.gain, stats.baseline_score, self.input.t);
+        push_series(&mut fields, "rot2_reselect_balanced", &stats.balanced, stats.baseline_score, self.input.t);
+        push_series(&mut fields, "rot2_reselect_expanded65", &stats.expanded65, stats.baseline_score, self.input.t);
+        eprintln!("{{{}}}", fields.join(","));
+    }
+
     fn rot2_fixed_result_output(&self, stats: &Rot2FixedExpansionStats) {
         fn json_string(value: &str) -> String {
             format!("{:?}", value)
@@ -9069,6 +9430,8 @@ fn main() {
         std::env::var_os(TASK_LOCAL_PROXY_ENV).is_some();
     let rot2_fixed_expansion_enabled =
         std::env::var_os(ROT2_FIXED_EXPANSION_ENV).is_some();
+    let rot2_reselect_enabled =
+        std::env::var_os(ROT2_RESELECT_ENV).is_some();
 
     // All modes execute the normal solve exactly once.
     solver.solve();
@@ -9218,6 +9581,20 @@ fn main() {
     } else {
         None
     };
+    let rot2_reselect_stats = if rot2_reselect_enabled {
+        let base_order = solver
+            .dynamic_macro_analysis_order
+            .as_ref()
+            .expect("rot2 reselect order must be preserved")
+            .clone();
+        let baseline_score = solver.evaluate_candidate(&solver.answer).score;
+        let baseline_best_macro = solver.macro_btop6_stats.best_macro.clone();
+        Some(Solver::run_rot2_reselect_analysis(
+            &solver.input, start, &base_order, baseline_score, &baseline_best_macro,
+        ))
+    } else {
+        None
+    };
     // Normal mode remains byte-for-byte on the existing result path.
     solver.result(analysis_output_enabled);
     if let Some(stats) = band_macro_stats.as_ref() {
@@ -9231,5 +9608,8 @@ fn main() {
     }
     if let Some(stats) = rot2_fixed_expansion_stats.as_ref() {
         solver.rot2_fixed_result_output(stats);
+    }
+    if let Some(stats) = rot2_reselect_stats.as_ref() {
+        solver.rot2_reselect_result_output(stats);
     }
 }

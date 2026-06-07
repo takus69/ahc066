@@ -1,5 +1,156 @@
 # Log
 
+## 2026-06-XX TODO: 65候補からN帯別45候補を再選定する
+
+### 変更内容
+
+* 現行N帯別45候補と回転2個追加20候補の計65候補を母集団とした。
+* 150seedのB top6・C best・gain・train/validation寄与を候補ごとに集計。
+* 各N帯についてFrequency / Gain / Balancedの45候補集合を構築。
+* 各集合へ従来のB上位6・C 30,000反復・真DP候補を適用。
+* baseline、3種類の45候補、expanded 65参考値、result unionを比較。
+* 専用分析モードだけで動作し、通常提出モードは変更しない。
+* simulator.pyは変更しない。
+
+### 候補数
+
+| N帯     | 集合        | total | rot0 | rot1 | rot2 | original retained | added retained |
+| ------ | --------- | ----: | ---: | ---: | ---: | ----------------: | -------------: |
+| Small  | Frequency |    45 |    0 |   32 |   13 |                32 |             13 |
+| Small  | Gain      |    45 |    0 |   32 |   13 |                32 |             13 |
+| Small  | Balanced  |    45 |    0 |   32 |   13 |                32 |             13 |
+| Medium | Frequency |    45 |    0 |   27 |   18 |                27 |             18 |
+| Medium | Gain      |    45 |    0 |   27 |   18 |                27 |             18 |
+| Medium | Balanced  |    45 |    0 |   27 |   18 |                27 |             18 |
+| Large  | Frequency |    45 |    0 |   27 |   18 |                27 |             18 |
+| Large  | Gain      |    45 |    0 |   28 |   17 |                28 |             17 |
+| Large  | Balanced  |    45 |    0 |   27 |   18 |                27 |             18 |
+
+### 通常実行確認
+
+* baseline daily: `33,567`
+* 通常処理への副作用: なし
+
+### 全体結果
+
+| 系列               |    daily | baseline差 | expanded65差 | 改善 |  同値 | 悪化 |
+| ---------------- | -------: | --------: | ----------: | -: | --: | -: |
+| baseline         | `33,567` |         0 |      +1,428 |  0 | 150 |  0 |
+| Frequency 45     | `32,135` |  `-1,432` |        `-4` | 87 |  62 |  1 |
+| Gain 45          | `32,135` |  `-1,432` |        `-4` | 87 |  62 |  1 |
+| Balanced 45      | `32,135` |  `-1,432` |        `-4` | 87 |  62 |  1 |
+| expanded 65      | `32,139` |  `-1,428` |           0 | 87 |  61 |  2 |
+| all result union | `32,131` |  `-1,436` |        `-8` | 87 |  63 |  0 |
+
+* 45候補版50ケース換算: `10,711.67`
+* all union 50ケース換算: `10,710.33`
+* 最大改善: `87`
+* 最大悪化: `4`
+
+### train / validation
+
+| 系列          | train score | train gain | validation score | validation gain |
+| ----------- | ----------: | ---------: | ---------------: | --------------: |
+| Frequency   |    `21,172` |    `1,047` |         `10,963` |           `385` |
+| Gain        |    `21,172` |    `1,047` |         `10,963` |           `385` |
+| Balanced    |    `21,172` |    `1,047` |         `10,963` |           `385` |
+| expanded 65 |    `21,176` |    `1,043` |         `10,963` |           `385` |
+
+### N帯別
+
+#### N=10..12
+
+* Frequency gain: `182`
+* Gain gain: `182`
+* Balanced gain: `182`
+* expanded65 gain: `182`
+
+#### N=13..16
+
+* Frequency gain: `625`
+* Gain gain: `625`
+* Balanced gain: `625`
+* expanded65 gain: `621`
+* all union gain: `629`
+
+#### N=17..20
+
+* Frequency gain: `625`
+* Gain gain: `625`
+* Balanced gain: `625`
+* expanded65 gain: `625`
+
+### M帯別
+
+* M=5..11:
+
+  * 45候補 gain: `217`
+  * expanded65 gain: `216`
+* M=12..19:
+
+  * 45候補 gain: `322`
+  * expanded65 gain: `319`
+* M=20..40:
+
+  * 45候補 gain: `893`
+  * expanded65 gain: `893`
+  * all union gain: `897`
+
+### T帯別
+
+* low:
+
+  * 45候補 gain: `184`
+  * expanded65 gain: `181`
+  * all union gain: `188`
+* medium:
+
+  * 45候補 gain: `423`
+  * expanded65 gain: `422`
+* high:
+
+  * 45候補 gain: `825`
+  * expanded65 gain: `825`
+
+### safety
+
+* completed: `150/150`
+* `V == M`: `150/150`
+* `A <= T`: `150/150`
+* `expanded <= T`: `150/150`
+* fallback: `0`
+* min slack: `20`
+
+### 時間
+
+* Frequency C build平均: `123.7ms`
+* Frequency C search平均: `324.5ms`
+* Gain C build平均: `123.1ms`
+* Gain C search平均: `323.9ms`
+* Balanced C build平均: `119.9ms`
+* Balanced C search平均: `318.7ms`
+* 実験total平均: `4.31秒/seed`
+* simulator平均: `6.20秒`
+* simulator最大: `22.05秒`
+
+### 考察
+
+* 45候補版はexpanded 65を4改善し、65候補の改善を100%以上維持した。
+* Frequency / Gain / Balancedは全150seedで最終scoreが一致した。
+* train・validationとも65候補版の改善を維持した。
+* Smallでは回転2個13枠、Medium・Largeでは18枠で十分だった。
+* 候補削減によりB上位6から一部の弱い候補が外れ、65候補版より改善した可能性がある。
+* all unionの追加改善は4だけで、baseline系列を別途残す費用対効果は低い。
+* 壁特徴量列は今回のCSVには含まれておらず、壁密度・corner別の再集計は未実施。
+
+### 判断
+
+* Balanced 45を採用候補とする。
+* 65候補改善維持率は約`100.3%`。
+* 次TODOで通常モードのN帯別45候補をBalanced 45へ置換する。
+* baselineとのresult unionは通常採用しない。
+* 通常単独dailyでscore・実行時間・safetyを確認後、提出判断する。
+
 ## 2026-06-XX TODO: 回転2個固定候補20件を現行Bへ追加する
 
 ### 変更内容
