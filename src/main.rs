@@ -81,6 +81,8 @@ const STRUCTURED_MACRO_ANALYSIS_ENV: &str = "AHC066_STRUCTURED_MACRO_ANALYSIS";
 const STRUCTURED_MACRO_ANALYSIS_PREFIX: &str = "STRUCTURED_MACRO_ANALYSIS\t";
 const TRUE_TRANSITION_ANALYSIS_ENV: &str = "AHC066_TRUE_TRANSITION_ANALYSIS";
 const TRUE_TRANSITION_ANALYSIS_PREFIX: &str = "TRUE_TRANSITION_ANALYSIS\t";
+const TRUE_ORDER_DP_ANALYSIS_ENV: &str = "AHC066_TRUE_ORDER_DP_ANALYSIS";
+const TRUE_ORDER_DP_ANALYSIS_PREFIX: &str = "TRUE_ORDER_DP_ANALYSIS\t";
 const STRUCTURED_MACRO_K_MIN: usize = 2;
 const STRUCTURED_MACRO_K_MAX: usize = 12;
 const MACRO_BTOP6_VERSION: &str = "b_top6_only_v1";
@@ -752,6 +754,70 @@ struct TrueTransitionAnalysisStats {
     true_build_us: u128,
 }
 
+#[derive(Clone, Debug)]
+struct TrueOrderDpAnalysisOrder {
+    macro_name: String,
+    order_kind: &'static str,
+    order: Vec<usize>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct TrueOrderDpState {
+    output_cost: usize,
+    expanded_cost: usize,
+    reachable: bool,
+}
+
+impl Default for TrueOrderDpState {
+    fn default() -> Self {
+        Self {
+            output_cost: usize::MAX,
+            expanded_cost: usize::MAX,
+            reachable: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct TrueOrderDpEvaluation {
+    output_cost: usize,
+    expanded_cost: usize,
+    final_dir: usize,
+    reachable: bool,
+    reachable_state_sum: usize,
+    processed_task_count: usize,
+    multiple_parent_task_count: usize,
+    chosen_dirs: Vec<usize>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct TrueOrderDpAnalysisStats {
+    macro_count: usize,
+    order_count: usize,
+    base_order_count: usize,
+    search_order_count: usize,
+    task_count: usize,
+    candidate_count: usize,
+    true_better_count: usize,
+    equal_count: usize,
+    true_worse_count: usize,
+    output_improvement_sum: usize,
+    output_improvement_max: usize,
+    expanded_improvement_sum: usize,
+    expanded_improvement_max: usize,
+    improved_macro_names: std::collections::HashSet<String>,
+    improved_order_count: usize,
+    final_dir_different_count: usize,
+    intermediate_dir_different_task_count: usize,
+    reachable_state_sum: usize,
+    reachable_state_task_count: usize,
+    multiple_parent_task_count: usize,
+    current_transition_build_us: u128,
+    true_transition_build_us: u128,
+    current_dp_us: u128,
+    true_dp_us: u128,
+}
+
 #[derive(Clone, Debug, Default)]
 struct FixedMacroTransitionMatrixStats {
     build_count: usize,
@@ -854,6 +920,8 @@ struct Solver {
     fixed_macro_analysis: FixedMacroAnalysis,
     fixed_macro_candidate_analysis_records: Vec<FixedMacroCandidateAnalysisRecord>,
     structured_macro_analysis_order: Option<Vec<usize>>,
+    true_order_dp_analysis_base_order: Option<Vec<usize>>,
+    true_order_dp_analysis_search_orders: Vec<TrueOrderDpAnalysisOrder>,
     fixed_macro_selection_stats: FixedMacroSelectionStats,
     fixed_order_search_stats: FixedOrderSearchStats,
     macro_greedy_stats: MacroGreedyStats,
@@ -906,6 +974,8 @@ impl Solver {
             fixed_macro_analysis: FixedMacroAnalysis::default(),
             fixed_macro_candidate_analysis_records: Vec::new(),
             structured_macro_analysis_order: None,
+            true_order_dp_analysis_base_order: None,
+            true_order_dp_analysis_search_orders: Vec::new(),
             fixed_macro_selection_stats: FixedMacroSelectionStats::default(),
             fixed_order_search_stats: FixedOrderSearchStats::default(),
             macro_greedy_stats: MacroGreedyStats::default(),
@@ -977,6 +1047,9 @@ impl Solver {
         // and only when its dedicated environment variable is enabled.
         if std::env::var_os(STRUCTURED_MACRO_ANALYSIS_ENV).is_some() {
             self.structured_macro_analysis_order = Some(order.clone());
+        }
+        if std::env::var_os(TRUE_ORDER_DP_ANALYSIS_ENV).is_some() {
+            self.true_order_dp_analysis_base_order = Some(order.clone());
         }
 
         let stage_start = Instant::now();
@@ -3112,6 +3185,14 @@ impl Solver {
                 improved_macro_count += 1;
             }
 
+            if std::env::var_os(TRUE_ORDER_DP_ANALYSIS_ENV).is_some() {
+                self.true_order_dp_analysis_search_orders.push(TrueOrderDpAnalysisOrder {
+                    macro_name: seed.name.to_string(),
+                    order_kind: "macro_greedy_search",
+                    order: current_order.clone(),
+                });
+            }
+
             if best_eval.as_ref().map_or(true, |best| current_eval.score < best.score) {
                 best_name = seed.name;
                 best_initial_score = initial_score;
@@ -3856,6 +3937,300 @@ impl Solver {
             true_per_matrix_us,
             current_per_task_us,
             true_per_task_us,
+        );
+    }
+
+    fn evaluate_true_fixed_macro_order_dp_for_analysis(
+        &self,
+        order: &[usize],
+        matrix: &FixedMacroTransitionMatrix,
+    ) -> TrueOrderDpEvaluation {
+        if order.is_empty() {
+            return TrueOrderDpEvaluation {
+                output_cost: matrix.macro_output_cost,
+                expanded_cost: matrix.macro_expanded_cost,
+                final_dir: RIGHT,
+                reachable: matrix.macro_output_cost <= self.input.t
+                    && matrix.macro_expanded_cost <= self.input.t,
+                ..TrueOrderDpEvaluation::default()
+            };
+        }
+
+        let mut states = [TrueOrderDpState::default(); 4];
+        let mut parents = vec![[usize::MAX; 4]; order.len()];
+        let mut reachable_state_sum = 0usize;
+        let mut multiple_parent_task_count = 0usize;
+
+        for end_dir in 0..4 {
+            let cost = matrix.initial[FixedMacroTransitionMatrix::initial_index(order[0], end_dir)];
+            if cost.reachable
+                && matrix.macro_output_cost <= usize::MAX - cost.output_cost
+                && matrix.macro_expanded_cost <= usize::MAX - cost.expanded_cost
+            {
+                states[end_dir] = TrueOrderDpState {
+                    output_cost: matrix.macro_output_cost + cost.output_cost,
+                    expanded_cost: matrix.macro_expanded_cost + cost.expanded_cost,
+                    reachable: true,
+                };
+                parents[0][end_dir] = RIGHT;
+            }
+        }
+        reachable_state_sum += states.iter().filter(|state| state.reachable).count();
+
+        for index in 1..order.len() {
+            let mut next = [TrueOrderDpState::default(); 4];
+            let mut task_has_multiple_parent = false;
+            for next_dir in 0..4 {
+                let mut best_parent = usize::MAX;
+                let mut best_key = (usize::MAX, usize::MAX);
+                let mut equal_parent_count = 0usize;
+                for dir in 0..4 {
+                    if !states[dir].reachable {
+                        continue;
+                    }
+                    let transition = matrix.between[FixedMacroTransitionMatrix::between_index(
+                        self.input.m,
+                        order[index - 1],
+                        order[index],
+                        dir,
+                        next_dir,
+                    )];
+                    if !transition.reachable
+                        || states[dir].output_cost > usize::MAX - transition.output_cost
+                        || states[dir].expanded_cost > usize::MAX - transition.expanded_cost
+                    {
+                        continue;
+                    }
+                    let key = (
+                        states[dir].output_cost + transition.output_cost,
+                        states[dir].expanded_cost + transition.expanded_cost,
+                    );
+                    if key < best_key {
+                        best_key = key;
+                        best_parent = dir;
+                        equal_parent_count = 1;
+                    } else if key == best_key {
+                        equal_parent_count += 1;
+                    }
+                }
+                if best_parent != usize::MAX {
+                    next[next_dir] = TrueOrderDpState {
+                        output_cost: best_key.0,
+                        expanded_cost: best_key.1,
+                        reachable: true,
+                    };
+                    parents[index][next_dir] = best_parent;
+                    if equal_parent_count >= 2 {
+                        task_has_multiple_parent = true;
+                    }
+                }
+            }
+            if task_has_multiple_parent {
+                multiple_parent_task_count += 1;
+            }
+            states = next;
+            reachable_state_sum += states.iter().filter(|state| state.reachable).count();
+        }
+
+        let mut final_dir = usize::MAX;
+        let mut best_key = (usize::MAX, usize::MAX);
+        for dir in 0..4 {
+            if states[dir].reachable {
+                let key = (states[dir].output_cost, states[dir].expanded_cost);
+                if key < best_key {
+                    best_key = key;
+                    final_dir = dir;
+                }
+            }
+        }
+        if final_dir == usize::MAX {
+            return TrueOrderDpEvaluation {
+                reachable_state_sum,
+                processed_task_count: order.len(),
+                multiple_parent_task_count,
+                ..TrueOrderDpEvaluation::default()
+            };
+        }
+
+        let mut chosen_dirs = vec![0usize; order.len()];
+        let mut dir = final_dir;
+        for index in (0..order.len()).rev() {
+            chosen_dirs[index] = dir;
+            if index > 0 {
+                dir = parents[index][dir];
+                assert_ne!(dir, usize::MAX, "true order DP parent must exist");
+            }
+        }
+
+        TrueOrderDpEvaluation {
+            output_cost: best_key.0,
+            expanded_cost: best_key.1,
+            final_dir,
+            reachable: true,
+            reachable_state_sum,
+            processed_task_count: order.len(),
+            multiple_parent_task_count,
+            chosen_dirs,
+        }
+    }
+
+    fn analyze_true_fixed_macro_order_dp(
+        current_solver: &Solver,
+        true_solver: &Solver,
+        analysis_orders: &[TrueOrderDpAnalysisOrder],
+    ) -> TrueOrderDpAnalysisStats {
+        let current_graph = current_solver.build_graph();
+        let true_graph = true_solver.build_graph();
+        let mut stats = TrueOrderDpAnalysisStats::default();
+        let mut macro_names = std::collections::HashSet::new();
+
+        for item in analysis_orders {
+            macro_names.insert(item.macro_name.clone());
+            stats.order_count += 1;
+            stats.candidate_count += 1;
+            stats.task_count += item.order.len();
+            if item.order_kind == "normal_search" {
+                stats.base_order_count += 1;
+            } else {
+                stats.search_order_count += 1;
+            }
+
+            let macro_ops = current_solver
+                .find_fixed_macro_ops(&item.macro_name)
+                .unwrap_or_else(|| panic!("unknown fixed macro in true order DP analysis: {}", item.macro_name));
+
+            let current_transition_start = Instant::now();
+            let current_matrix = current_solver
+                .build_current_fixed_macro_transition_matrix_for_analysis(macro_ops, &current_graph)
+                .matrix;
+            stats.current_transition_build_us += current_transition_start.elapsed().as_micros();
+
+            let true_transition_start = Instant::now();
+            let true_matrix = true_solver
+                .build_true_fixed_macro_transition_matrix_for_analysis(macro_ops, &true_graph)
+                .matrix;
+            stats.true_transition_build_us += true_transition_start.elapsed().as_micros();
+
+            let current_dp_start = Instant::now();
+            let current_eval = current_solver.evaluate_fixed_macro_order_dp(&item.order, &current_matrix);
+            stats.current_dp_us += current_dp_start.elapsed().as_micros();
+
+            let true_dp_start = Instant::now();
+            let true_eval = true_solver
+                .evaluate_true_fixed_macro_order_dp_for_analysis(&item.order, &true_matrix);
+            stats.true_dp_us += true_dp_start.elapsed().as_micros();
+
+            assert_eq!(current_eval.reachable, true_eval.reachable, "order DP reachability mismatch");
+            if !current_eval.reachable {
+                continue;
+            }
+
+            let current_key = (current_eval.output_cost, current_eval.expanded_cost);
+            let true_key = (true_eval.output_cost, true_eval.expanded_cost);
+            if true_key < current_key {
+                stats.true_better_count += 1;
+                stats.improved_order_count += 1;
+                stats.improved_macro_names.insert(item.macro_name.clone());
+                let output_gain = current_eval.output_cost - true_eval.output_cost;
+                stats.output_improvement_sum += output_gain;
+                stats.output_improvement_max = stats.output_improvement_max.max(output_gain);
+                let expanded_gain = current_eval.expanded_cost.saturating_sub(true_eval.expanded_cost);
+                stats.expanded_improvement_sum += expanded_gain;
+                stats.expanded_improvement_max = stats.expanded_improvement_max.max(expanded_gain);
+            } else if true_key == current_key {
+                stats.equal_count += 1;
+            } else {
+                stats.true_worse_count += 1;
+            }
+
+            if current_eval.final_dir != true_eval.final_dir {
+                stats.final_dir_different_count += 1;
+            }
+            let current_prefix = current_solver.build_fixed_macro_order_prefix(&item.order, &current_matrix);
+            for index in 0..item.order.len() {
+                if current_prefix[index + 1].reachable
+                    && current_prefix[index + 1].final_dir != true_eval.chosen_dirs[index]
+                {
+                    stats.intermediate_dir_different_task_count += 1;
+                }
+            }
+            stats.reachable_state_sum += true_eval.reachable_state_sum;
+            stats.reachable_state_task_count += true_eval.processed_task_count;
+            stats.multiple_parent_task_count += true_eval.multiple_parent_task_count;
+        }
+
+        stats.macro_count = macro_names.len();
+        assert_eq!(stats.true_worse_count, 0, "true order DP must never be worse");
+        stats
+    }
+
+    fn true_order_dp_analysis_output(&self, stats: &TrueOrderDpAnalysisStats) {
+        let output_improvement_average = if stats.true_better_count == 0 {
+            0.0
+        } else {
+            stats.output_improvement_sum as f64 / stats.true_better_count as f64
+        };
+        let reachable_state_average = if stats.reachable_state_task_count == 0 {
+            0.0
+        } else {
+            stats.reachable_state_sum as f64 / stats.reachable_state_task_count as f64
+        };
+        let dp_time_ratio = if stats.current_dp_us == 0 {
+            0.0
+        } else {
+            stats.true_dp_us as f64 / stats.current_dp_us as f64
+        };
+        let current_per_candidate_us = if stats.candidate_count == 0 { 0.0 } else {
+            stats.current_dp_us as f64 / stats.candidate_count as f64
+        };
+        let true_per_candidate_us = if stats.candidate_count == 0 { 0.0 } else {
+            stats.true_dp_us as f64 / stats.candidate_count as f64
+        };
+        let current_per_task_us = if stats.task_count == 0 { 0.0 } else {
+            stats.current_dp_us as f64 / stats.task_count as f64
+        };
+        let true_per_task_us = if stats.task_count == 0 { 0.0 } else {
+            stats.true_dp_us as f64 / stats.task_count as f64
+        };
+        let estimated_current_30000x6_us = current_per_candidate_us * 30000.0 * 6.0;
+        let estimated_true_30000x6_us = true_per_candidate_us * 30000.0 * 6.0;
+        eprintln!(
+            r#"{}{{"input_N":{},"input_M":{},"input_T":{},"analysis_target":"b_top6_normal_and_macro_greedy_search_orders","macro_count":{},"order_count":{},"base_order_count":{},"search_order_count":{},"target_task_count":{},"candidate_count":{},"true_better_count":{},"equal_count":{},"true_worse_count":{},"output_improvement_sum":{},"output_improvement_max":{},"output_improvement_average":{:.6},"expanded_improvement_sum":{},"expanded_improvement_max":{},"improved_macro_count":{},"improved_order_count":{},"final_dir_different_count":{},"intermediate_dir_different_task_count":{},"reachable_state_average":{:.6},"multiple_parent_task_count":{},"current_transition_build_us":{},"true_transition_build_us":{},"current_dp_us":{},"true_dp_us":{},"dp_time_ratio":{:.6},"current_per_candidate_us":{:.6},"true_per_candidate_us":{:.6},"current_per_task_us":{:.6},"true_per_task_us":{:.6},"estimated_current_30000x6_us":{:.3},"estimated_true_30000x6_us":{:.3}}}"#,
+            TRUE_ORDER_DP_ANALYSIS_PREFIX,
+            self.input.n,
+            self.input.m,
+            self.input.t,
+            stats.macro_count,
+            stats.order_count,
+            stats.base_order_count,
+            stats.search_order_count,
+            stats.task_count,
+            stats.candidate_count,
+            stats.true_better_count,
+            stats.equal_count,
+            stats.true_worse_count,
+            stats.output_improvement_sum,
+            stats.output_improvement_max,
+            output_improvement_average,
+            stats.expanded_improvement_sum,
+            stats.expanded_improvement_max,
+            stats.improved_macro_names.len(),
+            stats.improved_order_count,
+            stats.final_dir_different_count,
+            stats.intermediate_dir_different_task_count,
+            reachable_state_average,
+            stats.multiple_parent_task_count,
+            stats.current_transition_build_us,
+            stats.true_transition_build_us,
+            stats.current_dp_us,
+            stats.true_dp_us,
+            dp_time_ratio,
+            current_per_candidate_us,
+            true_per_candidate_us,
+            current_per_task_us,
+            true_per_task_us,
+            estimated_current_30000x6_us,
+            estimated_true_30000x6_us,
         );
     }
 
@@ -5521,6 +5896,8 @@ fn main() {
         std::env::var_os(STRUCTURED_MACRO_ANALYSIS_ENV).is_some();
     let true_transition_analysis_enabled =
         std::env::var_os(TRUE_TRANSITION_ANALYSIS_ENV).is_some();
+    let true_order_dp_analysis_enabled =
+        std::env::var_os(TRUE_ORDER_DP_ANALYSIS_ENV).is_some();
 
     // All modes execute the normal solve exactly once.
     solver.solve();
@@ -5557,6 +5934,38 @@ fn main() {
             &macro_names,
         );
         solver.true_transition_analysis_output(&stats);
+    }
+    if true_order_dp_analysis_enabled {
+        let base_order = solver
+            .true_order_dp_analysis_base_order
+            .as_ref()
+            .expect("true order DP analysis base order must be preserved")
+            .clone();
+        let macro_names: Vec<String> = solver
+            .macro_btop6_stats
+            .macros
+            .split('|')
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .collect();
+        let mut analysis_orders = Vec::new();
+        for macro_name in &macro_names {
+            analysis_orders.push(TrueOrderDpAnalysisOrder {
+                macro_name: macro_name.clone(),
+                order_kind: "normal_search",
+                order: base_order.clone(),
+            });
+        }
+        analysis_orders.extend(solver.true_order_dp_analysis_search_orders.clone());
+        assert_eq!(analysis_orders.len(), macro_names.len() * 2);
+        let current_analysis_solver = Solver::new(SOLVER_SEED, start, solver.input.clone());
+        let true_analysis_solver = Solver::new(SOLVER_SEED, start, solver.input.clone());
+        let stats = Solver::analyze_true_fixed_macro_order_dp(
+            &current_analysis_solver,
+            &true_analysis_solver,
+            &analysis_orders,
+        );
+        solver.true_order_dp_analysis_output(&stats);
     }
     // The normal result JSON remains unique and is emitted after all prefixed analysis rows.
     solver.result(analysis_output_enabled);
