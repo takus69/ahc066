@@ -1,5 +1,143 @@
 # Log
 
+## 2026-06-XX TODO: 通常候補集合をN帯別Balanced 45へ置換する
+
+### 変更内容
+
+* 通常モードのN帯別固定マクロ候補をBalanced 45候補へ置換。
+* Smallは回転1個32・回転2個13候補を使用。
+* Medium / Largeは回転1個27・回転2個18候補を使用。
+* 候補数45、B上位6、C 30,000反復、近傍4:4:2、macro_reselect無効、真DP候補を維持。
+* Frequency / Gain / expanded 65候補は通常モードへ使用しない。
+* simulator.py、result JSON、分析モードは変更なし。
+* 候補集合versionを`n_band_balanced45_rot2_v1`へ更新。
+
+### 確認結果
+
+* release build: 成功
+* quick: 成功
+* daily合計: `32,150`
+* 50ケース換算: `10,716.67`
+* mean: `214.33`
+* median: `189.0`
+* min / max: `58 / 623`
+* 旧baseline `33,567`との差: `-1,417`
+* 分析Balanced `32,135`との差: `+15`
+* 改善 / 同値 / 悪化seed: `84 / 63 / 3`
+* 最大改善 / 最大悪化: `87 / 5`
+* train合計: `21,183`
+* train gain: `1,036`
+* validation合計: `10,967`
+* validation gain: `381`
+* `macro_candidate_set_version`: `n_band_balanced45_rot2_v1`
+
+### 分析Balanced系列との比較
+
+* 通常単独版が改善: `1/150`
+* 同値: `137/150`
+* 通常単独版が悪化: `12/150`
+* 合計差: `+15`
+* 最大差: `4`
+* 分析系列をほぼ再現した。
+
+### N帯別
+
+#### N=10..12
+
+* seed数: `41`
+* score: `6,076`
+* baseline: `6,255`
+* gain: `179`
+* 改善 / 同値 / 悪化: `19 / 21 / 1`
+
+#### N=13..16
+
+* seed数: `73`
+* score: `14,757`
+* baseline: `15,371`
+* gain: `614`
+* 改善 / 同値 / 悪化: `40 / 31 / 2`
+
+#### N=17..20
+
+* seed数: `36`
+* score: `11,317`
+* baseline: `11,941`
+* gain: `624`
+* 改善 / 同値 / 悪化: `25 / 11 / 0`
+
+### M帯別
+
+* M=5..11:
+
+  * score: `6,747`
+  * baseline: `6,960`
+  * gain: `213`
+  * 改善 / 同値 / 悪化: `24 / 30 / 2`
+* M=12..19:
+
+  * score: `8,602`
+  * baseline: `8,920`
+  * gain: `318`
+  * 改善 / 同値 / 悪化: `26 / 18 / 0`
+* M=20..40:
+
+  * score: `16,801`
+  * baseline: `17,687`
+  * gain: `886`
+  * 改善 / 同値 / 悪化: `34 / 15 / 1`
+
+### safety
+
+* completed: `150/150`
+* `V == M`: `150/150`
+* `A <= T`: `150/150`
+* `expanded <= T`: `150/150`
+* min slack: `20`
+* true DP mismatch: `0`
+* fallback: `0`
+* parent failure: `0`
+* unreachable: `0`
+
+### 時間
+
+* time平均: `2.0719s`
+* time最大: `5.8423s`
+* 内部total平均: `1,158,744us`
+* B評価平均: `575,072us`
+* fixed macro Dijkstra平均: `810,428us`
+* transition matrix平均: `193,873us`
+* C build平均: `54,079us`
+* C search平均: `303,527us`
+* true DP平均: `757us`
+
+### 前回提出版との時間差
+
+* 内部total: 約`+15.6%`
+* B評価: 約`+14.1%`
+* fixed macro Dijkstra: 約`+16.0%`
+* transition matrix: 約`+19.2%`
+* C search: 約`+17.1%`
+* 前回提出時間は`1,966ms`であり、現版は2秒超過リスクが高い。
+
+### 考察
+
+* Balanced 45通常単独版は旧baselineを1,417改善した。
+* 分析Balancedとの差は15だけで、137/150 seedが完全一致した。
+* train・validationの両方で大幅改善し、過学習の強い兆候はない。
+* Small / Medium / Largeの全N帯、全M帯で改善した。
+* 特にLarge N・High Mで改善が大きく、回転2個候補の効果を通常版でも再現した。
+* correctnessとsafetyには問題がない。
+* 実行時間は前回提出版より約15%増加し、前回提出1,966msからの単純推定では2秒を超える可能性が高い。
+
+### 判断
+
+* Balanced 45候補集合は正式採用方向。
+* score・safety面では提出価値が非常に高い。
+* 実行時間面では安全圏ではなく、提出前に15〜20%の高速化を推奨。
+* 提出回数に余裕がありTLEを許容するなら試験提出はあり。
+* 次TODOは、scoreを維持したままB Dijkstra・transition構築を高速化する。
+
 ## 2026-06-XX TODO: 65候補からN帯別45候補を再選定する
 
 ### 変更内容

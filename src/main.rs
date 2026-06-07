@@ -9,7 +9,7 @@ use std::time::Instant;
 
 const SOLVER_SEED: u64 = 0;
 const SOLVER_VERSION: &str = "v16_btop6_iter30000_analysis_observer_v2";
-const MACRO_CANDIDATE_SET_VERSION: &str = "n_band_full45_v1";
+const MACRO_CANDIDATE_SET_VERSION: &str = "n_band_balanced45_rot2_v1";
 const UP: usize = 0;
 const RIGHT: usize = 1;
 const DOWN: usize = 2;
@@ -1340,13 +1340,13 @@ fn fixed_macro_candidates_for_n(
 
     match NBand::from_n(n) {
         NBand::Small => SMALL
-            .get_or_init(|| build_fixed_macro_entries(BAND_SMALL_MACROS))
+            .get_or_init(|| build_fixed_macro_entries(ROT2_RESELECT_SMALL_BALANCED))
             .as_slice(),
         NBand::Medium => MEDIUM
-            .get_or_init(|| build_fixed_macro_entries(BAND_MEDIUM_MACROS))
+            .get_or_init(|| build_fixed_macro_entries(ROT2_RESELECT_MEDIUM_BALANCED))
             .as_slice(),
         NBand::Large => LARGE
-            .get_or_init(|| build_fixed_macro_entries(BAND_LARGE_MACROS))
+            .get_or_init(|| build_fixed_macro_entries(ROT2_RESELECT_LARGE_BALANCED))
             .as_slice(),
     }
 }
