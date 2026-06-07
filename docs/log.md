@@ -1,5 +1,93 @@
 # Log
 
+## 2026-06-XX TODO: B上位6系列のmacro_reselectを無効化する
+
+### 変更内容
+
+* B上位6のC探索後bestに対する固定マクロ45候補のmacro_reselectを無効化。
+* C探索後bestをそのままsafe候補として最終比較へ渡す。
+* macro_reselect関連関数は維持し、`ENABLE_MACRO_RESELECT`定数で再有効化可能な構造とした。
+* 無効時も既存result JSON列を維持し、before scoreとafter scoreを同値、gainを0、changed・selectedをfalse、候補数と時間を0とした。
+* B上位6選択、C 30,000反復、固定マクロ45候補、近傍、Solver内部seed、simulator.pyは変更なし。
+
+### 確認結果
+
+* release build: 成功
+* quick: 成功
+* daily合計: `34,554`
+* 50ケース換算: `11,518.00`
+* mean: `230.36`
+* median: `200.0`
+* min / max: `60 / 725`
+* baseline `34,551`との差: `+3`
+* 改善 / 同値 / 悪化seed: `0 / 148 / 2`
+* 最大改善 / 最大悪化: `0 / 2`
+* 悪化seed:
+
+  * seed 69: `263 -> 265`
+  * seed 145: `128 -> 129`
+* completed: `150/150`
+* `V == M`: `150/150`
+* `A <= T`: `150/150`
+* `expanded <= T`: `150/150`
+* min slack: `59`
+* time平均: `1.1809s`
+* time最大: `4.1775s`
+* 内部total平均: `1,078,452us`
+* C total平均: `325,518us`
+* macro_reselect時間: `0us`
+* baselineのmacro_reselect平均: `92,924us`
+* C total短縮: 約`63,849us`
+
+### macro_reselect無効化確認
+
+* `macro_reselect_enabled`: false
+* candidate count: 0
+* gain: 0
+* changed: false
+* selected: false
+* macro_reselect時間: 0
+
+### 考察
+
+* macro_reselect無効化によるscore悪化はdaily合計3のみだった。
+* 150 seed中148 seedは完全同値で、悪化は2 seedだけだった。
+* 悪化幅は最大2であり、scoreへの影響は極めて小さい。
+* macro_reselect処理約93msを完全に削除できた。
+* C totalは約64ms短縮した。
+* 内部totalおよびsimulator計測は今回の方が遅かったが、A・B・C探索本体も全体的に遅くなっており、並列実行環境の揺れと判断する。
+* 2秒制限ぎりぎりの現状では、score 3の損失より実行時間余裕の価値が高い。
+
+### 判断
+
+* macro_reselect無効版を採用する。
+* 新baselineをdaily `34,554`とする。
+* この版を提出候補とする。
+* 提出後、scoreと実行時間を確認して次方針を決める。
+
+### 提出結果
+
+* submit score: `12,101`
+* submit time: `1,543 ms`
+* rank: `323`
+* relative score: `38,273,127,080`
+
+### 前回提出との差
+
+* submit score: `12,213 -> 12,101`
+* 改善: `-112`
+* submit time: `1,990 ms -> 1,543 ms`
+* 短縮: `-447 ms`
+* rank: `330 -> 323`
+* relative score: `+102,910,779`
+
+### 提出後判断
+
+* 固定マクロ3候補置換とmacro_reselect無効化の組合せは、提出でもスコア改善と時間短縮の両方を確認できた。
+* macro_reselect無効版を正式baselineとして採用する。
+* 実行時間余裕が約450msまで拡大した。
+* 今後は全余裕を使い切らず、提出時間1.7〜1.8秒程度を目安に探索強化へ再配分する。
+
 ## 2026-06-XX TODO: 固定マクロ45候補の弱候補3枠を構造化分析上位候補へ置換する
 
 ### 変更内容

@@ -46,7 +46,7 @@ const ENABLE_DETAILED_ROUTE_BIAS_ANALYSIS: bool = false;
 const ENABLE_MACRO_GREEDY_ORDER: bool = true;
 const ENABLE_FIXED_MACRO_PATH_CACHE: bool = true;
 const ENABLE_MACRO_GREEDY_SEARCH: bool = true;
-const ENABLE_MACRO_RESELECT: bool = true;
+const ENABLE_MACRO_RESELECT: bool = false;
 const ENABLE_FIXED_MACRO_ORDER_DP: bool = true;
 const FIXED_MACRO_ORDER_DP_VERSION: &str = "full_recompute_4dir_canonical_v1";
 const ENABLE_FIXED_MACRO_TRANSITION_MATRIX: bool = true;
@@ -1041,7 +1041,11 @@ impl Solver {
             &graph,
         );
         if ENABLE_STAGE_TIMING_LOG {
-            let elapsed = stage_start.elapsed().as_micros() as u64;
+            let elapsed = if ENABLE_MACRO_RESELECT {
+                stage_start.elapsed().as_micros() as u64
+            } else {
+                0
+            };
             let mut timing = self.stage_timing_stats.borrow_mut();
             timing.c_macro_reselect_us += elapsed;
             timing.c_btop6_reselect_us += elapsed;
@@ -3139,6 +3143,19 @@ impl Solver {
         };
 
         if !ENABLE_MACRO_RESELECT {
+            if let Some(source) = source {
+                let source_eval = self.evaluate_candidate(&source.candidate);
+                self.macro_reselect_stats.initial_macro = source.macro_name.to_string();
+                self.macro_reselect_stats.best_macro = source.macro_name.to_string();
+                self.macro_reselect_stats.macro_changed = false;
+                self.macro_reselect_stats.score = source_eval.score;
+                self.macro_reselect_stats.gain = 0;
+                self.macro_reselect_stats.selected = false;
+                self.macro_reselect_stats.completed = source_eval.completed;
+                self.macro_reselect_stats.a = source_eval.a;
+                self.macro_reselect_stats.expanded = source_eval.expanded;
+                self.macro_reselect_stats.slack = source_eval.slack;
+            }
             return None;
         }
         let source = source?;
