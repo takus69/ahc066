@@ -1,5 +1,218 @@
 # Log
 
+## 2026-06-XX TODO: 75候補からN帯別45候補を再選定する
+
+### 変更内容
+
+* `AHC066_ROT3_COMPRESS45_ANALYSIS=1`の専用分析モードを追加。
+* 現行N帯別Balanced45候補とrot3固定30候補の計75候補を母集団とした。
+* 75候補版のB top6・C best・selected・gainを候補ごとに集計し、N帯別にFrequency / Gain / Balancedの45候補集合を構築。
+* 各45候補集合に、通常と同じB上位6・C 30,000反復・C上位6 true DPを適用。
+* baseline、expanded75、Frequency45、Gain45、Balanced45、unionを比較。
+* 通常モードでは候補集合を変更せず、stdout・RNG系列への副作用なし。
+* `simulator.py`は変更なし。
+
+### 実行条件
+
+* baseline: `32,133`
+* daily seed: `0..149`
+* 母集団: `Balanced45 + rot3固定30`
+* 母集団候補数: `75`
+* rot3候補数: `30`
+* 既存候補との重複: `0`
+* 圧縮後候補数: 各N帯`45`
+* B topK: `6`
+* C探索: 各候補`30,000`反復
+* 近傍比率: swap / insert / segment relocate = `4 : 4 : 2`
+* segment relocate長: `2..=4`
+* macro_reselect: 無効
+* C上位6 true DP: 有効
+
+### N帯別候補内訳
+
+| N帯              | rot3 | existing | total |
+| --------------- | ---: | -------: | ----: |
+| Small `10..12`  | `21` |     `24` |  `45` |
+| Medium `13..16` | `27` |     `18` |  `45` |
+| Large `17..20`  | `26` |     `19` |  `45` |
+
+### 全体結果
+
+| 系列          |    daily | baseline差 | expanded75差 |   改善 / 同値 / 悪化 |
+| ----------- | -------: | --------: | ----------: | -------------: |
+| baseline    | `32,133` |       `0` |    `+2,039` |              - |
+| expanded75  | `30,094` |  `-2,039` |         `0` | `107 / 43 / 0` |
+| Frequency45 | `30,110` |  `-2,023` |       `+16` | `109 / 32 / 9` |
+| Gain45      | `30,091` |  `-2,042` |        `-3` | `107 / 43 / 0` |
+| Balanced45  | `30,087` |  `-2,046` |        `-7` | `107 / 43 / 0` |
+| union       | `30,076` |  `-2,057` |       `-18` | `109 / 41 / 0` |
+
+* Balanced45 50ケース換算: `10,029.00`
+* Balanced45 mean: `200.58`
+* Balanced45最大gain: `59`
+* Balanced45 expanded75改善維持率: 約`100.3%`
+
+### 系列間比較
+
+#### expanded75との差
+
+* Frequency45:
+
+  * Frequency改善: `9`
+  * 同値: `132`
+  * Frequency悪化: `9`
+  * 合計差: `+16`
+* Gain45:
+
+  * Gain改善: `3`
+  * 同値: `146`
+  * Gain悪化: `1`
+  * 合計差: `-3`
+* Balanced45:
+
+  * Balanced改善: `4`
+  * 同値: `145`
+  * Balanced悪化: `1`
+  * 合計差: `-7`
+
+#### Balanced45との比較
+
+* Balanced45はFrequency45より`23`良い。
+* Balanced45はGain45より`4`良い。
+* Balanced45はexpanded75より`7`良い。
+
+### train / validation
+
+| 系列          |    train | train gain | validation | validation gain |
+| ----------- | -------: | ---------: | ---------: | --------------: |
+| expanded75  | `19,843` |    `1,328` |   `10,251` |           `711` |
+| Frequency45 | `19,850` |    `1,321` |   `10,260` |           `702` |
+| Gain45      | `19,840` |    `1,331` |   `10,251` |           `711` |
+| Balanced45  | `19,836` |    `1,335` |   `10,251` |           `711` |
+| union       | `19,827` |    `1,344` |   `10,249` |           `713` |
+
+### N帯別
+
+| N帯              | seed数 | baseline | expanded75 | Balanced45 |  gain | expanded75差 |  改善 / 同値 / 悪化 | C best rot3 |
+| --------------- | ----: | -------: | ---------: | ---------: | ----: | ----------: | ------------: | ----------: |
+| Small `10..12`  |    41 |  `6,073` |    `5,753` |    `5,746` | `327` |        `-7` | `22 / 19 / 0` |          23 |
+| Medium `13..16` |    73 | `14,744` |   `13,869` |   `13,873` | `871` |        `+4` | `52 / 21 / 0` |          53 |
+| Large `17..20`  |    36 | `11,316` |   `10,472` |   `10,468` | `848` |        `-4` |  `33 / 3 / 0` |          33 |
+
+### M帯別
+
+| M帯              | seed数 | baseline | expanded75 | Balanced45 |    gain | expanded75差 |  改善 / 同値 / 悪化 | C best rot3 |
+| --------------- | ----: | -------: | ---------: | ---------: | ------: | ----------: | ------------: | ----------: |
+| low `5..11`     |    56 |  `6,743` |    `6,410` |    `6,407` |   `336` |        `-3` | `32 / 24 / 0` |          34 |
+| medium `12..19` |    44 |  `8,596` |    `8,077` |    `8,075` |   `521` |        `-2` | `31 / 13 / 0` |          31 |
+| high `20..40`   |    50 | `16,794` |   `15,607` |   `15,605` | `1,189` |        `-2` |  `44 / 6 / 0` |          44 |
+
+### T帯別
+
+| T帯                  | seed数 | baseline | expanded75 | Balanced45 |    gain | expanded75差 |  改善 / 同値 / 悪化 | C best rot3 |
+| ------------------- | ----: | -------: | ---------: | ---------: | ------: | ----------: | ------------: | ----------: |
+| low `282..1674`     |    50 |  `6,942` |    `6,584` |    `6,584` |   `358` |         `0` | `25 / 25 / 0` |          26 |
+| medium `1704..3205` |    50 | `10,063` |    `9,490` |    `9,483` |   `580` |        `-7` | `39 / 11 / 0` |          40 |
+| high `3234..21404`  |    50 | `15,128` |   `14,020` |   `14,020` | `1,108` |         `0` |  `43 / 7 / 0` |          43 |
+
+### rot3候補の採用状況
+
+#### Balanced45系列
+
+* B top6にrot3が入ったseed: `130/150`
+* B top6が全てrot3だったseed: `90/150`
+* B top6内rot3数平均: `4.48/6`
+* B bestがrot3だったseed: `107/150`
+* C bestがrot3だったseed: `109/150`
+* true DP selected: `88/150`
+* true DP gain合計: `157`
+
+#### Balanced45 B top6内rot3数分布
+
+| rot3数 | seed数 |
+| ----: | ----: |
+|     0 |    20 |
+|     1 |     6 |
+|     2 |     3 |
+|     3 |    11 |
+|     4 |    13 |
+|     5 |     7 |
+|     6 |    90 |
+
+### Balanced45 C best頻度上位
+
+| 頻度 | macro              |
+| -: | ------------------ |
+|  8 | `FFFFLFFFFFFFFRFR` |
+|  8 | `FFFFRFFFFFFFLFL`  |
+|  8 | `FFFFLFFFFFFRFR`   |
+|  7 | `FFFFFFLFFFFFRFR`  |
+|  7 | `FFFFFFLFFFFRFR`   |
+|  6 | `FFFFRFFFFFFFFLFL` |
+|  6 | `FFFFRFFFFFFLFL`   |
+|  5 | `FFFFFFFRFFFFFLFL` |
+|  5 | `FFFFLFFFFFFFRFR`  |
+|  5 | `FFFFFFLFFFFFFRFR` |
+
+### 大改善seed
+
+| seed |  N |  M |     T | baseline | Balanced45 | gain | C best             |
+| ---: | -: | -: | ----: | -------: | ---------: | ---: | ------------------ |
+|  136 | 18 | 25 |  4747 |      448 |        389 |   59 | `FFFFLFFFFFFFRFR`  |
+|   82 | 17 | 29 | 10087 |      530 |        471 |   59 | `FFFFLFFFFFFFFRFR` |
+|   92 | 11 | 19 |  1661 |      286 |        228 |   58 | `FFFFFFLFFFFFFRFR` |
+|   63 | 18 | 33 |  7201 |      578 |        526 |   52 | `FFFFFFLFFFFFFRFR` |
+|   14 | 17 | 25 |  4223 |      440 |        390 |   50 | `FFFFRFFFFFFFLFFL` |
+|  138 | 19 | 22 |  3660 |      451 |        403 |   48 | `FFFFRFFFFFFFLFL`  |
+|   71 | 20 | 29 | 15404 |      462 |        415 |   47 | `FFFFFFLFFFFFFRFR` |
+|   32 | 16 | 31 |  5271 |      582 |        536 |   46 | `FFFFLFFFFFFFFRFR` |
+|   34 | 16 | 28 |  6537 |      407 |        361 |   46 | `FFFFFRFFFFFFFLFL` |
+|  135 | 19 | 25 |  2760 |      390 |        346 |   44 | `FFFFRFFFFFFFFLFL` |
+
+### safety
+
+* completed: `150/150`
+* `V == M`: `150/150`
+* `A <= T`: `150/150`
+* `expanded <= T`: `150/150`
+* min slack: `20`
+* mismatch / fallback / parent failure / unreachable: `0 / 0 / 0 / 0`
+* completed failure / safe failure: `0 / 0`
+
+### 時間
+
+* simulator平均 / 最大: `3.0483s / 8.7163s`
+* 内部total平均 / 最大: `2,187,649us / 7,712,609us`
+* rot3 compress45全体平均 / 最大: `1,185,983us / 3,751,660us`
+* expanded75平均 / 最大: `682,243us / 2,842,203us`
+* Frequency45平均 / 最大: `175,753us / 498,657us`
+* Gain45平均 / 最大: `167,295us / 432,788us`
+* Balanced45平均 / 最大: `160,498us / 454,894us`
+* 追加Dijkstra run合計: `223,729`
+* cache hit / miss add合計: `9,258,559 / 223,729`
+* transition build / reuse add合計: `761 / 2,789`
+
+### 考察
+
+* N帯別45候補への圧縮により、expanded75の改善を100%以上維持できた。
+* Balanced45はdaily `30,087`で、expanded75より7良く、3系列中最良だった。
+* Frequency45は改善seed数は多いが9seedで悪化し、合計ではBalanced45より23悪かった。
+* Gain45は悪化seed0で安定したが、Balanced45より4悪かった。
+* trainで1,335、validationで711改善し、両方で大幅改善した。
+* Small / Medium / Large、M low / medium / high、T low / medium / highの全帯で大幅改善した。
+* 特にHigh M、High T、Large Nで改善が大きく、順位改善に必要な高scoreケースへの効果が強い。
+* B top6が全てrot3になるseedが90あり、rot3候補が既存候補を大きく置き換える構造になった。
+* 候補数45へ戻したことで、75候補版より提出可能化の見込みが大きく上がった。
+* 分析モードではexpanded75と3系列を同時実行しているため重い。通常採用時はBalanced45単独の時間を別途確認する必要がある。
+
+### 判断
+
+* N帯別rot3 Balanced45候補を正式採用候補とする。
+* 次TODOで通常モードの候補集合をN帯別rot3 Balanced45へ置換し、daily score・実行時間・safetyを確認する。
+* 期待local dailyは`30,087`付近。
+* 候補数は45に戻るが、rot3候補が長いため、提出前に実行時間を必ず確認する。
+* 通常単独版でscore・safety・時間が問題なければ、大幅更新の提出候補とする。
+
 ## 2026-06-XX TODO: rot3 SA頻出候補を固定候補化してC探索評価する
 
 ### 変更内容
