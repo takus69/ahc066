@@ -14,7 +14,7 @@ OUTPUT_DIR = Path("out")
 RESULT_CSV = Path("result.csv")
 
 QUICK_TRIAL = 1
-DAILY_TRIAL = 150
+DAILY_TRIAL = 1
 
 
 def parse_result(output_str: str) -> dict:
@@ -79,7 +79,7 @@ def run_simulate(trial: int = DAILY_TRIAL):
     print("start:", datetime.datetime.fromtimestamp(start))
     print(f"trial: {trial}")
 
-    processes = multiprocessing.cpu_count()
+    processes = 1 # multiprocessing.cpu_count()
     with multiprocessing.Pool(processes=processes) as pool:
         jobs = [pool.apply_async(main, (i,)) for i in range(trial)]
         result = [job.get() for job in jobs]

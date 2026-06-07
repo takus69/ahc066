@@ -93,6 +93,11 @@ const DYNAMIC_MACRO_EXPECTED_CANDIDATE_COUNT: usize = 285;
 const BAND_MACRO_ANALYSIS_ENV: &str = "AHC066_BAND_MACRO_ANALYSIS";
 const TRUE_DP_BEST_INSERTION_ENV: &str = "AHC066_TRUE_DP_BEST_INSERTION";
 const TRUE_DP_BEST_INSERTION_MAX_PASSES: usize = 32;
+const TASK_LOCAL_PROXY_ENV: &str = "AHC066_TASK_LOCAL_PROXY_B";
+const TASK_LOCAL_PROXY_VERSION: &str = "task_local_proxy_v1_len2_16_rot0_2_top30";
+const TASK_LOCAL_PROXY_MIN_LEN: usize = 2;
+const TASK_LOCAL_PROXY_MAX_LEN: usize = 16;
+const TASK_LOCAL_PROXY_TOP_K: usize = 30;
 const BAND_MACRO_VERSION: &str = "n_band_dynamic_rank_v1";
 const BAND_SMALL_MAX_N: usize = 12;
 const BAND_MEDIUM_MAX_N: usize = 16;
@@ -1209,6 +1214,109 @@ struct BandMacroSeriesResult {
     fallback: bool,
 }
 
+
+#[derive(Clone, Debug)]
+struct TaskLocalMacroCandidate {
+    name: String,
+    ops: Vec<char>,
+    rotation_count: usize,
+    prefix_f: usize,
+    middle_f: usize,
+    suffix_f: usize,
+    rotation_sequence: String,
+}
+
+#[derive(Clone, Debug, Default)]
+struct TaskLocalProxyEntry {
+    candidate_index: usize,
+    name: String,
+    rotation_count: usize,
+    local_output_sum: u128,
+    local_expanded_sum: u128,
+    connection_output_sum: u128,
+    connection_expanded_sum: u128,
+    reachable_direction_pairs: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+struct TaskLocalSeriesResult {
+    name: String,
+    topk_count: usize,
+    topk_macros: String,
+    topk_rotation2_count: usize,
+    b_candidate_count: usize,
+    b_top6_macros: String,
+    b_top6_rotation2_count: usize,
+    b_score: usize,
+    c_score: usize,
+    best_macro: String,
+    best_b_rank: isize,
+    best_rotation_count: usize,
+    best_outside_current45: bool,
+    true_dp_selected: bool,
+    c_build_time_us: u64,
+    c_search_time_us: u64,
+    true_dp_time_us: u64,
+    safe: bool,
+    completed: bool,
+    a: usize,
+    expanded: usize,
+    slack: isize,
+    fallback: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+struct TaskLocalProxyStats {
+    enabled: bool,
+    version: String,
+    candidate_count: usize,
+    rotation0_count: usize,
+    rotation1_count: usize,
+    rotation2_count: usize,
+    eval_time_us: u64,
+    local_time_us: u64,
+    connection_time_us: u64,
+    dijkstra_time_us: u64,
+    transition_time_us: u64,
+    lambda0: TaskLocalSeriesResult,
+    lambda_inv_m: TaskLocalSeriesResult,
+    lambda_inv_sqrt_m: TaskLocalSeriesResult,
+    lambda1: TaskLocalSeriesResult,
+    union: TaskLocalSeriesResult,
+    union_stage1_count: usize,
+    union_best_proxy_source: String,
+    baseline_score: usize,
+    best_score: usize,
+    gain: isize,
+    best_series: String,
+    best_macro: String,
+    best_rotation_count: usize,
+    best_outside_current45: bool,
+    union_with_baseline_score: usize,
+    union_with_baseline_gain: isize,
+    union_invariant_ok: bool,
+    best_local_gain_sum: isize,
+    best_improved_task_count: usize,
+    best_improved_direction_pair_count: usize,
+    best_reachable_direction_pair_count: usize,
+    best_connection_cost: usize,
+    best_macro_length: usize,
+    best_prefix_f: usize,
+    best_middle_f: usize,
+    best_suffix_f: usize,
+    best_rotation_sequence: String,
+    built: bool,
+    safe: bool,
+    mismatch: bool,
+    fallback: bool,
+    completed: bool,
+    v_eq_m: bool,
+    a_le_t: bool,
+    expanded_le_t: bool,
+    min_slack: isize,
+    total_time_us: u64,
+}
+
 #[derive(Clone, Debug, Default)]
 struct TrueDpBestInsertionStats {
     enabled: bool,
@@ -1429,6 +1537,7 @@ impl Solver {
         }
         if std::env::var_os(DYNAMIC_MACRO_SEARCH_ENV).is_some()
             || std::env::var_os(BAND_MACRO_ANALYSIS_ENV).is_some()
+            || std::env::var_os(TASK_LOCAL_PROXY_ENV).is_some()
         {
             self.dynamic_macro_analysis_order = Some(order.clone());
         }
@@ -7074,6 +7183,859 @@ impl Solver {
         stats
     }
 
+
+    fn enumerate_task_local_macro_candidates() -> Vec<TaskLocalMacroCandidate> {
+        let mut candidates = Vec::new();
+        let mut seen = HashSet::new();
+        let mut push_candidate = |ops: Vec<char>,
+                                  rotation_count: usize,
+                                  prefix_f: usize,
+                                  middle_f: usize,
+                                  suffix_f: usize,
+                                  rotation_sequence: String| {
+            let name: String = ops.iter().collect();
+            if seen.insert(name.clone()) {
+                candidates.push(TaskLocalMacroCandidate {
+                    name,
+                    ops,
+                    rotation_count,
+                    prefix_f,
+                    middle_f,
+                    suffix_f,
+                    rotation_sequence,
+                });
+            }
+        };
+
+        for len in TASK_LOCAL_PROXY_MIN_LEN..=TASK_LOCAL_PROXY_MAX_LEN {
+            push_candidate(vec!['F'; len], 0, len, 0, 0, String::new());
+
+            for &rotation in &['R', 'L'] {
+                for prefix_f in 0..len {
+                    let suffix_f = len - prefix_f - 1;
+                    if prefix_f + suffix_f == 0 {
+                        continue;
+                    }
+                    let mut ops = vec!['F'; prefix_f];
+                    ops.push(rotation);
+                    ops.extend(std::iter::repeat('F').take(suffix_f));
+                    push_candidate(
+                        ops,
+                        1,
+                        prefix_f,
+                        0,
+                        suffix_f,
+                        rotation.to_string(),
+                    );
+                }
+            }
+
+            if len >= 3 {
+                for &first_rotation in &['R', 'L'] {
+                    for &second_rotation in &['R', 'L'] {
+                        for prefix_f in 0..=len - 2 {
+                            for middle_f in 0..=len - 2 - prefix_f {
+                                let suffix_f = len - 2 - prefix_f - middle_f;
+                                if prefix_f + middle_f + suffix_f == 0 {
+                                    continue;
+                                }
+                                let mut ops = vec!['F'; prefix_f];
+                                ops.push(first_rotation);
+                                ops.extend(std::iter::repeat('F').take(middle_f));
+                                ops.push(second_rotation);
+                                ops.extend(std::iter::repeat('F').take(suffix_f));
+                                push_candidate(
+                                    ops,
+                                    2,
+                                    prefix_f,
+                                    middle_f,
+                                    suffix_f,
+                                    format!("{}{}", first_rotation, second_rotation),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        candidates
+    }
+
+    fn floor_sqrt(value: usize) -> usize {
+        let mut result = 0usize;
+        while (result + 1) <= value / (result + 1) {
+            result += 1;
+        }
+        result.max(1)
+    }
+
+    fn evaluate_task_local_proxy_entries(
+        &self,
+        candidates: &[TaskLocalMacroCandidate],
+        base_order: &[usize],
+        graph: &[Vec<usize>],
+        stats: &mut TaskLocalProxyStats,
+    ) -> Vec<TaskLocalProxyEntry> {
+        let evaluation_start = Instant::now();
+        let dijkstra_before = self.stage_timing_stats.borrow().fixed_macro_dijkstra_us;
+        let mut entries = Vec::with_capacity(candidates.len());
+
+        for (candidate_index, candidate) in candidates.iter().enumerate() {
+            let mut entry = TaskLocalProxyEntry {
+                candidate_index,
+                name: candidate.name.clone(),
+                rotation_count: candidate.rotation_count,
+                ..TaskLocalProxyEntry::default()
+            };
+
+            let local_start = Instant::now();
+            for task in &self.input.tasks {
+                for start_dir in 0..4 {
+                    let costs = self.fixed_macro_costs_to_target_by_dir(
+                        task.ball,
+                        start_dir,
+                        task.basket,
+                        &candidate.ops,
+                        graph,
+                    );
+                    for end_dir in 0..4 {
+                        let (output_cost, expanded_cost) = costs[end_dir];
+                        if output_cost == usize::MAX || expanded_cost == usize::MAX {
+                            continue;
+                        }
+                        // The robot already holds the ball at pickup. Only the delivery S
+                        // belongs to this task-local pickup-to-delivery interval.
+                        entry.local_output_sum += (output_cost + 1) as u128;
+                        entry.local_expanded_sum += (expanded_cost + 1) as u128;
+                        entry.reachable_direction_pairs += 1;
+                    }
+                }
+            }
+            stats.local_time_us += local_start.elapsed().as_micros() as u64;
+
+            let connection_start = Instant::now();
+            for pair in base_order.windows(2) {
+                let from = self.input.tasks[pair[0]].basket;
+                let to = self.input.tasks[pair[1]].ball;
+                for start_dir in 0..4 {
+                    let costs = self.fixed_macro_costs_to_target_by_dir(
+                        from,
+                        start_dir,
+                        to,
+                        &candidate.ops,
+                        graph,
+                    );
+                    for end_dir in 0..4 {
+                        let (output_cost, expanded_cost) = costs[end_dir];
+                        if output_cost == usize::MAX || expanded_cost == usize::MAX {
+                            continue;
+                        }
+                        entry.connection_output_sum += output_cost as u128;
+                        entry.connection_expanded_sum += expanded_cost as u128;
+                    }
+                }
+            }
+            stats.connection_time_us += connection_start.elapsed().as_micros() as u64;
+            entries.push(entry);
+        }
+
+        let dijkstra_after = self.stage_timing_stats.borrow().fixed_macro_dijkstra_us;
+        stats.dijkstra_time_us = dijkstra_after.saturating_sub(dijkstra_before);
+        stats.eval_time_us = evaluation_start.elapsed().as_micros() as u64;
+        entries
+    }
+
+    fn task_local_proxy_top_names(
+        entries: &[TaskLocalProxyEntry],
+        lambda_kind: usize,
+        m: usize,
+    ) -> Vec<String> {
+        let factor = match lambda_kind {
+            0 => 0usize,
+            1 => m.max(1),
+            2 => Self::floor_sqrt(m),
+            3 => 1usize,
+            _ => unreachable!(),
+        };
+        let mut indices: Vec<usize> = (0..entries.len()).collect();
+        indices.sort_by(|&left, &right| {
+            let a = &entries[left];
+            let b = &entries[right];
+            let weighted = |entry: &TaskLocalProxyEntry| -> (u128, u128) {
+                match lambda_kind {
+                    0 => (entry.local_output_sum, entry.local_expanded_sum),
+                    1 | 2 => (
+                        entry.local_output_sum * factor as u128
+                            + entry.connection_output_sum,
+                        entry.local_expanded_sum * factor as u128
+                            + entry.connection_expanded_sum,
+                    ),
+                    3 => (
+                        entry.local_output_sum + entry.connection_output_sum,
+                        entry.local_expanded_sum + entry.connection_expanded_sum,
+                    ),
+                    _ => unreachable!(),
+                }
+            };
+            weighted(a)
+                .cmp(&weighted(b))
+                .then_with(|| a.candidate_index.cmp(&b.candidate_index))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        indices
+            .into_iter()
+            .take(TASK_LOCAL_PROXY_TOP_K)
+            .map(|index| entries[index].name.clone())
+            .collect()
+    }
+
+    fn macro_rotation_count(name: &str) -> usize {
+        name.bytes().filter(|&byte| byte == b'R' || byte == b'L').count()
+    }
+
+    fn run_named_macro_c_series(
+        input: &Input,
+        start: Instant,
+        name: &str,
+    ) -> DynamicCSeriesResult {
+        let series_start = Instant::now();
+        let mut solver = Solver::new(Self::dynamic_macro_seed(name), start, input.clone());
+        let graph = solver.build_graph();
+        let macro_ops_owned: Vec<char> = name.chars().collect();
+        let macro_ops: &'static [char] = Box::leak(macro_ops_owned.into_boxed_slice());
+        let macro_name: &'static str = Box::leak(name.to_string().into_boxed_str());
+
+        let build_start = Instant::now();
+        let order = solver.build_macro_greedy_order(macro_ops, &graph);
+        let candidate = solver.build_fixed_macro_candidate(&order, macro_ops, &graph);
+        let eval = solver.evaluate_candidate(&candidate);
+        let build_time_us = build_start.elapsed().as_micros() as u64;
+        if !eval.safe {
+            return DynamicCSeriesResult {
+                score: input.t * input.m,
+                best_macro: name.to_string(),
+                candidate_count: 0,
+                true_dp_selected: false,
+                elapsed_us: series_start.elapsed().as_micros() as u64,
+                build_time_us,
+                search_time_us: 0,
+                true_dp_time_us: 0,
+                safe: false,
+                completed: false,
+                a: 0,
+                expanded: 0,
+                slack: input.t as isize,
+            };
+        }
+        let seed = MacroGreedySeed {
+            name: macro_name,
+            macro_ops,
+            order,
+            candidate,
+            eval,
+        };
+
+        let search_start = Instant::now();
+        let search_result = solver.analyze_macro_greedy_search(std::slice::from_ref(&seed), &graph);
+        let search_time_us = search_start.elapsed().as_micros() as u64;
+        let Some(search_result) = search_result else {
+            return DynamicCSeriesResult {
+                score: eval.score,
+                best_macro: name.to_string(),
+                candidate_count: 1,
+                true_dp_selected: false,
+                elapsed_us: series_start.elapsed().as_micros() as u64,
+                build_time_us,
+                search_time_us,
+                true_dp_time_us: 0,
+                safe: eval.safe,
+                completed: eval.completed,
+                a: eval.a,
+                expanded: eval.expanded,
+                slack: eval.slack,
+            };
+        };
+
+        let search_eval = solver.evaluate_candidate(&search_result.candidate);
+        let true_start = Instant::now();
+        let true_candidate =
+            solver.build_true_order_dp_candidate_for_dynamic(&search_result, macro_ops, &graph);
+        let true_eval = true_candidate
+            .as_ref()
+            .map(|candidate| solver.evaluate_candidate(candidate));
+        let true_dp_time_us = true_start.elapsed().as_micros() as u64;
+        let true_selected = true_eval
+            .map(|candidate_eval| candidate_eval.safe && candidate_eval.score < search_eval.score)
+            .unwrap_or(false);
+        let final_eval = if true_selected {
+            true_eval.expect("selected true DP evaluation must exist")
+        } else {
+            search_eval
+        };
+        DynamicCSeriesResult {
+            score: final_eval.score,
+            best_macro: name.to_string(),
+            candidate_count: 1,
+            true_dp_selected: true_selected,
+            elapsed_us: series_start.elapsed().as_micros() as u64,
+            build_time_us,
+            search_time_us,
+            true_dp_time_us,
+            safe: final_eval.safe,
+            completed: final_eval.completed,
+            a: final_eval.a,
+            expanded: final_eval.expanded,
+            slack: final_eval.slack,
+        }
+    }
+
+    fn run_task_local_stage2_series(
+        input: &Input,
+        start: Instant,
+        base_order: &[usize],
+        series_name: &str,
+        names: &[String],
+    ) -> TaskLocalSeriesResult {
+        let mut solver = Solver::new(DYNAMIC_MACRO_SEARCH_SEED, start, input.clone());
+        let graph = solver.build_graph();
+        let current45: HashSet<&str> = fixed_macro_candidates_for_n(input.n)
+            .iter()
+            .map(|&(name, _, _)| name)
+            .collect();
+
+        let mut ranked = Vec::new();
+        for (index, name) in names.iter().enumerate() {
+            let ops: Vec<char> = name.chars().collect();
+            let candidate = solver.build_fixed_macro_candidate(base_order, &ops, &graph);
+            let eval = solver.evaluate_candidate(&candidate);
+            if eval.safe {
+                ranked.push((eval.score, eval.a, eval.expanded, index, name.clone()));
+            }
+        }
+        ranked.sort_by(|a, b| (a.0, a.1, a.2, a.3).cmp(&(b.0, b.1, b.2, b.3)));
+        let top6_names: Vec<String> = ranked
+            .iter()
+            .take(6)
+            .map(|entry| entry.4.clone())
+            .collect();
+
+        let mut result = TaskLocalSeriesResult {
+            name: series_name.to_string(),
+            topk_count: names.len(),
+            topk_macros: names.join("|"),
+            topk_rotation2_count: names
+                .iter()
+                .filter(|name| Self::macro_rotation_count(name) == 2)
+                .count(),
+            b_candidate_count: ranked.len(),
+            b_top6_macros: top6_names.join("|"),
+            b_top6_rotation2_count: top6_names
+                .iter()
+                .filter(|name| Self::macro_rotation_count(name) == 2)
+                .count(),
+            b_score: ranked.first().map(|entry| entry.0).unwrap_or(input.t * input.m),
+            c_score: input.t * input.m,
+            best_b_rank: -1,
+            slack: input.t as isize,
+            ..TaskLocalSeriesResult::default()
+        };
+
+        let mut c_results = Vec::new();
+        for name in &top6_names {
+            let c_result = Self::run_named_macro_c_series(input, start, name);
+            result.c_build_time_us += c_result.build_time_us;
+            result.c_search_time_us += c_result.search_time_us;
+            result.true_dp_time_us += c_result.true_dp_time_us;
+            c_results.push(c_result);
+        }
+        c_results.sort_by_key(|candidate| {
+            (
+                candidate.score,
+                top6_names
+                    .iter()
+                    .position(|name| name == &candidate.best_macro)
+                    .unwrap_or(usize::MAX),
+            )
+        });
+
+        if let Some(best) = c_results.iter().find(|candidate| candidate.safe) {
+            result.c_score = best.score;
+            result.best_macro = best.best_macro.clone();
+            result.best_b_rank = top6_names
+                .iter()
+                .position(|name| name == &best.best_macro)
+                .map(|index| index as isize + 1)
+                .unwrap_or(-1);
+            result.best_rotation_count = Self::macro_rotation_count(&best.best_macro);
+            result.best_outside_current45 = !current45.contains(best.best_macro.as_str());
+            result.true_dp_selected = best.true_dp_selected;
+            result.safe = best.safe;
+            result.completed = best.completed;
+            result.a = best.a;
+            result.expanded = best.expanded;
+            result.slack = best.slack;
+        } else {
+            result.fallback = true;
+        }
+        result
+    }
+
+    fn task_local_best_candidate_stats(
+        &self,
+        name: &str,
+        base_order: &[usize],
+        graph: &[Vec<usize>],
+    ) -> (isize, usize, usize, usize, usize) {
+        let ops: Vec<char> = name.chars().collect();
+        let empty: Vec<char> = Vec::new();
+        let mut local_gain = 0isize;
+        let mut improved_tasks = 0usize;
+        let mut improved_pairs = 0usize;
+        let mut reachable_pairs = 0usize;
+
+        for task in &self.input.tasks {
+            let mut task_improved = false;
+            for start_dir in 0..4 {
+                let baseline = self.fixed_macro_costs_to_target_by_dir(
+                    task.ball,
+                    start_dir,
+                    task.basket,
+                    &empty,
+                    graph,
+                );
+                let selected = self.fixed_macro_costs_to_target_by_dir(
+                    task.ball,
+                    start_dir,
+                    task.basket,
+                    &ops,
+                    graph,
+                );
+                for end_dir in 0..4 {
+                    if selected[end_dir].0 == usize::MAX {
+                        continue;
+                    }
+                    reachable_pairs += 1;
+                    if baseline[end_dir].0 != usize::MAX
+                        && selected[end_dir] < baseline[end_dir]
+                    {
+                        improved_pairs += 1;
+                        task_improved = true;
+                        local_gain += baseline[end_dir].0 as isize
+                            - selected[end_dir].0 as isize;
+                    }
+                }
+            }
+            if task_improved {
+                improved_tasks += 1;
+            }
+        }
+
+        let mut connection_cost = 0usize;
+        for pair in base_order.windows(2) {
+            let from = self.input.tasks[pair[0]].basket;
+            let to = self.input.tasks[pair[1]].ball;
+            for start_dir in 0..4 {
+                let costs =
+                    self.fixed_macro_costs_to_target_by_dir(from, start_dir, to, &ops, graph);
+                for end_dir in 0..4 {
+                    if costs[end_dir].0 != usize::MAX {
+                        connection_cost = connection_cost.saturating_add(costs[end_dir].0);
+                    }
+                }
+            }
+        }
+        (
+            local_gain,
+            improved_tasks,
+            improved_pairs,
+            reachable_pairs,
+            connection_cost,
+        )
+    }
+
+    fn run_task_local_proxy_analysis(
+        &mut self,
+        base_order: &[usize],
+        baseline_score: usize,
+    ) -> TaskLocalProxyStats {
+        let total_start = Instant::now();
+        let candidates = Self::enumerate_task_local_macro_candidates();
+        let mut stats = TaskLocalProxyStats {
+            enabled: true,
+            version: TASK_LOCAL_PROXY_VERSION.to_string(),
+            candidate_count: candidates.len(),
+            rotation0_count: candidates.iter().filter(|candidate| candidate.rotation_count == 0).count(),
+            rotation1_count: candidates.iter().filter(|candidate| candidate.rotation_count == 1).count(),
+            rotation2_count: candidates.iter().filter(|candidate| candidate.rotation_count == 2).count(),
+            baseline_score,
+            best_score: baseline_score,
+            union_with_baseline_score: baseline_score,
+            union_invariant_ok: true,
+            min_slack: self.input.t as isize,
+            ..TaskLocalProxyStats::default()
+        };
+        let graph = self.build_graph();
+        let entries =
+            self.evaluate_task_local_proxy_entries(&candidates, base_order, &graph, &mut stats);
+
+        let lambda0_names = Self::task_local_proxy_top_names(&entries, 0, self.input.m);
+        let lambda_inv_m_names = Self::task_local_proxy_top_names(&entries, 1, self.input.m);
+        let lambda_inv_sqrt_m_names =
+            Self::task_local_proxy_top_names(&entries, 2, self.input.m);
+        let lambda1_names = Self::task_local_proxy_top_names(&entries, 3, self.input.m);
+
+        let mut union_names = Vec::new();
+        let mut seen = HashSet::new();
+        for names in [
+            &lambda0_names,
+            &lambda_inv_m_names,
+            &lambda_inv_sqrt_m_names,
+            &lambda1_names,
+        ] {
+            for name in names {
+                if seen.insert(name.clone()) {
+                    union_names.push(name.clone());
+                }
+            }
+        }
+        stats.union_stage1_count = union_names.len();
+
+        stats.lambda0 = Self::run_task_local_stage2_series(
+            &self.input,
+            self.start,
+            base_order,
+            "lambda0",
+            &lambda0_names,
+        );
+        stats.lambda_inv_m = Self::run_task_local_stage2_series(
+            &self.input,
+            self.start,
+            base_order,
+            "lambda_inv_m",
+            &lambda_inv_m_names,
+        );
+        stats.lambda_inv_sqrt_m = Self::run_task_local_stage2_series(
+            &self.input,
+            self.start,
+            base_order,
+            "lambda_inv_sqrt_m",
+            &lambda_inv_sqrt_m_names,
+        );
+        stats.lambda1 = Self::run_task_local_stage2_series(
+            &self.input,
+            self.start,
+            base_order,
+            "lambda1",
+            &lambda1_names,
+        );
+        stats.union = Self::run_task_local_stage2_series(
+            &self.input,
+            self.start,
+            base_order,
+            "proxy_union",
+            &union_names,
+        );
+
+        let series = [
+            &stats.lambda0,
+            &stats.lambda_inv_m,
+            &stats.lambda_inv_sqrt_m,
+            &stats.lambda1,
+            &stats.union,
+        ];
+        let mut best_series: Option<&TaskLocalSeriesResult> = None;
+        for candidate in series {
+            if candidate.safe
+                && best_series
+                    .map(|current| candidate.c_score < current.c_score)
+                    .unwrap_or(true)
+            {
+                best_series = Some(candidate);
+            }
+        }
+
+        if let Some(best) = best_series {
+            stats.best_score = best.c_score;
+            stats.gain = baseline_score as isize - best.c_score as isize;
+            stats.best_series = best.name.clone();
+            stats.best_macro = best.best_macro.clone();
+            stats.best_rotation_count = best.best_rotation_count;
+            stats.best_outside_current45 = best.best_outside_current45;
+            stats.safe = best.safe;
+            stats.completed = best.completed;
+            stats.v_eq_m = best.completed;
+            stats.a_le_t = best.a <= self.input.t;
+            stats.expanded_le_t = best.expanded <= self.input.t;
+            stats.min_slack = best.slack;
+            stats.built = true;
+
+            let source_sets = [
+                ("lambda0", &lambda0_names),
+                ("lambda_inv_m", &lambda_inv_m_names),
+                ("lambda_inv_sqrt_m", &lambda_inv_sqrt_m_names),
+                ("lambda1", &lambda1_names),
+            ];
+            stats.union_best_proxy_source = source_sets
+                .iter()
+                .filter(|(_, names)| names.iter().any(|name| name == &stats.union.best_macro))
+                .map(|(name, _)| *name)
+                .collect::<Vec<_>>()
+                .join("|");
+
+            if let Some(candidate) = candidates.iter().find(|candidate| candidate.name == best.best_macro) {
+                stats.best_macro_length = candidate.ops.len();
+                stats.best_prefix_f = candidate.prefix_f;
+                stats.best_middle_f = candidate.middle_f;
+                stats.best_suffix_f = candidate.suffix_f;
+                stats.best_rotation_sequence = candidate.rotation_sequence.clone();
+            }
+            let (local_gain, improved_tasks, improved_pairs, reachable_pairs, connection_cost) =
+                self.task_local_best_candidate_stats(&best.best_macro, base_order, &graph);
+            stats.best_local_gain_sum = local_gain;
+            stats.best_improved_task_count = improved_tasks;
+            stats.best_improved_direction_pair_count = improved_pairs;
+            stats.best_reachable_direction_pair_count = reachable_pairs;
+            stats.best_connection_cost = connection_cost;
+        } else {
+            stats.fallback = true;
+        }
+
+        stats.union_with_baseline_score = baseline_score.min(stats.union.c_score);
+        stats.union_with_baseline_gain =
+            baseline_score as isize - stats.union_with_baseline_score as isize;
+        stats.union_invariant_ok = stats.union_with_baseline_score <= baseline_score
+            && stats.union_with_baseline_score <= stats.union.c_score;
+        assert!(stats.union_invariant_ok);
+        stats.total_time_us = total_start.elapsed().as_micros() as u64;
+        stats
+    }
+
+    fn task_local_proxy_result_output(&self, stats: &TaskLocalProxyStats) {
+        fn json_string(value: &str) -> String {
+            format!("{:?}", value)
+        }
+        fn append_series(fields: &mut Vec<String>, prefix: &str, series: &TaskLocalSeriesResult) {
+            fields.push(format!("\"{}_topk_count\":{}", prefix, series.topk_count));
+            fields.push(format!(
+                "\"{}_topk_macros\":{}",
+                prefix,
+                json_string(&series.topk_macros)
+            ));
+            fields.push(format!(
+                "\"{}_topk_rotation2_count\":{}",
+                prefix, series.topk_rotation2_count
+            ));
+            fields.push(format!(
+                "\"{}_b_candidate_count\":{}",
+                prefix, series.b_candidate_count
+            ));
+            fields.push(format!(
+                "\"{}_b_top6_macros\":{}",
+                prefix,
+                json_string(&series.b_top6_macros)
+            ));
+            fields.push(format!(
+                "\"{}_b_top6_rotation2_count\":{}",
+                prefix, series.b_top6_rotation2_count
+            ));
+            fields.push(format!("\"{}_b_score\":{}", prefix, series.b_score));
+            fields.push(format!("\"{}_c_score\":{}", prefix, series.c_score));
+            fields.push(format!(
+                "\"{}_c_best_macro\":{}",
+                prefix,
+                json_string(&series.best_macro)
+            ));
+            fields.push(format!(
+                "\"{}_c_best_b_rank\":{}",
+                prefix, series.best_b_rank
+            ));
+            fields.push(format!(
+                "\"{}_c_best_rotation_count\":{}",
+                prefix, series.best_rotation_count
+            ));
+            fields.push(format!(
+                "\"{}_c_best_outside_current45\":{}",
+                prefix, series.best_outside_current45
+            ));
+            fields.push(format!(
+                "\"{}_true_dp_selected\":{}",
+                prefix, series.true_dp_selected
+            ));
+            fields.push(format!(
+                "\"{}_c_build_time_us\":{}",
+                prefix, series.c_build_time_us
+            ));
+            fields.push(format!(
+                "\"{}_c_search_time_us\":{}",
+                prefix, series.c_search_time_us
+            ));
+            fields.push(format!("\"{}_safe\":{}", prefix, series.safe));
+        }
+
+        let mut fields = vec![
+            format!("\"score\":{}", stats.union_with_baseline_score),
+            format!("\"input_N\":{}", self.input.n),
+            format!("\"input_M\":{}", self.input.m),
+            format!("\"input_T\":{}", self.input.t),
+            format!("\"task_local_proxy_enabled\":{}", stats.enabled),
+            format!(
+                "\"task_local_proxy_version\":{}",
+                json_string(&stats.version)
+            ),
+            format!(
+                "\"task_local_proxy_candidate_count\":{}",
+                stats.candidate_count
+            ),
+            format!(
+                "\"task_local_proxy_rotation0_count\":{}",
+                stats.rotation0_count
+            ),
+            format!(
+                "\"task_local_proxy_rotation1_count\":{}",
+                stats.rotation1_count
+            ),
+            format!(
+                "\"task_local_proxy_rotation2_count\":{}",
+                stats.rotation2_count
+            ),
+            format!(
+                "\"task_local_proxy_eval_time_us\":{}",
+                stats.eval_time_us
+            ),
+            format!(
+                "\"task_local_proxy_local_time_us\":{}",
+                stats.local_time_us
+            ),
+            format!(
+                "\"task_local_proxy_connection_time_us\":{}",
+                stats.connection_time_us
+            ),
+            format!(
+                "\"task_local_proxy_dijkstra_time_us\":{}",
+                stats.dijkstra_time_us
+            ),
+            format!(
+                "\"task_local_proxy_transition_time_us\":{}",
+                stats.transition_time_us
+            ),
+        ];
+        append_series(&mut fields, "task_local_lambda0", &stats.lambda0);
+        append_series(
+            &mut fields,
+            "task_local_lambda_inv_m",
+            &stats.lambda_inv_m,
+        );
+        append_series(
+            &mut fields,
+            "task_local_lambda_inv_sqrt_m",
+            &stats.lambda_inv_sqrt_m,
+        );
+        append_series(&mut fields, "task_local_lambda1", &stats.lambda1);
+        append_series(&mut fields, "task_local_union", &stats.union);
+        fields.extend([
+            format!(
+                "\"task_local_union_stage1_count\":{}",
+                stats.union_stage1_count
+            ),
+            format!(
+                "\"task_local_union_best_proxy_source\":{}",
+                json_string(&stats.union_best_proxy_source)
+            ),
+            format!(
+                "\"task_local_baseline_score\":{}",
+                stats.baseline_score
+            ),
+            format!("\"task_local_best_score\":{}", stats.best_score),
+            format!("\"task_local_gain\":{}", stats.gain),
+            format!(
+                "\"task_local_best_series\":{}",
+                json_string(&stats.best_series)
+            ),
+            format!(
+                "\"task_local_best_macro\":{}",
+                json_string(&stats.best_macro)
+            ),
+            format!(
+                "\"task_local_best_rotation_count\":{}",
+                stats.best_rotation_count
+            ),
+            format!(
+                "\"task_local_best_outside_current45\":{}",
+                stats.best_outside_current45
+            ),
+            format!(
+                "\"task_local_union_with_baseline_score\":{}",
+                stats.union_with_baseline_score
+            ),
+            format!(
+                "\"task_local_union_with_baseline_gain\":{}",
+                stats.union_with_baseline_gain
+            ),
+            format!(
+                "\"task_local_union_invariant_ok\":{}",
+                stats.union_invariant_ok
+            ),
+            format!(
+                "\"task_local_best_local_gain_sum\":{}",
+                stats.best_local_gain_sum
+            ),
+            format!(
+                "\"task_local_best_improved_task_count\":{}",
+                stats.best_improved_task_count
+            ),
+            format!(
+                "\"task_local_best_improved_direction_pair_count\":{}",
+                stats.best_improved_direction_pair_count
+            ),
+            format!(
+                "\"task_local_best_reachable_direction_pair_count\":{}",
+                stats.best_reachable_direction_pair_count
+            ),
+            format!(
+                "\"task_local_best_connection_cost\":{}",
+                stats.best_connection_cost
+            ),
+            format!(
+                "\"task_local_best_macro_length\":{}",
+                stats.best_macro_length
+            ),
+            format!(
+                "\"task_local_best_prefix_f\":{}",
+                stats.best_prefix_f
+            ),
+            format!(
+                "\"task_local_best_middle_f\":{}",
+                stats.best_middle_f
+            ),
+            format!(
+                "\"task_local_best_suffix_f\":{}",
+                stats.best_suffix_f
+            ),
+            format!(
+                "\"task_local_best_rotation_sequence\":{}",
+                json_string(&stats.best_rotation_sequence)
+            ),
+            format!("\"task_local_built\":{}", stats.built),
+            format!("\"task_local_safe\":{}", stats.safe),
+            format!("\"task_local_mismatch\":{}", stats.mismatch),
+            format!("\"task_local_fallback\":{}", stats.fallback),
+            format!("\"task_local_completed\":{}", stats.completed),
+            format!("\"task_local_v_eq_m\":{}", stats.v_eq_m),
+            format!("\"task_local_a_le_t\":{}", stats.a_le_t),
+            format!(
+                "\"task_local_expanded_le_t\":{}",
+                stats.expanded_le_t
+            ),
+            format!("\"task_local_min_slack\":{}", stats.min_slack),
+            format!(
+                "\"task_local_total_time_us\":{}",
+                stats.total_time_us
+            ),
+        ]);
+        eprintln!("{{{}}}", fields.join(","));
+    }
+
     fn run_true_dp_best_insertion_analysis(
         &mut self,
         source: &MacroGreedySearchResult,
@@ -7685,6 +8647,8 @@ fn main() {
         std::env::var_os(BAND_MACRO_ANALYSIS_ENV).is_some();
     let true_dp_best_insertion_enabled =
         std::env::var_os(TRUE_DP_BEST_INSERTION_ENV).is_some();
+    let task_local_proxy_enabled =
+        std::env::var_os(TASK_LOCAL_PROXY_ENV).is_some();
 
     // All modes execute the normal solve exactly once.
     solver.solve();
@@ -7803,6 +8767,19 @@ fn main() {
     } else {
         None
     };
+    let task_local_proxy_stats = if task_local_proxy_enabled {
+        let base_order = solver
+            .dynamic_macro_analysis_order
+            .as_ref()
+            .expect("task-local proxy B order must be preserved")
+            .clone();
+        let baseline_score = solver.evaluate_candidate(&solver.answer).score;
+        let mut analysis_solver =
+            Solver::new(DYNAMIC_MACRO_SEARCH_SEED, start, solver.input.clone());
+        Some(analysis_solver.run_task_local_proxy_analysis(&base_order, baseline_score))
+    } else {
+        None
+    };
     // Normal mode remains byte-for-byte on the existing result path.
     solver.result(analysis_output_enabled);
     if let Some(stats) = band_macro_stats.as_ref() {
@@ -7810,5 +8787,8 @@ fn main() {
     }
     if let Some(stats) = true_dp_best_insertion_stats.as_ref() {
         solver.true_dp_best_insertion_result_output(stats);
+    }
+    if let Some(stats) = task_local_proxy_stats.as_ref() {
+        solver.task_local_proxy_result_output(stats);
     }
 }
