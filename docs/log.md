@@ -1,5 +1,212 @@
 # Log
 
+## 2026-06-XX TODO: 回転2個固定候補20件を現行Bへ追加する
+
+### 変更内容
+
+* task-local proxy Bの20seedログから有力な回転2個候補20件を選定。
+* 現行N帯別45候補へ20候補を追加し、合計65候補を直接B評価。
+* 全65候補中のB上位6へ従来のC探索・真DP候補を適用。
+* baseline系列、expanded 65系列、両系列のresult unionを比較。
+* N・M・Tに加え、壁数・壁密度・セル次数・直線通路・曲がりセル数をresult JSONへ追加。
+* 専用分析モードだけで動作し、通常提出モードは変更しない。
+* simulator.pyは変更しない。
+
+### 回転2個候補
+
+* added count: `20`
+* total candidate count: `65`
+* duplicate count: `0`
+* LL count: `8`
+* RR count: `4`
+* LR count: `3`
+* RL count: `5`
+* leading rotation count: `2`
+* trailing rotation count: `7`
+
+### 通常実行確認
+
+* baseline daily: `33,567`
+* 通常処理への副作用: なし
+
+### 全体結果
+
+| 系列           |    daily | baseline差 | 改善 | 同値 | 悪化 |
+| ------------ | -------: | --------: | -: | -: | -: |
+| baseline     | `33,567` |         0 |  - |  - |  - |
+| expanded 65  | `32,139` |  `-1,428` | 87 | 61 |  2 |
+| result union | `32,134` |  `-1,433` | 87 | 63 |  0 |
+
+* expanded 65 50ケース換算: `10,713.00`
+* result union 50ケース換算: `10,711.33`
+* expanded最大改善: `87`
+* expanded最大悪化: `4`
+* union最大改善: `87`
+* union invariant違反: `0`
+
+### train / validation
+
+| 系列           | train score | train gain | validation score | validation gain |
+| ------------ | ----------: | ---------: | ---------------: | --------------: |
+| expanded 65  |    `21,176` |    `1,043` |         `10,963` |           `385` |
+| result union |    `21,171` |    `1,048` |         `10,963` |           `385` |
+
+### 追加候補寄与
+
+* B top6へ追加候補が入ったseed: `120/150`
+* B top6内追加候補数: `508/900`
+* expanded C bestが追加候補: `88/150`
+* expanded C bestが現行45候補: `62/150`
+* union bestがexpanded: `87`
+* 追加候補bestのgain合計: 大部分の改善を占める
+* true DP採用: `86/150`
+
+### 強い追加候補
+
+| macro              | B top6 | C best | best時gain合計 | 最大gain |
+| ------------------ | -----: | -----: | ----------: | -----: |
+| `FFFRFFFFFLF`      |     52 |     13 |         217 |     68 |
+| `FFFFFFFFLFFFL`    |     40 |      9 |         107 |     26 |
+| `FFRFFFFFLF`       |     53 |      8 |         127 |     39 |
+| `FFRFFFFFFFLF`     |     33 |      7 |         109 |     24 |
+| `FFFFFFLFFFFFRF`   |     27 |      6 |         156 |     87 |
+| `FFFFFFLFFFL`      |     34 |      5 |          36 |     16 |
+| `FFFFFFFFFLFFFFL`  |     29 |      5 |          74 |     23 |
+| `FFFFFFFFFRFFR`    |     23 |      5 |          38 |     14 |
+| `FFFRFFFFFLFFFF`   |     21 |      4 |         198 |     87 |
+| `FFFLFFFFFFFFFFRF` |     24 |      4 |         103 |     37 |
+| `FFFLFFFFFFFFFRFF` |     28 |      4 |          94 |     36 |
+
+* `FFFFFFFRRF`はB top6が2回、C best 0回で、追加20候補中の第一削除候補。
+
+### N帯別
+
+#### N=10..12
+
+* seed数: `41`
+* baseline: `6,255`
+* union: `6,073`
+* gain: `182`
+* 改善 / 同値: `19 / 22`
+
+#### N=13..16
+
+* seed数: `73`
+* baseline: `15,371`
+* union: `14,745`
+* gain: `626`
+* 改善 / 同値: `43 / 30`
+
+#### N=17..20
+
+* seed数: `36`
+* baseline: `11,941`
+* union: `11,316`
+* gain: `625`
+* 改善 / 同値: `25 / 11`
+
+### M帯別
+
+#### M=5..11
+
+* seed数: `56`
+* gain: `217`
+* 改善 / 同値: `24 / 32`
+
+#### M=12..19
+
+* seed数: `44`
+* gain: `319`
+* 改善 / 同値: `26 / 18`
+
+#### M=20..40
+
+* seed数: `50`
+* gain: `897`
+* 改善 / 同値: `37 / 13`
+
+### T帯別
+
+* low:
+
+  * gain: `185`
+  * 改善 / 同値: `22 / 28`
+* medium:
+
+  * gain: `423`
+  * 改善 / 同値: `30 / 20`
+* high:
+
+  * gain: `825`
+  * 改善 / 同値: `35 / 15`
+
+### 壁特徴量
+
+* wall densityとgainの相関: 約`0.51`
+* wall countとgainの相関: 約`0.65`
+* dead end countとgainの相関: 約`0.33`
+* straight corridor countとgainの相関: 約`0.43`
+* corner countとgainの相関: 約`0.65`
+
+### 壁密度帯別
+
+| 壁密度    | seed数 |  gain | 改善seed |
+| ------ | ----: | ----: | -----: |
+| low    |    50 |  `47` |      6 |
+| medium |    50 | `439` |     35 |
+| high   |    50 | `947` |     46 |
+
+### corner帯別
+
+| corner帯 | seed数 |    gain | 改善seed |
+| ------- | ----: | ------: | -----: |
+| low     |    67 |   `113` |     15 |
+| medium  |    35 |   `243` |     25 |
+| high    |    48 | `1,077` |     47 |
+
+### safety
+
+* built: `150/150`
+* safe: `150/150`
+* completed: `150/150`
+* `V == M`: `150/150`
+* `A <= T`: `150/150`
+* `expanded <= T`: `150/150`
+* mismatch: `0`
+* fallback: `0`
+* min slack: `20`
+
+### 時間
+
+* expanded B評価平均: `823.6ms`
+* Dijkstra平均: `816.2ms`
+* C build平均: `116.8ms`
+* C search平均: `308.9ms`
+* true DP平均: `3.9ms`
+* expanded total平均: `1.254s`
+* simulator平均: `3.134s`
+* simulator最大: `10.246s`
+
+### 考察
+
+* 固定回転2個候補20件だけでtask-local分析の改善を十分再現できた。
+* expanded 65はbaselineを1,428改善し、回転2個候補不足が主要ボトルネックだった。
+* result unionとの差は5だけで、65候補からのB top6スクリーニングはほぼ十分機能した。
+* 追加候補は120/150 seedでB top6に入り、88/150 seedでC bestとなった。
+* N・M・Tが大きいほど改善が大きかった。
+* 壁密度・corner数とgainに強い正相関があり、曲がりの多い盤面で回転2個候補が特に有効だった。
+* task-local proxyは実行時選抜器より、オフライン候補発見器として利用するのがよい。
+* 候補数65は提出不能だが、N帯別45枠へ回転2個候補を組み込めば大部分を維持できる可能性が高い。
+
+### 判断
+
+* 回転2個候補追加は継続・最優先。
+* 次TODOは現行45＋追加20の65候補から、N帯別45候補を再選定する。
+* Large N・High M・高壁密度・高cornerケースでは回転2個候補を厚くする。
+* `FFFFFFFRRF`は第一削除候補とする。
+* task-local proxyの実行時利用は保留し、オフライン候補発見へ位置づける。
+* 高速化は45枠再構成後に行う。
+
 ### 20seed限定評価結果
 
 * 対象seed:

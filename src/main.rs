@@ -98,6 +98,30 @@ const TASK_LOCAL_PROXY_VERSION: &str = "task_local_proxy_v1_len2_16_rot0_2_top30
 const TASK_LOCAL_PROXY_MIN_LEN: usize = 2;
 const TASK_LOCAL_PROXY_MAX_LEN: usize = 16;
 const TASK_LOCAL_PROXY_TOP_K: usize = 30;
+const ROT2_FIXED_EXPANSION_ENV: &str = "AHC066_ROT2_FIXED_EXPANSION";
+const ROT2_FIXED_EXPANSION_VERSION: &str = "rot2_fixed20_v1_from_task_local_20seed";
+const ROT2_FIXED_CANDIDATES: &[&str] = &[
+    "FFFFFFFFLFFFFL",
+    "FFFFFFFFLFFFL",
+    "FFFRFFFFFLFFFF",
+    "FFFFFFLFFFFFRF",
+    "FFFRFFFFFLF",
+    "FFRFFFFFLF",
+    "FFFLFFFFFFFFFFRF",
+    "FFFLFFFFFFFFFRFF",
+    "FFFFFFFFFFFRFFR",
+    "LFFFFFFFFLFF",
+    "FFFFFFFFFLFFFLF",
+    "FFRFFFFFFFLF",
+    "FFFFFFFFFRFFR",
+    "FFFFFFFRRF",
+    "FFFFFFFRFFFFFR",
+    "FFFFFFLFFFL",
+    "FFFFFFFFFLFFFFL",
+    "FFFFFFFLFFFFL",
+    "FFFFLFFFL",
+    "RFFFLFFF",
+];
 const BAND_MACRO_VERSION: &str = "n_band_dynamic_rank_v1";
 const BAND_SMALL_MAX_N: usize = 12;
 const BAND_MEDIUM_MAX_N: usize = 16;
@@ -1318,6 +1342,75 @@ struct TaskLocalProxyStats {
 }
 
 #[derive(Clone, Debug, Default)]
+struct WallFeatureStats {
+    horizontal_wall_count: usize,
+    vertical_wall_count: usize,
+    wall_count: usize,
+    possible_wall_count: usize,
+    wall_density_x10000: usize,
+    degree0_cell_count: usize,
+    degree1_cell_count: usize,
+    degree2_cell_count: usize,
+    degree3_cell_count: usize,
+    degree4_cell_count: usize,
+    open_edge_count: usize,
+    dead_end_count: usize,
+    corridor_cell_count: usize,
+    straight_corridor_cell_count: usize,
+    corner_cell_count: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Rot2FixedExpansionStats {
+    enabled: bool,
+    version: String,
+    added_count: usize,
+    total_candidate_count: usize,
+    duplicate_count: usize,
+    candidates: String,
+    candidate_lengths: String,
+    candidate_rotation_sequences: String,
+    b_top6_macros: String,
+    b_top6_rot2_count: usize,
+    b_top6_added_count: usize,
+    b_best_score: usize,
+    baseline_score: usize,
+    expanded_score: usize,
+    expanded_gain_vs_baseline: isize,
+    expanded_best_macro: String,
+    expanded_best_b_rank: isize,
+    expanded_best_from_added: bool,
+    true_dp_selected: bool,
+    union_score: usize,
+    union_gain_vs_baseline: isize,
+    union_gain_vs_expanded: isize,
+    union_best_source: String,
+    union_best_macro: String,
+    union_invariant_ok: bool,
+    added_b_top6_count: usize,
+    added_c_best_macro: String,
+    added_final_best: bool,
+    current45_final_best: bool,
+    b_eval_time_us: u64,
+    dijkstra_time_us: u64,
+    transition_time_us: u64,
+    c_build_time_us: u64,
+    c_search_time_us: u64,
+    true_dp_time_us: u64,
+    total_time_us: u64,
+    built: bool,
+    safe: bool,
+    mismatch: bool,
+    fallback: bool,
+    completed: bool,
+    v_eq_m: bool,
+    a_le_t: bool,
+    expanded_le_t: bool,
+    min_slack: isize,
+    wall: WallFeatureStats,
+}
+
+#[derive(Clone, Debug, Default)]
 struct TrueDpBestInsertionStats {
     enabled: bool,
     built: bool,
@@ -1538,6 +1631,7 @@ impl Solver {
         if std::env::var_os(DYNAMIC_MACRO_SEARCH_ENV).is_some()
             || std::env::var_os(BAND_MACRO_ANALYSIS_ENV).is_some()
             || std::env::var_os(TASK_LOCAL_PROXY_ENV).is_some()
+            || std::env::var_os(ROT2_FIXED_EXPANSION_ENV).is_some()
         {
             self.dynamic_macro_analysis_order = Some(order.clone());
         }
@@ -7581,6 +7675,330 @@ impl Solver {
         result
     }
 
+    fn wall_feature_stats(input: &Input) -> WallFeatureStats {
+        let horizontal_wall_count = input
+            .v
+            .iter()
+            .map(|row| row.bytes().filter(|&byte| byte == b'1').count())
+            .sum::<usize>();
+        let vertical_wall_count = input
+            .h
+            .iter()
+            .map(|row| row.bytes().filter(|&byte| byte == b'1').count())
+            .sum::<usize>();
+        let wall_count = horizontal_wall_count + vertical_wall_count;
+        let possible_wall_count = 2 * input.n * (input.n - 1);
+        let open_edge_count = possible_wall_count.saturating_sub(wall_count);
+
+        let mut degree_counts = [0usize; 5];
+        let mut straight_corridor_cell_count = 0usize;
+        let mut corner_cell_count = 0usize;
+        for i in 0..input.n {
+            for j in 0..input.n {
+                let up = i > 0 && input.h[i - 1].as_bytes()[j] == b'0';
+                let down = i + 1 < input.n && input.h[i].as_bytes()[j] == b'0';
+                let left = j > 0 && input.v[i].as_bytes()[j - 1] == b'0';
+                let right = j + 1 < input.n && input.v[i].as_bytes()[j] == b'0';
+                let degree = [up, down, left, right]
+                    .iter()
+                    .filter(|&&open| open)
+                    .count();
+                degree_counts[degree] += 1;
+                if degree == 2 {
+                    if (up && down) || (left && right) {
+                        straight_corridor_cell_count += 1;
+                    } else {
+                        corner_cell_count += 1;
+                    }
+                }
+            }
+        }
+
+        WallFeatureStats {
+            horizontal_wall_count,
+            vertical_wall_count,
+            wall_count,
+            possible_wall_count,
+            wall_density_x10000: if possible_wall_count == 0 {
+                0
+            } else {
+                wall_count * 10000 / possible_wall_count
+            },
+            degree0_cell_count: degree_counts[0],
+            degree1_cell_count: degree_counts[1],
+            degree2_cell_count: degree_counts[2],
+            degree3_cell_count: degree_counts[3],
+            degree4_cell_count: degree_counts[4],
+            open_edge_count,
+            dead_end_count: degree_counts[1],
+            corridor_cell_count: degree_counts[2],
+            straight_corridor_cell_count,
+            corner_cell_count,
+        }
+    }
+
+    fn run_rot2_fixed_expansion_analysis(
+        input: &Input,
+        start: Instant,
+        base_order: &[usize],
+        baseline_score: usize,
+        baseline_best_macro: &str,
+    ) -> Rot2FixedExpansionStats {
+        let total_start = Instant::now();
+        let current45: Vec<String> = fixed_macro_candidates_for_n(input.n)
+            .iter()
+            .map(|&(name, _, _)| name.to_string())
+            .collect();
+        let current45_set: HashSet<&str> = current45.iter().map(String::as_str).collect();
+
+        let mut names = current45.clone();
+        let mut seen: HashSet<String> = current45.iter().cloned().collect();
+        let mut duplicate_count = 0usize;
+        for &name in ROT2_FIXED_CANDIDATES {
+            if seen.insert(name.to_string()) {
+                names.push(name.to_string());
+            } else {
+                duplicate_count += 1;
+            }
+        }
+        let added_set: HashSet<&str> = ROT2_FIXED_CANDIDATES.iter().copied().collect();
+
+        let mut solver = Solver::new(DYNAMIC_MACRO_SEARCH_SEED, start, input.clone());
+        let graph = solver.build_graph();
+        let dijkstra_before = solver.stage_timing_stats.borrow().fixed_macro_dijkstra_us;
+        let transition_before = solver.stage_timing_stats.borrow().transition_matrix_build_us;
+        let b_start = Instant::now();
+        let mut ranked = Vec::new();
+        for (index, name) in names.iter().enumerate() {
+            let ops: Vec<char> = name.chars().collect();
+            let candidate = solver.build_fixed_macro_candidate(base_order, &ops, &graph);
+            let eval = solver.evaluate_candidate(&candidate);
+            if eval.safe {
+                ranked.push((eval.score, eval.a, eval.expanded, index, name.clone()));
+            }
+        }
+        let b_eval_time_us = b_start.elapsed().as_micros() as u64;
+        let timing = solver.stage_timing_stats.borrow().clone();
+        let dijkstra_time_us = timing
+            .fixed_macro_dijkstra_us
+            .saturating_sub(dijkstra_before);
+        let transition_time_us = timing
+            .transition_matrix_build_us
+            .saturating_sub(transition_before);
+        ranked.sort_by(|a, b| (a.0, a.1, a.2, a.3).cmp(&(b.0, b.1, b.2, b.3)));
+        let top6_names: Vec<String> = ranked
+            .iter()
+            .take(6)
+            .map(|entry| entry.4.clone())
+            .collect();
+
+        let mut c_results = Vec::new();
+        let mut c_build_time_us = 0u64;
+        let mut c_search_time_us = 0u64;
+        let mut true_dp_time_us = 0u64;
+        for name in &top6_names {
+            let result = Self::run_named_macro_c_series(input, start, name);
+            c_build_time_us += result.build_time_us;
+            c_search_time_us += result.search_time_us;
+            true_dp_time_us += result.true_dp_time_us;
+            c_results.push(result);
+        }
+        c_results.sort_by_key(|candidate| {
+            (
+                candidate.score,
+                top6_names
+                    .iter()
+                    .position(|name| name == &candidate.best_macro)
+                    .unwrap_or(usize::MAX),
+            )
+        });
+
+        let mut stats = Rot2FixedExpansionStats {
+            enabled: true,
+            version: ROT2_FIXED_EXPANSION_VERSION.to_string(),
+            added_count: ROT2_FIXED_CANDIDATES.len(),
+            total_candidate_count: names.len(),
+            duplicate_count,
+            candidates: ROT2_FIXED_CANDIDATES.join("|"),
+            candidate_lengths: ROT2_FIXED_CANDIDATES
+                .iter()
+                .map(|name| name.len().to_string())
+                .collect::<Vec<_>>()
+                .join("|"),
+            candidate_rotation_sequences: ROT2_FIXED_CANDIDATES
+                .iter()
+                .map(|name| {
+                    name.chars()
+                        .filter(|&ch| ch == 'R' || ch == 'L')
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("|"),
+            b_top6_macros: top6_names.join("|"),
+            b_top6_rot2_count: top6_names
+                .iter()
+                .filter(|name| Self::macro_rotation_count(name) == 2)
+                .count(),
+            b_top6_added_count: top6_names
+                .iter()
+                .filter(|name| added_set.contains(name.as_str()))
+                .count(),
+            added_b_top6_count: top6_names
+                .iter()
+                .filter(|name| added_set.contains(name.as_str()))
+                .count(),
+            b_best_score: ranked.first().map(|entry| entry.0).unwrap_or(input.t * input.m),
+            baseline_score,
+            expanded_score: baseline_score,
+            expanded_gain_vs_baseline: 0,
+            expanded_best_b_rank: -1,
+            union_score: baseline_score,
+            union_gain_vs_baseline: 0,
+            union_gain_vs_expanded: 0,
+            union_best_source: "baseline".to_string(),
+            union_best_macro: baseline_best_macro.to_string(),
+            union_invariant_ok: true,
+            b_eval_time_us,
+            dijkstra_time_us,
+            transition_time_us,
+            c_build_time_us,
+            c_search_time_us,
+            true_dp_time_us,
+            min_slack: input.t as isize,
+            wall: Self::wall_feature_stats(input),
+            ..Rot2FixedExpansionStats::default()
+        };
+
+        if let Some(best) = c_results.iter().find(|candidate| candidate.safe) {
+            stats.expanded_score = best.score;
+            stats.expanded_gain_vs_baseline =
+                baseline_score as isize - best.score as isize;
+            stats.expanded_best_macro = best.best_macro.clone();
+            stats.expanded_best_b_rank = top6_names
+                .iter()
+                .position(|name| name == &best.best_macro)
+                .map(|index| index as isize + 1)
+                .unwrap_or(-1);
+            stats.expanded_best_from_added =
+                added_set.contains(best.best_macro.as_str());
+            stats.true_dp_selected = best.true_dp_selected;
+            stats.added_c_best_macro = if stats.expanded_best_from_added {
+                best.best_macro.clone()
+            } else {
+                String::new()
+            };
+            stats.added_final_best = stats.expanded_best_from_added;
+            stats.current45_final_best =
+                current45_set.contains(best.best_macro.as_str());
+            stats.safe = best.safe;
+            stats.completed = best.completed;
+            stats.v_eq_m = best.completed;
+            stats.a_le_t = best.a <= input.t;
+            stats.expanded_le_t = best.expanded <= input.t;
+            stats.min_slack = best.slack;
+            stats.built = true;
+
+            if best.score < baseline_score {
+                stats.union_score = best.score;
+                stats.union_best_source = "expanded".to_string();
+                stats.union_best_macro = best.best_macro.clone();
+            } else {
+                stats.union_score = baseline_score;
+                stats.union_best_source = if best.score == baseline_score {
+                    "baseline_tie".to_string()
+                } else {
+                    "baseline".to_string()
+                };
+            }
+        } else {
+            stats.fallback = true;
+        }
+
+        stats.union_gain_vs_baseline =
+            baseline_score as isize - stats.union_score as isize;
+        stats.union_gain_vs_expanded =
+            stats.expanded_score as isize - stats.union_score as isize;
+        stats.union_invariant_ok = stats.union_score <= baseline_score
+            && stats.union_score <= stats.expanded_score;
+        assert!(stats.union_invariant_ok);
+        stats.total_time_us = total_start.elapsed().as_micros() as u64;
+        stats
+    }
+
+    fn rot2_fixed_result_output(&self, stats: &Rot2FixedExpansionStats) {
+        fn json_string(value: &str) -> String {
+            format!("{:?}", value)
+        }
+        let wall = &stats.wall;
+        let fields = vec![
+            format!("\"score\":{}", stats.union_score),
+            format!("\"input_N\":{}", self.input.n),
+            format!("\"input_M\":{}", self.input.m),
+            format!("\"input_T\":{}", self.input.t),
+            format!("\"rot2_fixed_enabled\":{}", stats.enabled),
+            format!("\"rot2_fixed_version\":{}", json_string(&stats.version)),
+            format!("\"rot2_fixed_added_count\":{}", stats.added_count),
+            format!("\"rot2_fixed_total_candidate_count\":{}", stats.total_candidate_count),
+            format!("\"rot2_fixed_duplicate_count\":{}", stats.duplicate_count),
+            format!("\"rot2_fixed_candidates\":{}", json_string(&stats.candidates)),
+            format!("\"rot2_fixed_candidate_lengths\":{}", json_string(&stats.candidate_lengths)),
+            format!("\"rot2_fixed_candidate_rotation_sequences\":{}", json_string(&stats.candidate_rotation_sequences)),
+            format!("\"rot2_fixed_b_top6_macros\":{}", json_string(&stats.b_top6_macros)),
+            format!("\"rot2_fixed_b_top6_rot2_count\":{}", stats.b_top6_rot2_count),
+            format!("\"rot2_fixed_b_top6_added_count\":{}", stats.b_top6_added_count),
+            format!("\"rot2_fixed_b_best_score\":{}", stats.b_best_score),
+            format!("\"rot2_fixed_baseline_score\":{}", stats.baseline_score),
+            format!("\"rot2_fixed_expanded_score\":{}", stats.expanded_score),
+            format!("\"rot2_fixed_expanded_gain_vs_baseline\":{}", stats.expanded_gain_vs_baseline),
+            format!("\"rot2_fixed_expanded_best_macro\":{}", json_string(&stats.expanded_best_macro)),
+            format!("\"rot2_fixed_expanded_best_b_rank\":{}", stats.expanded_best_b_rank),
+            format!("\"rot2_fixed_expanded_best_from_added\":{}", stats.expanded_best_from_added),
+            format!("\"rot2_fixed_true_dp_selected\":{}", stats.true_dp_selected),
+            format!("\"rot2_fixed_union_score\":{}", stats.union_score),
+            format!("\"rot2_fixed_union_gain_vs_baseline\":{}", stats.union_gain_vs_baseline),
+            format!("\"rot2_fixed_union_gain_vs_expanded\":{}", stats.union_gain_vs_expanded),
+            format!("\"rot2_fixed_union_best_source\":{}", json_string(&stats.union_best_source)),
+            format!("\"rot2_fixed_union_best_macro\":{}", json_string(&stats.union_best_macro)),
+            format!("\"rot2_fixed_union_invariant_ok\":{}", stats.union_invariant_ok),
+            format!("\"rot2_fixed_added_b_top6_count\":{}", stats.added_b_top6_count),
+            format!("\"rot2_fixed_added_c_best_macro\":{}", json_string(&stats.added_c_best_macro)),
+            format!("\"rot2_fixed_added_final_best\":{}", stats.added_final_best),
+            format!("\"rot2_fixed_current45_final_best\":{}", stats.current45_final_best),
+            format!("\"rot2_fixed_b_eval_time_us\":{}", stats.b_eval_time_us),
+            format!("\"rot2_fixed_dijkstra_time_us\":{}", stats.dijkstra_time_us),
+            format!("\"rot2_fixed_transition_time_us\":{}", stats.transition_time_us),
+            format!("\"rot2_fixed_c_build_time_us\":{}", stats.c_build_time_us),
+            format!("\"rot2_fixed_c_search_time_us\":{}", stats.c_search_time_us),
+            format!("\"rot2_fixed_true_dp_time_us\":{}", stats.true_dp_time_us),
+            format!("\"rot2_fixed_total_time_us\":{}", stats.total_time_us),
+            format!("\"rot2_fixed_built\":{}", stats.built),
+            format!("\"rot2_fixed_safe\":{}", stats.safe),
+            format!("\"rot2_fixed_mismatch\":{}", stats.mismatch),
+            format!("\"rot2_fixed_fallback\":{}", stats.fallback),
+            format!("\"rot2_fixed_completed\":{}", stats.completed),
+            format!("\"rot2_fixed_v_eq_m\":{}", stats.v_eq_m),
+            format!("\"rot2_fixed_a_le_t\":{}", stats.a_le_t),
+            format!("\"rot2_fixed_expanded_le_t\":{}", stats.expanded_le_t),
+            format!("\"rot2_fixed_min_slack\":{}", stats.min_slack),
+            format!("\"input_horizontal_wall_count\":{}", wall.horizontal_wall_count),
+            format!("\"input_vertical_wall_count\":{}", wall.vertical_wall_count),
+            format!("\"input_wall_count\":{}", wall.wall_count),
+            format!("\"input_possible_wall_count\":{}", wall.possible_wall_count),
+            format!("\"input_wall_density_x10000\":{}", wall.wall_density_x10000),
+            format!("\"input_degree0_cell_count\":{}", wall.degree0_cell_count),
+            format!("\"input_degree1_cell_count\":{}", wall.degree1_cell_count),
+            format!("\"input_degree2_cell_count\":{}", wall.degree2_cell_count),
+            format!("\"input_degree3_cell_count\":{}", wall.degree3_cell_count),
+            format!("\"input_degree4_cell_count\":{}", wall.degree4_cell_count),
+            format!("\"input_open_edge_count\":{}", wall.open_edge_count),
+            format!("\"input_dead_end_count\":{}", wall.dead_end_count),
+            format!("\"input_corridor_cell_count\":{}", wall.corridor_cell_count),
+            format!("\"input_straight_corridor_cell_count\":{}", wall.straight_corridor_cell_count),
+            format!("\"input_corner_cell_count\":{}", wall.corner_cell_count),
+        ];
+        eprintln!("{{{}}}", fields.join(","));
+    }
+
     fn task_local_best_candidate_stats(
         &self,
         name: &str,
@@ -8649,6 +9067,8 @@ fn main() {
         std::env::var_os(TRUE_DP_BEST_INSERTION_ENV).is_some();
     let task_local_proxy_enabled =
         std::env::var_os(TASK_LOCAL_PROXY_ENV).is_some();
+    let rot2_fixed_expansion_enabled =
+        std::env::var_os(ROT2_FIXED_EXPANSION_ENV).is_some();
 
     // All modes execute the normal solve exactly once.
     solver.solve();
@@ -8780,6 +9200,24 @@ fn main() {
     } else {
         None
     };
+    let rot2_fixed_expansion_stats = if rot2_fixed_expansion_enabled {
+        let base_order = solver
+            .dynamic_macro_analysis_order
+            .as_ref()
+            .expect("rot2 fixed expansion order must be preserved")
+            .clone();
+        let baseline_score = solver.evaluate_candidate(&solver.answer).score;
+        let baseline_best_macro = solver.macro_btop6_stats.best_macro.clone();
+        Some(Solver::run_rot2_fixed_expansion_analysis(
+            &solver.input,
+            start,
+            &base_order,
+            baseline_score,
+            &baseline_best_macro,
+        ))
+    } else {
+        None
+    };
     // Normal mode remains byte-for-byte on the existing result path.
     solver.result(analysis_output_enabled);
     if let Some(stats) = band_macro_stats.as_ref() {
@@ -8790,5 +9228,8 @@ fn main() {
     }
     if let Some(stats) = task_local_proxy_stats.as_ref() {
         solver.task_local_proxy_result_output(stats);
+    }
+    if let Some(stats) = rot2_fixed_expansion_stats.as_ref() {
+        solver.rot2_fixed_result_output(stats);
     }
 }
