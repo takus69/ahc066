@@ -1,5 +1,78 @@
 # Log
 
+## 2026-06-XX TODO: segment reverse近傍の比率を4:4:2:1で再検証する
+
+### 変更内容
+
+* fixed_order_searchとmacro_greedy_searchの近傍比率を、swap : insert : segment relocate : segment reverse = 4 : 4 : 2 : 1へ変更。
+* reverse区間長2〜6、全DP再計算、改善時のみ受理は維持。
+* 反復数、固定マクロ45候補、B上位6、macro_reselect無効設定、Solver内部seed、simulator.pyは変更なし。
+
+### 確認結果
+
+* daily合計: `34,556`
+* 50ケース換算: `11,518.67`
+* mean: `230.37`
+* median: `199.5`
+* min / max: `60 / 725`
+* baseline `34,554`との差: `+2`
+* 前回4:3:2:1版 `34,571`との差: `-15`
+* 改善 / 同値 / 悪化seed: `47 / 61 / 42`
+* 最大改善 / 最大悪化: `7 / 7`
+* completed: `150/150`
+* `V == M`: `150/150`
+* `A <= T`: `150/150`
+* `expanded <= T`: `150/150`
+* min slack: `59`
+* time平均: `1.0994s`
+* time最大: `4.0588s`
+* 内部total平均: `1,019,510us`
+* fixed_order_search平均: `28,594us`
+* macro_greedy_search平均: `265,997us`
+* C total平均: `308,106us`
+
+### segment reverse
+
+#### fixed_order_search
+
+* reverse trial: `188`
+* reverse accepted: `1`
+* reverse acceptance rate: `0.53%`
+* reverse gain: `2`
+
+#### macro_greedy_search
+
+* reverse trial: `2,462,102`
+* reverse accepted: `245`
+* reverse acceptance rate: `0.00995%`
+* reverse gain: `683`
+
+#### 合計
+
+* reverse trial: `2,462,290`
+* reverse accepted: `246`
+* reverse acceptance rate: `0.0100%`
+* reverse gain: `685`
+* full evaluation: `2,462,290`
+* mismatch: `0`
+* fallback: `0`
+
+### 考察
+
+* insert比率を前回より戻したことで、4:3:2:1版からdailyを15改善した。
+* ただしbaselineには2届かなかった。
+* reverseは246回受理されgain 685を生んだが、最終score改善にはつながらなかった。
+* macro_greedy_searchでの受理率は約0.01%と低い。
+* 全DP再計算方式の正しさと安全性には問題がなかった。
+* 時間は短く見えたが、reverse追加による高速化とは判断しない。
+
+### 判断
+
+* 4:4:2:1版も採用しない。
+* segment reverse近傍は撤退する。
+* reverse導入前のbaseline daily `34,554`へ戻す。
+* 次は真の向き4状態DPについて、現行実装の状態圧縮箇所と影響範囲を調査する。
+
 ## 2026-06-XX TODO: 固定マクロ前提探索へsegment reverse近傍を追加する
 
 ### 変更内容
