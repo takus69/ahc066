@@ -1,5 +1,88 @@
 # Log
 
+## 2026-06-XX TODO: 固定マクロ前提探索へsegment reverse近傍を追加する
+
+### 変更内容
+
+* fixed_order_searchとmacro_greedy_searchへsegment reverse近傍を追加。
+* reverse区間長を2〜6に限定。
+* 近傍比率をswap : insert : segment relocate : segment reverse = 4 : 3 : 2 : 1へ変更。
+* 改善時のみ受理し、同点は既存候補を維持。
+* 反復数、固定マクロ45候補、B上位6選択、macro_reselect無効設定、Solver内部seed、simulator.pyは変更なし。
+* segment reverse評価は意図的な全DP再計算で実装。
+* swap・insert・segment relocateのmismatch検証・fallback基盤を維持。
+* reverseのtrial、accepted、gain、full evaluation回数をresult JSONへ追加。
+* reverseのmismatch・fallbackは全再計算方式のため0とした。
+
+### 確認結果
+
+* release build: 成功
+* quick: 成功
+* daily合計: `34,571`
+* 50ケース換算: `11,523.67`
+* mean: `230.47`
+* median: `200.5`
+* min / max: `60 / 724`
+* baseline `34,554`との差: `+17`
+* 改善 / 同値 / 悪化seed: `40 / 73 / 37`
+* 最大改善 / 最大悪化: `7 / 7`
+* completed: `150/150`
+* `V == M`: `150/150`
+* `A <= T`: `150/150`
+* `expanded <= T`: `150/150`
+* min slack: `59`
+* time平均: `1.1110s`
+* time最大: `4.0556s`
+* 内部total平均: `1,024,650us`
+* fixed_order_search平均: `27,849us`
+* macro_greedy_search平均: `272,661us`
+* C total平均: `315,246us`
+
+### segment reverse
+
+#### fixed_order_search
+
+* reverse trial: `184`
+* reverse accepted: `4`
+* reverse acceptance rate: `2.17%`
+* reverse gain: `9`
+* full evaluation: `184`
+
+#### macro_greedy_search
+
+* reverse trial: `2,710,797`
+* reverse accepted: `281`
+* reverse acceptance rate: `0.0104%`
+* reverse gain: `717`
+* full evaluation: `2,710,797`
+
+#### 合計
+
+* reverse trial: `2,710,981`
+* reverse accepted: `285`
+* reverse acceptance rate: `0.0105%`
+* reverse gain: `726`
+* mismatch: `0`
+* fallback: `0`
+* full evaluation: `2,710,981`
+
+### 考察
+
+* segment reverseは285回受理され、gain合計726を生んだため、近傍として完全に無効ではない。
+* 一方でdailyは17悪化した。
+* 今回はreverse追加と同時にinsert比率を40%から30%へ減らしており、insert試行減少の損失をreverseが回収できなかった可能性がある。
+* macro_greedy_searchでのreverse受理率は約0.0104%と低く、試行効率は高くない。
+* 全DP再計算方式によるmismatch・fallbackは0で、安全性に問題はなかった。
+* 実行時間悪化は確認されなかったが、環境揺れを含むため高速化とは判断しない。
+
+### 判断
+
+* 近傍比率4:3:2:1版は撤退する。
+* segment reverse自体は直ちに撤退せず、元の近傍比率をほぼ維持する4:4:2:1を1回だけ検証する。
+* baselineはdaily `34,554`を維持する。
+* 次の4:4:2:1版でも改善しなければ、segment reverseを撤退する。
+* 差分評価化やリファクタリングは現時点では行わない。
+
 ## 2026-06-XX TODO: B上位6系列のmacro_reselectを無効化する
 
 ### 変更内容
