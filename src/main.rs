@@ -4,11 +4,12 @@ use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
+use std::sync::OnceLock;
 use std::time::Instant;
 
 const SOLVER_SEED: u64 = 0;
 const SOLVER_VERSION: &str = "v16_btop6_iter30000_analysis_observer_v2";
-const MACRO_CANDIDATE_SET_VERSION: &str = "fixed_macro_45_v1";
+const MACRO_CANDIDATE_SET_VERSION: &str = "n_band_full45_v1";
 const UP: usize = 0;
 const RIGHT: usize = 1;
 const DOWN: usize = 2;
@@ -1144,6 +1145,39 @@ impl NBand {
     }
     fn macros(self) -> &'static [&'static str] {
         match self { Self::Small => BAND_SMALL_MACROS, Self::Medium => BAND_MEDIUM_MACROS, Self::Large => BAND_LARGE_MACROS }
+    }
+}
+
+fn build_fixed_macro_entries(
+    names: &'static [&'static str],
+) -> Vec<(&'static str, &'static [char], bool)> {
+    names
+        .iter()
+        .map(|&name| {
+            let ops: &'static [char] =
+                Box::leak(name.chars().collect::<Vec<_>>().into_boxed_slice());
+            (name, ops, true)
+        })
+        .collect()
+}
+
+fn fixed_macro_candidates_for_n(
+    n: usize,
+) -> &'static [(&'static str, &'static [char], bool)] {
+    static SMALL: OnceLock<Vec<(&'static str, &'static [char], bool)>> = OnceLock::new();
+    static MEDIUM: OnceLock<Vec<(&'static str, &'static [char], bool)>> = OnceLock::new();
+    static LARGE: OnceLock<Vec<(&'static str, &'static [char], bool)>> = OnceLock::new();
+
+    match NBand::from_n(n) {
+        NBand::Small => SMALL
+            .get_or_init(|| build_fixed_macro_entries(BAND_SMALL_MACROS))
+            .as_slice(),
+        NBand::Medium => MEDIUM
+            .get_or_init(|| build_fixed_macro_entries(BAND_MEDIUM_MACROS))
+            .as_slice(),
+        NBand::Large => LARGE
+            .get_or_init(|| build_fixed_macro_entries(BAND_LARGE_MACROS))
+            .as_slice(),
     }
 }
 
@@ -2797,7 +2831,7 @@ impl Solver {
 
 
     fn find_fixed_macro_ops(&self, name: &str) -> Option<&'static [char]> {
-        FIXED_MACRO_CANDIDATES
+        fixed_macro_candidates_for_n(self.input.n)
             .iter()
             .find(|&&(candidate_name, _, _)| candidate_name == name)
             .map(|&(_, macro_ops, _)| macro_ops)
@@ -3135,16 +3169,17 @@ impl Solver {
 
     fn analyze_fixed_macro_candidates(&mut self, order: &[usize], graph: &[Vec<usize>]) -> Option<Vec<char>> {
         let current_eval = self.evaluate_candidate(&self.answer);
+        let fixed_macro_candidates = fixed_macro_candidates_for_n(self.input.n);
         let mut best = FixedMacroAnalysis {
-            candidate_count: FIXED_MACRO_CANDIDATES.len(),
+            candidate_count: fixed_macro_candidates.len(),
             ..FixedMacroAnalysis::default()
         };
         let mut best_candidate: Option<Vec<char>> = None;
         let mut ranked = Vec::new();
-        let mut analysis_records = Vec::with_capacity(FIXED_MACRO_CANDIDATES.len());
+        let mut analysis_records = Vec::with_capacity(fixed_macro_candidates.len());
 
         for (candidate_index, &(name, macro_ops, is_new_candidate)) in
-            FIXED_MACRO_CANDIDATES.iter().enumerate()
+            fixed_macro_candidates.iter().enumerate()
         {
             let candidate = self.build_fixed_macro_candidate(order, macro_ops, graph);
             let eval = self.evaluate_candidate(&candidate);
@@ -3198,7 +3233,7 @@ impl Solver {
     ) -> Vec<MacroGreedySeed> {
         let mut seeds = Vec::new();
         for &target_name in names {
-            let Some(&(name, macro_ops, _)) = FIXED_MACRO_CANDIDATES
+            let Some(&(name, macro_ops, _)) = fixed_macro_candidates_for_n(self.input.n)
                 .iter()
                 .find(|&&(name, _, _)| name == target_name)
             else {
@@ -3266,7 +3301,7 @@ impl Solver {
         let mut best_macro_len = 0usize;
 
         for &target_name in candidate_names {
-            let Some(&(name, macro_ops, _)) = FIXED_MACRO_CANDIDATES
+            let Some(&(name, macro_ops, _)) = fixed_macro_candidates_for_n(self.input.n)
                 .iter()
                 .find(|&&(name, _, _)| name == target_name)
             else {
@@ -3335,9 +3370,8 @@ impl Solver {
             return None;
         }
 
-        // Clone the RNG after all existing randomized candidates were generated.
-        // The search consumes only this clone, so existing candidate RNG streams stay unchanged.
-        let mut search_rng = self.rng.clone();
+        // Match the band Full analysis: each macro uses a deterministic RNG derived
+        // from its macro string, independent of candidate-set membership and order.
         let mut best_candidate: Option<Vec<char>> = None;
         let mut best_order: Option<Vec<usize>> = None;
         let mut best_eval: Option<CandidateEvaluation> = None;
@@ -3358,6 +3392,8 @@ impl Solver {
         let mut improved_macro_count = 0usize;
 
         for seed in seeds {
+            let mut search_rng =
+                StdRng::seed_from_u64(Self::dynamic_macro_seed(seed.name));
             let transition_matrix =
                 self.get_fixed_macro_transition_matrix(seed.macro_ops, graph);
             let initial_order = seed.order.clone();
@@ -3568,7 +3604,7 @@ impl Solver {
             enabled: ENABLE_MACRO_RESELECT,
             source: MACRO_RESELECT_SOURCE.to_string(),
             candidate_count: if ENABLE_MACRO_RESELECT && source.is_some() {
-                FIXED_MACRO_CANDIDATES.len()
+                fixed_macro_candidates_for_n(self.input.n).len()
             } else {
                 0
             },
@@ -3599,7 +3635,7 @@ impl Solver {
         let mut best_eval: Option<CandidateEvaluation> = None;
         let mut best_name = "";
 
-        for &(name, macro_ops, _) in FIXED_MACRO_CANDIDATES {
+        for &(name, macro_ops, _) in fixed_macro_candidates_for_n(self.input.n) {
             let candidate = self.build_fixed_macro_candidate(&source.order, macro_ops, graph);
             let eval = self.evaluate_candidate(&candidate);
             if !eval.safe {
@@ -4926,7 +4962,7 @@ impl Solver {
                 return None;
             }
         };
-        let macro_ops = match FIXED_MACRO_CANDIDATES
+        let macro_ops = match fixed_macro_candidates_for_n(self.input.n)
             .iter()
             .find(|&&(name, _, _)| name == source.macro_name)
             .map(|&(_, ops, _)| ops)
@@ -6066,12 +6102,12 @@ impl Solver {
 
             let mut single_union = existing_safe.clone();
             if !candidate.overlaps_existing_45 && safe {
-                single_union.push((score, FIXED_MACRO_CANDIDATES.len() + candidate.candidate_index, ""));
+                single_union.push((score, fixed_macro_candidates_for_n(self.input.n).len() + candidate.candidate_index, ""));
                 single_union.sort_by_key(|&(row_score, index, _)| (row_score, index));
             }
             let single_enters_top6 = !candidate.overlaps_existing_45
                 && safe
-                && single_union.iter().take(6).any(|row| row.1 == FIXED_MACRO_CANDIDATES.len() + candidate.candidate_index);
+                && single_union.iter().take(6).any(|row| row.1 == fixed_macro_candidates_for_n(self.input.n).len() + candidate.candidate_index);
             let displaced_existing_macro = if single_enters_top6 {
                 existing_top6
                     .iter()
@@ -6127,7 +6163,7 @@ impl Solver {
             if record.safe && !record.candidate.overlaps_existing_45 {
                 union_ranked.push((
                     record.score,
-                    FIXED_MACRO_CANDIDATES.len() + record.candidate.candidate_index,
+                    fixed_macro_candidates_for_n(self.input.n).len() + record.candidate.candidate_index,
                     record.candidate.macro_name.clone(),
                 ));
             }
@@ -6488,7 +6524,10 @@ impl Solver {
     ) -> BandMacroSeriesResult {
         let mut solver = Solver::new(DYNAMIC_MACRO_SEARCH_SEED, start, input.clone());
         let graph = solver.build_graph();
-        let fixed45: HashSet<&str> = FIXED_MACRO_CANDIDATES.iter().map(|&(n, _, _)| n).collect();
+        let fixed45: HashSet<&str> = fixed_macro_candidates_for_n(input.n)
+            .iter()
+            .map(|&(n, _, _)| n)
+            .collect();
         let b_start = Instant::now();
         let mut ranked = Vec::new();
         for (index, name) in names.iter().enumerate() {
@@ -6555,12 +6594,14 @@ impl Solver {
             .split('|')
             .filter(|name| !name.is_empty())
             .collect();
-        let fixed45: HashSet<&str> =
-            FIXED_MACRO_CANDIDATES.iter().map(|&(name, _, _)| name).collect();
+        let fixed45: HashSet<&str> = fixed_macro_candidates_for_n(self.input.n)
+            .iter()
+            .map(|&(name, _, _)| name)
+            .collect();
         let baseline_timing = self.stage_timing_stats.borrow();
         let baseline = BandMacroSeriesResult {
             name: "baseline".to_string(),
-            candidate_count: FIXED_MACRO_CANDIDATES.len(),
+            candidate_count: fixed_macro_candidates_for_n(self.input.n).len(),
             top6_macros: self.macro_btop6_stats.macros.clone(),
             fixed45_overlap_count: baseline_top6
                 .iter()
@@ -6874,7 +6915,7 @@ impl Solver {
             .collect::<Vec<_>>()
             .join("|");
 
-        let fixed45: HashSet<String> = FIXED_MACRO_CANDIDATES
+        let fixed45: HashSet<String> = fixed_macro_candidates_for_n(self.input.n)
             .iter()
             .map(|&(name, _, _)| name.to_string())
             .collect();
