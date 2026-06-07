@@ -1,5 +1,225 @@
 # Log
 
+## 2026-06-XX TODO: 回転3個マクロをSA / ランダム局所探索でオフライン探索する
+
+### 変更内容
+
+* `AHC066_ROT3_MACRO_SA_ANALYSIS=1`の専用分析モードを追加。
+* 回転3個マクロ`F^a X F^b Y F^c Z F^d`を、全探索ではなく複数restart + SA近傍 + unique archive方式で探索。
+* 評価は通常A探索後順序に対する既存Balanced 45と同じ固定マクロB評価相当で実施し、C探索は未実施。
+* seed0000で強かった候補6件を初期候補に含め、周辺探索とランダム初期候補を併用。
+* 通常モードではSA分析を実行せず、通常最終候補選択・stdout・RNG系列を維持。
+* `simulator.py`は変更なし。
+
+### 実行条件
+
+* baseline: `32,133`
+* 評価対象順序: 通常A探索後順序
+* 候補集合: 回転3個構造候補
+* 既存比較対象: N帯別Balanced 45
+* C探索: 未実施
+* Solver内部seed: 既存値を維持
+
+### 探索設定
+
+* restart: `16`
+* iteration per restart: `100`
+* 最大unique評価候補数: `1500`
+* archive上限: `200`
+* SA温度: `10.0 -> 0.5`
+* 初期候補:
+
+  * ランダム生成
+  * seed0000全探索top6周辺
+* 近傍:
+
+  * F-run `+1 / -1`
+  * Fをrun間で1つ移動
+  * rotation `R <-> L`
+  * runをランダム値へ変更
+  * rotation patternをランダム変更
+
+### seed0000での全探索比較
+
+* Balanced45 best: `328`
+* rot3 full best: `319`
+* rot3 SA best: `319`
+* full bestとの差: `0`
+* full top1 macro: `FFFFRFFFFFFFRR`
+* SA top1 macro: `FFFFRFFFFFFFLL`
+* candidate evaluated: `781`
+* full candidate count: `17,784`
+* 評価候補削減率: 約`95.6%`
+* archive size: `200`
+* full実行時間: 約`148.9s`
+* SA実行時間: `13,888,918us`
+* 時間削減率: 約`90.7%`
+* Dijkstra追加run: `45,212`
+* cache hit / miss add: `86 / 45,212`
+
+### 高M seedでの結果
+
+* 対象seed: `0130`
+* N / M / T: `20 / 40 / 4026`
+* 現score: `623`
+* Balanced45 best: `666`
+* rot3 SA best: `641`
+* gain vs Balanced45 best: `25`
+* existing top6へ入ったか: `true`
+* best rank against existing: `1`
+* candidate evaluated: `779`
+* archive size: `200`
+* 実行時間: `27,491,883us`
+* Dijkstra追加run: `62,257`
+* cache hit / miss add: `63 / 62,257`
+
+### 全体結果
+
+* daily score: `32,133`
+* 分析モードによる通常score変化: なし
+* rot3 bestがBalanced45 bestを更新: `135/150`
+* rot3 bestがBalanced45 bestと同値: `3/150`
+* rot3 bestがBalanced45 bestより悪化: `12/150`
+* rot3 bestが既存top6入り: `150/150`
+* rot3 top6 count: 全seedで`6`
+* B評価gain合計: `2,485`
+* B評価gain平均: `16.57`
+* B評価gain最大: `69`
+* candidate evaluated平均 / 最大: `900.87 / 1,107`
+* archive size: 全seedで`200`
+
+### top6頻出候補
+
+| top6頻度 | top1回数 | macro              | pattern |
+| -----: | -----: | ------------------ | ------- |
+|     13 |      3 | `FFFFRFFFFFFFFLFL` | `RLL`   |
+|     10 |      1 | `FFFRFFFFFFFLFL`   | `RLL`   |
+|      9 |      2 | `FFFFRFFFFFFFLFL`  | `RLL`   |
+|      9 |      0 | `FFFFLFFFFFFFRFR`  | `LRR`   |
+|      8 |      2 | `FFFFLFFFFFFFFRFR` | `LRR`   |
+|      7 |      4 | `FFFFFLFFFFFFRFR`  | `LRR`   |
+|      7 |      1 | `FFFFFFLFFFFFRFR`  | `LRR`   |
+|      7 |      1 | `FFFFFRFFFFFLFL`   | `RLL`   |
+|      7 |      0 | `FFFFFRFFFFFFFLFL` | `RLL`   |
+|      6 |      1 | `FFFFFFRFFFFFLFFL` | `RLL`   |
+|      6 |      1 | `FFFFFFRFFFFFLFL`  | `RLL`   |
+|      6 |      1 | `FFFFRFFFFFFLFL`   | `RLL`   |
+|      6 |      1 | `FFFFFFLFFFFFFRFR` | `LRR`   |
+|      6 |      1 | `FFFFFFFRFFFFFLFL` | `RLL`   |
+|      6 |      0 | `FFFFFFFRFFFFLFL`  | `RLL`   |
+
+### rotation pattern傾向
+
+#### best pattern分布
+
+| pattern | count |
+| ------- | ----: |
+| `RLL`   |    52 |
+| `LRR`   |    50 |
+| `LLL`   |    24 |
+| `RRR`   |    12 |
+| `RLR`   |     6 |
+| `LLR`   |     3 |
+| `LRL`   |     2 |
+| `RRL`   |     1 |
+
+#### top6 pattern分布
+
+| pattern | count |
+| ------- | ----: |
+| `RLL`   |   333 |
+| `LRR`   |   299 |
+| `LLL`   |    91 |
+| `RRR`   |    70 |
+| `RLR`   |    57 |
+| `LRL`   |    25 |
+| `LLR`   |    13 |
+| `RRL`   |    12 |
+
+### F-run傾向
+
+best macroの平均:
+
+* total length平均: `13.10`
+* F total平均: `10.10`
+* prefix F平均: `3.43`
+* middle F1平均: `4.87`
+* middle F2平均: `1.64`
+* suffix F平均: `0.16`
+
+suffix F分布:
+
+* suffix F = `0`: `130/150`
+* suffix F = `1`: `16/150`
+* suffix F = `2`: `4/150`
+
+強い回転3個候補は、末尾F-runをほぼ持たず、最後が回転で終わる構造が多い。
+
+### N帯別傾向
+
+| N帯              | seed数 | B評価gain | 更新seed | 同値 | 悪化 |
+| --------------- | ----: | ------: | -----: | -: | -: |
+| Small `10..12`  |    41 |   `453` |     35 |  1 |  5 |
+| Medium `13..16` |    73 | `1,142` |     66 |  2 |  5 |
+| Large `17..20`  |    36 |   `890` |     34 |  0 |  2 |
+
+### M帯別傾向
+
+| M帯              | seed数 | B評価gain | 更新seed | 同値 | 悪化 |
+| --------------- | ----: | ------: | -----: | -: | -: |
+| low `5..11`     |    56 |   `479` |     46 |  1 |  9 |
+| medium `12..19` |    44 |   `682` |     40 |  2 |  2 |
+| high `20..40`   |    50 | `1,324` |     49 |  0 |  1 |
+
+### T帯別傾向
+
+| T帯     | seed数 | B評価gain | 更新seed | 同値 | 悪化 |
+| ------ | ----: | ------: | -----: | -: | -: |
+| low    |    50 |   `488` |     40 |  2 |  8 |
+| medium |    50 |   `788` |     46 |  1 |  3 |
+| high   |    50 | `1,209` |     49 |  0 |  1 |
+
+### 追加時間
+
+* rot3 SA total平均 / 最大: `8,851,874us / 28,237,619us`
+* rot3 SA eval平均 / 最大: `8,779,621us / 28,168,574us`
+* Dijkstra追加run平均 / 最大: `27,926 / 62,257`
+* cache hit add平均 / 最大: `92.77 / 442`
+* cache miss add平均 / 最大: `27,926 / 62,257`
+* simulator時間平均 / 最大: `10.9350s / 34.1220s`
+* time_total_us平均 / 最大: `9,840,020us / 32,269,208us`
+
+### safety
+
+* 分析モード無効daily baseline完全一致: 確認
+* 通常stdoutへの副作用: なし
+* completed: `150/150`
+* `V == M`: `150/150`
+* `A <= T`: `150/150`
+* `expanded <= T`: `150/150`
+* min slack: `20`
+
+### 考察
+
+* seed0000では、SA探索が全探索bestと同scoreの`319`に到達した。
+* 評価候補数は全探索17,784に対して781で、約95.6%削減できた。
+* 実行時間も約148.9秒から約13.9秒へ短縮し、回転3個候補探索の実用性が大きく改善した。
+* 150seed全体では、rot3 bestが135seedでBalanced45 bestを更新し、全seedで既存top6へ入った。
+* B評価gain合計は2,485であり、C探索前の候補発見段階としては非常に強い。
+* gainはLarge N、高M、高Tで大きく、現在必要な高scoreケース改善と方向が合っている。
+* patternは`RLL`と`LRR`が中心で、単純な同方向3回転より、曲がった後に戻すような構造が有力だった。
+* suffix Fはほぼ0で、強い候補は末尾F-runを持たず最後が回転で終わる構造が多かった。
+* top1候補は分散しているため、単一万能候補ではなく、N帯別または頻度・gain併用で候補集合を作る必要がある。
+* 現時点ではC探索を行っていないため、B評価gainが最終score改善にどの程度残るかは未確認である。
+
+### 判断
+
+* 回転3個SA探索は継続する。
+* 次TODOで、rot3 SA頻出候補を固定候補化し、Balanced45に追加してB→C→top6 true DPまで評価する。
+* 初回は通常採用せず、専用分析モードで`Balanced45 + rot3候補`の上限を測る。
+* top1が分散しているため、固定20候補だけではなく、N帯別に20〜30候補程度、または全体頻出30〜40候補を試す。
+* 回転3個全探索は重すぎるため継続せず、SA archiveを候補発見器として利用する。
+
 ## 2026-06-XX TODO: B/C交互最適化を時間無視で行う
 
 ### 変更内容
