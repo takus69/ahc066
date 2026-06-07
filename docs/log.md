@@ -1,5 +1,151 @@
 # Log
 
+## 2026-06-XX TODO: C上位6すべてへ真の向き4状態DPを適用する
+
+### 変更内容
+
+* `AHC066_TRUE_DP_TOP6_ANALYSIS=1`の専用分析モードを追加。
+* B上位6それぞれの`macro_greedy_search`後候補を保持し、全候補へ既存の真の向き4状態DP・parent復元・基本操作列復元・実シミュレーション検証を適用。
+* safeな候補のみを真DP後scoreで決定的に再選択し、現行の近似best 1件真DP系列との差、逆転、正当性、追加時間、cache統計をresult JSONへ追加。
+* 通常モードの最終候補選択・stdout・RNG系列は変更せず、分析系列は提出用出力に採用しない。
+* `simulator.py`は変更せず、追加項目は`result.csv`列として保存する。
+
+### 実行条件
+
+* baseline: 分析モード無効
+* analysis: `AHC066_TRUE_DP_TOP6_ANALYSIS=1`
+* daily seed: `0..149`
+* Solver内部seed: `0`
+
+### 確認結果
+
+* release build: 成功
+* quick: 成功
+* 分析モード無効daily: `32,150`
+* baseline完全一致: 確認
+* 現行通常score: `32,150`
+* 現行C baseline系列: `32,151`
+* top6 true DP単独系列: `32,134`
+* 現行通常候補との安全な比較後score: `32,133`
+* 実質gain: `17`
+* train `0..99` gain: `12`
+* validation `100..149` gain: `5`
+* 改善 / 同値 / 悪化seed: `12 / 138 / 0`
+* 逆転seed数: `12`
+* selected seed数: `12`
+* macro changed seed数: `12`
+* 最大gain: `4`
+* mismatch / fallback / parent failure / unreachable: `0 / 0 / 0 / 0`
+* output mismatch / expanded mismatch: `0 / 0`
+* completed failure / safe failure: `0 / 0`
+* 真DP候補数 / 適用 / built / safe: `898 / 898 / 898 / 898`
+* completed: `150/150`
+* min slack: `20`
+
+### 追加時間
+
+* top6 true DP total平均: `2,965us`
+* top6 true DP total最大: `35,009us`
+* transition時間平均: `3,110us`
+* DP時間平均: `27us`
+* reconstruction時間平均: `241us`
+* validation時間平均: `94us`
+* 分析版内部total平均: `834,000us`
+* simulator平均: `1.5748s`
+* simulator最大: `3.8939s`
+
+### cache統計
+
+* Dijkstra追加run: `0`
+* cache hit / miss: `1,000,261 / 0`
+* transition build / reuse: `748 / 150`
+
+### N帯別gain
+
+* Small `N=10..12`:
+
+  * seed数: `41`
+  * gain: `3`
+  * 改善seed: `3`
+* Medium `N=13..16`:
+
+  * seed数: `73`
+  * gain: `13`
+  * 改善seed: `8`
+* Large `N=17..20`:
+
+  * seed数: `36`
+  * gain: `1`
+  * 改善seed: `1`
+
+### M帯別gain
+
+* low `M=5..11`:
+
+  * seed数: `56`
+  * gain: `4`
+  * 改善seed: `4`
+* medium `M=12..19`:
+
+  * seed数: `44`
+  * gain: `6`
+  * 改善seed: `4`
+* high `M=20..40`:
+
+  * seed数: `50`
+  * gain: `7`
+  * 改善seed: `4`
+
+### T帯別gain
+
+* low `T=282..1674`:
+
+  * gain: `7`
+  * 改善seed: `7`
+* medium `T=1704..3205`:
+
+  * gain: `5`
+  * 改善seed: `2`
+* high `T=3234..21404`:
+
+  * gain: `5`
+  * 改善seed: `3`
+
+### slack帯別gain
+
+* low `20..966`:
+
+  * gain: `7`
+  * 改善seed: `7`
+* medium `989..2206`:
+
+  * gain: `8`
+  * 改善seed: `3`
+* high `2383..19369`:
+
+  * gain: `2`
+  * 改善seed: `2`
+
+### 考察
+
+* Cの近似best以外が真DP後に逆転するseedは`12/150`存在した。
+* 最大gainは4、合計gainは17であり、近似評価による選抜ミスは存在するが規模は限定的だった。
+* Medium Nでgain 13と改善の大半を占め、Large Nでのgainは1だけだった。
+* M帯では全帯で改善し、High Mのgainが7で最大だった。
+* trainで12、validationで5改善し、両方で改善方向が一致した。
+* 898候補すべてでbuilt・safe・predicted/actual一致を確認した。
+* mismatch、fallback、parent failure、unreachable、completed failure、safe failureはすべて0だった。
+* 既存Dijkstra cacheを完全に再利用し、追加Dijkstra runとcache missは0だった。
+* 追加時間は平均約3msで、gainに対する費用対効果は良い。
+* seed 48では現行の通常最終候補がC baseline系列より1良いため、top6真DP候補は現行最終候補を置換せず、追加候補として比較する必要がある。
+
+### 判断
+
+* gain 17のため、位置づけは補助施策とする。
+* 正当性エラー0、平均追加時間約3msであるため、通常候補化する価値は高い。
+* 次TODOでtop6真DP候補を通常最終比較へ追加し、daily `32,133`付近の再現と提出時間を確認する。
+* top6真DP周辺の追加分析は終了し、その後はB/C交互最適化を優先する。
+
 ## 2026-06-XX TODO: Balanced 45通常版をスリム化・高速化する
 
 ### 変更内容
