@@ -1,5 +1,125 @@
 # Log
 
+## 2026-06-XX TODO: Balanced 45通常版をスリム化・高速化する
+
+### 変更内容
+
+* 通常提出で使用しない過去分析モード・分析出力を削除。
+* 通常A→B→C→真DP→最終選択の処理経路を明確化。
+* 固定マクロDijkstraの状態展開時に作成していた一時Vecを削除。
+* Dijkstra parentを`Option<(usize, char)>`から単一usizeエンコードへ圧縮。
+* 分析用order cloneと分析用result JSON項目を削減。
+* 候補集合、候補順、B上位6、C 30,000反復、RNG、tie-breakは変更なし。
+* simulator.pyは変更なし。
+
+### コード削減
+
+* 変更前行数: `9,615`
+* 変更後行数: `5,921`
+* 削除行数: `3,694`
+* 削除率: 約`38.4%`
+* 削除struct: `0`
+* 削除関数: `47`
+* 削除環境変数: `10`
+* 削除result JSON項目: 約`280`
+
+### 通常実行確認
+
+* release build: 成功
+* quick: 成功
+* daily: `32,150`
+* 50ケース換算: `10,716.67`
+* 変更前`32,150`との差: `0`
+* score一致: `150/150`
+* train: `21,183`
+* validation: `10,967`
+* `macro_candidate_set_version`: `n_band_balanced45_rot2_v1`
+* `optimization_version`: `balanced45_rot2_lean_cache_v1`
+
+### safety
+
+* completed: `150/150`
+* `V == M`: `150/150`
+* `A <= T`: `150/150`
+* `expanded <= T`: `150/150`
+* min slack: `20`
+* mismatch: `0`
+* fallback: `0`
+* parent failure: `0`
+* unreachable: `0`
+* cache fallback: `0`
+
+### 時間比較
+
+| 項目                   |           変更前 |         変更後 |            差 |     削減率 |
+| -------------------- | ------------: | ----------: | -----------: | ------: |
+| simulator平均          |     `2.0719s` |   `1.7007s` |   `-0.3712s` | `17.9%` |
+| simulator最大          |     `5.8423s` |   `4.1732s` |   `-1.6691s` | `28.6%` |
+| 内部total平均            | `1,158,744us` | `836,958us` | `-321,786us` | `27.8%` |
+| B固定マクロ評価             |   `575,072us` | `380,498us` | `-194,574us` | `33.8%` |
+| fixed macro Dijkstra |   `810,428us` | `527,501us` | `-282,927us` | `34.9%` |
+| transition matrix    |   `193,873us` | `124,186us` |  `-69,687us` | `35.9%` |
+| C build              |    `54,079us` |  `34,188us` |  `-19,891us` | `36.8%` |
+| C search             |   `303,527us` | `230,637us` |  `-72,890us` | `24.0%` |
+| path reconstruction  |             - |   `1,514us` |            - |       - |
+
+### キャッシュ統計
+
+1seed平均:
+
+* Dijkstra run数: `2,032.55`
+* cache hit: `13,313.14`
+* cache miss: `2,032.55`
+* path query: `15,345.69`
+* reconstructed path: `6,003.21`
+* transition matrix build数: `5.99`
+* transition matrix reuse数: `0.66`
+* cache fallback: `0`
+
+### 考察
+
+* daily、train、validationを完全維持したまま大幅高速化できた。
+* 最大の短縮源は固定マクロDijkstraとtransition matrix構築。
+* Dijkstra run数そのものより、一時Vec削除とparent圧縮による1回当たりコスト削減が大きい。
+* 分析コード削除により通常経路が明確になり、不要clone・統計更新も削減された。
+* 内部totalは約27.8%、simulator平均は約17.9%短縮した。
+* 前回提出版のローカル内部時間よりも軽く、2秒以内に収まる可能性が高い。
+* Balanced 45候補集合の大幅改善を維持しながら、提出可能時間へ戻せた。
+
+### 判断
+
+* 高速化版を採用する。
+* Balanced 45候補集合を正式採用する。
+* score・safety・実行時間の条件を満たしたため提出推奨。
+* 提出後、実測時間を確認して次の大幅改善TODOへ進む。
+
+### 提出結果
+
+* submit score: `11,406`
+* submit time: `1,883 ms`
+* rank: `274`
+* relative score: `39,617,163,523`
+
+### 前回提出との差
+
+* submit score: `11,856 -> 11,406`
+* 改善: `-450`
+* submit time: `1,966ms -> 1,883ms`
+* 短縮: `-83ms`
+* rank: `310 -> 274`
+* 順位上昇: `36`
+* relative score: `38,356,611,870 -> 39,617,163,523`
+* relative score改善: `+1,260,551,653`
+
+### 提出後判断
+
+* N帯別Balanced 45候補は提出でも大幅改善を再現した。
+* 回転2個候補の導入によりsubmit scoreを450更新した。
+* スリム化・Dijkstra高速化により、候補強化前より提出時間も83ms短縮した。
+* 実行時間は1,883msで、2秒制限に対して117msの余裕を確保した。
+* Balanced 45＋lean cache版を正式baselineとして採用する。
+* 次は小幅な候補調整ではなく、再び時間を無視した大幅改善方針の探索へ戻る。
+
 ## 2026-06-XX TODO: 通常候補集合をN帯別Balanced 45へ置換する
 
 ### 変更内容
