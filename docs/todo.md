@@ -13,45 +13,6 @@
 
 ## 未完了TODO
 
-### [先頭] C上位6すべてへ真の向き4状態DPを適用する
-
-目的:
-
-- 現在は近似評価で選んだC best 1件だけに真DPを適用している。
-- 近似評価で2位以下の候補が真DP後に逆転するか確認する。
-- 現在のB/C選抜で失っている改善上限を測る。
-
-実装内容:
-
-1. B上位6それぞれについてmacro_greedy_search後候補を保持する。
-2. 各候補へ真の向き4状態DP評価・経路復元を適用する。
-3. predicted / actual一致、safe、completedを確認する。
-4. 真DP後scoreで6候補を再選択する。
-5. 現行の「近似best 1件だけ真DP」と別系列で比較する。
-6. 通常モードは変更せず、専用分析モードで実行する。
-7. 同一マクロのDijkstra・遷移行列・復元データを可能な範囲で再利用する。
-
-確認:
-
-- baseline daily
-- 6候補真DP daily
-- gain
-- 逆転seed数
-- 真DP適用候補数
-- selected数
-- N/M/T帯別gain
-- wall density / corner帯別gain
-- mismatch / fallback / parent failure / unreachable
-- 追加時間
-
-判断:
-
-- gain 50以上なら通常候補化・高速化を検討する。
-- gain 10〜50なら補助施策として保持する。
-- gain 10未満なら次のB/C交互最適化を優先する。
-
----
-
 ### B/C交互最適化を時間無視で行う
 
 目的:
@@ -217,6 +178,45 @@
 ---
 
 ## 完了TODO（直近）
+
+### C上位6すべてへ真の向き4状態DPを適用する
+
+目的:
+
+- 現在は近似評価で選んだC best 1件だけに真DPを適用している。
+- 近似評価で2位以下の候補が真DP後に逆転するか確認する。
+- 現在のB/C選抜で失っている改善上限を測る。
+
+実装内容:
+
+1. B上位6それぞれについてmacro_greedy_search後候補を保持する。
+2. 各候補へ真の向き4状態DP評価・経路復元を適用する。
+3. predicted / actual一致、safe、completedを確認する。
+4. 真DP後scoreで6候補を再選択する。
+5. 現行の「近似best 1件だけ真DP」と別系列で比較する。
+6. 通常モードは変更せず、専用分析モードで実行する。
+7. 同一マクロのDijkstra・遷移行列・復元データを可能な範囲で再利用する。
+
+確認:
+
+- baseline daily
+- 6候補真DP daily
+- gain
+- 逆転seed数
+- 真DP適用候補数
+- selected数
+- N/M/T帯別gain
+- wall density / corner帯別gain
+- mismatch / fallback / parent failure / unreachable
+- 追加時間
+
+判断:
+
+- gain 50以上なら通常候補化・高速化を検討する。
+- gain 10〜50なら補助施策として保持する。
+- gain 10未満なら次のB/C交互最適化を優先する。
+
+---
 
 ### Balanced 45通常版をスリム化・高速化
 

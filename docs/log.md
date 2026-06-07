@@ -1,5 +1,199 @@
 # Log
 
+## 2026-06-XX TODO: C上位6真DP候補を通常最終比較へ追加する
+
+### 変更内容
+
+* C探索後のB上位6候補すべてへ真の向き4状態DPを通常モードでも適用。
+* safeなtop6真DP bestを、既存通常候補群を維持したまま最終比較へ追加し、厳密改善時のみ採用。
+* `AHC066_TRUE_DP_TOP6_ANALYSIS=1`の既存分析項目を維持し、通常処理と分析処理で同じtop6真DP結果を共有して二重計算を回避。
+* Dijkstra cache・transition matrix再利用、既存C best 1件真DP、RNG系列、候補順、tie-breakを維持。
+* `simulator.py`は変更なし。
+
+### 実行条件
+
+* baseline: `32,150`
+* daily seed: `0..149`
+* Solver内部seed: 既存値を維持
+* C探索: 各候補`30,000`反復
+* 近傍比率: swap / insert / segment relocate = `4 : 4 : 2`
+
+### 確認結果
+
+* release build: 成功
+* quick: 成功
+* daily: `32,133`
+* baseline差: `-17`
+* 50ケース換算: `10,711.00`
+* mean: `214.22`
+* median: `189.0`
+* min / max: `58 / 623`
+* train `0..99`: `21,171`
+* validation `100..149`: `10,962`
+* train gain: `12`
+* validation gain: `5`
+* 改善 / 同値 / 悪化seed: `12 / 138 / 0`
+* top6 true DP selected seed数: `12`
+* top6 true DP macro changed seed数: `15`
+* top6 true DP macro changedかつselected seed数: `12`
+* 最大gain: `4`
+* mismatch / fallback / parent failure / unreachable: `0 / 0 / 0 / 0`
+* output mismatch / expanded mismatch: `0 / 0`
+* completed failure / safe failure: `0 / 0`
+* true DP候補数 / 適用 / built / safe: `898 / 898 / 898 / 898`
+* completed: `150/150`
+* `V == M`: `150/150`
+* `A <= T`: `150/150`
+* `expanded <= T`: `150/150`
+* min slack: `20`
+
+### 時間
+
+* 内部total平均: `815,640us`
+* 内部total最大: `3,290,335us`
+* top6 true DP追加時間平均 / 最大: `2,674us / 12,848us`
+* top6 true DP transition時間平均 / 最大: `2,851us / 16,524us`
+* top6 true DP DP時間平均 / 最大: `28us / 255us`
+* top6 true DP reconstruction時間平均 / 最大: `241us / 4,233us`
+* top6 true DP validation時間平均 / 最大: `103us / 2,387us`
+* C total平均: `256,067us`
+* B固定マクロ評価平均: `367,804us`
+* fixed macro Dijkstra平均: `512,727us`
+* transition matrix build平均: `121,741us`
+* simulator平均 / 最大: `1.5858s / 4.0371s`
+
+### cache統計
+
+* Dijkstra追加run: `0`
+* cache hit / miss: `1,000,261 / 0`
+* transition build / reuse: `748 / 150`
+
+### N帯別gain
+
+* Small `N=10..12`
+
+  * seed数: `41`
+  * gain: `3`
+  * 改善seed: `3`
+* Medium `N=13..16`
+
+  * seed数: `73`
+  * gain: `13`
+  * 改善seed: `8`
+* Large `N=17..20`
+
+  * seed数: `36`
+  * gain: `1`
+  * 改善seed: `1`
+
+### M帯別gain
+
+* low `M=5..11`
+
+  * seed数: `56`
+  * gain: `4`
+  * 改善seed: `4`
+* medium `M=12..19`
+
+  * seed数: `44`
+  * gain: `6`
+  * 改善seed: `4`
+* high `M=20..40`
+
+  * seed数: `50`
+  * gain: `7`
+  * 改善seed: `4`
+
+### T帯別gain
+
+* low `T=282..1674`
+
+  * gain: `7`
+  * 改善seed: `7`
+* medium `T=1704..3205`
+
+  * gain: `5`
+  * 改善seed: `2`
+* high `T=3234..21404`
+
+  * gain: `5`
+  * 改善seed: `3`
+
+### slack帯別gain
+
+* low `20..966`
+
+  * gain: `7`
+  * 改善seed: `7`
+* medium `989..2206`
+
+  * gain: `8`
+  * 改善seed: `3`
+* high `2383..19369`
+
+  * gain: `2`
+  * 改善seed: `2`
+
+### 考察
+
+* 前回分析で見込んだtop6 true DP通常採用後score `32,133`を通常モードで再現した。
+* baseline `32,150`からdailyを17改善した。
+* trainで12、validationで5改善し、両方で改善方向が一致した。
+* 改善seedは12、悪化seedは0で、最大gainは4だった。
+* top6 true DP候補は既存通常候補への追加比較として採用しており、同値時は既存候補を維持するため、score悪化は構造的に起きにくい。
+* 898候補すべてでbuilt・safe・predicted/actual一致を確認した。
+* mismatch、fallback、parent failure、unreachable、completed failure、safe failureはすべて0だった。
+* 既存Dijkstra cacheを完全に再利用でき、Dijkstra追加runとcache missは0だった。
+* 追加時間は平均約2.7msで、提出時間への影響は小さい。
+* macro changedは15seedで発生したが、最終的にscore改善としてselectedされたのは12seedだった。
+* gainの大半はMedium Nで発生した。Large N向けの本命施策ではないが、全体補助として費用対効果が良い。
+
+### 判断
+
+* C上位6 true DP候補の通常採用版を正式採用する。
+* score・安全性・実行時間の条件を満たしており、提出候補とする。
+* 追加改善は小さいため、この周辺の深掘りは終了する。
+* 次は予定どおり、より大きな改善上限を狙ってB/C交互最適化へ進む。
+
+### 提出結果
+
+* submit score: `11,403`
+* submit time: `1,850 ms`
+* rank: `293`
+* relative score: `39,680,155,300`
+
+### 前回提出との差
+
+* submit score: `11,406 -> 11,403`
+* 改善: `-3`
+* submit time: `1,883ms -> 1,850ms`
+* 短縮: `-33ms`
+* rank: `274 -> 293`
+* 順位変化: `-19`
+* relative score: `39,617,163,523 -> 39,680,155,300`
+* relative score改善: `+62,991,777`
+
+### 現在位置
+
+* 1位: `47,650,584,397`
+* 20位: `45,397,134,162`
+* 100位: `43,664,689,234`
+* 200位: `42,023,245,245`
+* 300位: `39,484,774,518`
+* 現在: `39,680,155,300`
+* 300位ラインとの差: `+195,380,782`
+* 200位ラインとの差: `-2,343,089,945`
+
+### 提出後判断
+
+* C上位6 true DP候補は提出でも小幅改善を確認した。
+* ローカルではdaily 17改善、暫定ではsubmit score 3改善となり、改善方向は一致した。
+* 実行時間も33ms短縮し、2秒制限に対して150msの余裕を確保した。
+* 相対スコアは約6,299万改善したが、周囲の順位表更新により順位は293位へ後退した。
+* 300位ラインより約1.95億上に位置しており、300位以内は維持している。
+* top6 true DP通常採用版を正式baselineとする。
+* 次は小幅な真DP周辺の深掘りではなく、B/C交互最適化へ進む。
+
 ## 2026-06-XX TODO: C上位6すべてへ真の向き4状態DPを適用する
 
 ### 変更内容
