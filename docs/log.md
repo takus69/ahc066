@@ -1,5 +1,99 @@
 # Log
 
+## 2026-06-XX TODO: 真の向き4状態DPの経路復元を追加しC探索後bestへ適用する
+
+### 変更内容
+
+* Cのmacro_greedy_search後best候補1件について、真の向き4状態DPを実行。
+* 前タスク終了方向・pickup到着方向・delivery終了方向のparentを保持。
+* 真DPで選ばれた方向列に従って基本操作列を復元。
+* 対象固定マクロを適用し、predicted costと実操作列評価の一致を検証。
+* safe候補として既存C bestと最終比較し、厳密改善時だけ採用。
+* mismatch・unreachable・parent復元失敗・safe失敗時は既存候補へfallback。
+* fixed_order_search、macro_greedy_search、B上位6選択、近傍、Solver内部seed、simulator.pyは変更なし。
+
+### 確認結果
+
+* release build: 成功
+* quick: 成功
+* daily合計: `34,394`
+* 50ケース換算: `11,464.67`
+* mean: `229.29`
+* median: `200.0`
+* min / max: `58 / 724`
+* baseline `34,554`との差: `-160`
+* true DP enabled: `150/150`
+* built: `150/150`
+* safe: `150/150`
+* true DP候補改善: `86/150`
+* selected: `85/150`
+* gain合計: `161`
+* 最終採用gain合計: `160`
+* 選択時gain平均: `1.88`
+* gain最大: `7`
+* predicted output / actual output一致: `150/150`
+* predicted expanded / actual expanded一致: `150/150`
+* mismatch: `0`
+* fallback: `0`
+* parent復元失敗: `0`
+* unreachable: `0`
+* completed: `150/150`
+* `V == M`: `150/150`
+* `A <= T`: `150/150`
+* `expanded <= T`: `150/150`
+* min slack: `42`
+* time平均: `0.9775s`
+* time最大: `3.3411s`
+* 内部total平均: `920,148us`
+* C total平均: `279,990us`
+* 真DP候補total平均: `576.6us`
+* 真遷移構築時間平均: `524.4us`
+* 真DP時間平均: `5.7us`
+* 経路復元時間平均: `32.3us`
+* safe検証時間平均: `12.0us`
+
+### 考察
+
+* 真DP評価上の改善が、実際の操作列改善として完全に再現した。
+* predicted output・expandedは全150seedでactualと一致した。
+* mismatch、fallback、parent復元失敗、unreachableはすべて0だった。
+* 真DP候補は86seedで改善し、85seedで最終採用された。
+* dailyは160改善し、1採用seedあたり平均gainは約1.88だった。
+* 真DP候補追加コストは1seed平均約0.58msで、費用対効果が非常に高い。
+* 30,000反復探索へ全面適用せず、C探索後bestだけへ適用する限定方針が有効だった。
+* min slackは59から42へ下がったが、全150seedで安全性を維持した。
+
+### 判断
+
+* 真の向き4状態DP候補を採用する。
+* 新baselineをdaily `34,394`とする。
+* mismatch・fallbackが0で実行時間増加も小さいため、提出候補とする。
+* 次は提出結果を確認後、B上位6全候補への真DP適用か、回転後F-run 3以上の固定マクロ探索を検討する。
+
+### 提出結果
+
+* submit score: `12,045`
+* submit time: `1,701 ms`
+* rank: `315`
+* relative score: `38,194,860,028`
+
+### 前回提出との差
+
+* submit score: `12,101 -> 12,045`
+* 改善: `-56`
+* submit time: `1,543 ms -> 1,701 ms`
+* 増加: `+158 ms`
+* rank: `323 -> 315`
+* relative score: `-78,267,052`
+
+### 提出後判断
+
+* 真の向き4状態DP候補は提出でも有効で、絶対スコアを56改善した。
+* ローカル50ケース換算の改善約53と提出改善56がほぼ一致し、再現性が高かった。
+* 実行時間は1,701msへ増えたため、今後の追加処理は100ms程度以内を目安とする。
+* 真DP候補追加版を正式baselineとして採用する。
+* 次は候補数45と実行時間を維持できる可能性が高い、回転後末尾F-run 3以上の固定マクロ候補探索を優先する。
+
 ## 2026-06-XX TODO: 同一順序・同一固定マクロに対する真の向き4状態DP評価器を追加する
 
 ### 変更内容
