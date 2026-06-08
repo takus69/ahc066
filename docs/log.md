@@ -1,5 +1,67 @@
 # Log
 
+## 2026-06-XX TODO: 10000seed rot3 SA結果から候補集合を設計する
+
+### 実行条件
+
+* 入力: `result_v23_sa_10000.csv`
+* rows: `10,000`
+* 現在baseline: `nwall_low_safe_rot3_balanced45_v1`
+* local daily: `30,018`
+* submit best: `10,628`, `1,652ms`, `rank 178`
+
+### 全体結果
+
+* 最新通常score合計: `2,051,424`
+* mean / median: `205.14 / 181`
+* min / max: `45 / 743`
+* rot3 SA best gain合計: `23,642`
+* best更新 / 同値 / 悪化: `6,528 / 825 / 2,647`
+* top10候補行数: `100,000`
+* unique macro数: `6,910`
+
+### 特徴量別傾向
+
+* Smallの残りgainが最大。
+* N×wallでは `small_high` と `large_low` が特に有望。
+* `large_high` は残りgainが小さく、現行維持推奨。
+* cornerでは low/mid に残りgainがあり、Large corner highはほぼ伸びない。
+
+### 作成した候補集合
+
+* `small_reselect_45`
+* `nwall_refined`
+  * `small_low_45`
+  * `small_high_45`
+  * `medium_low_45`
+  * `large_low_45`
+  * optional `medium_high_45`
+* `ncorner_safe`
+  * `small_corner_lowmid_45`
+  * `medium_corner_lowmid_45`
+  * `large_corner_lowmid_45`
+
+### 候補集合サマリ
+
+| set | candidates | group_occ_sum | group_pos_gain_sum | group_neg_count_sum | min_group_gain | avg_len | max_len |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| small_reselect | 45 | 3911 | 9631 | 1478 | -16 | 11.33 | 15 |
+| nwall_small_low | 45 | 1490 | 1887 | 686 | -15 | 9.96 | 12 |
+| nwall_small_high | 45 | 2786 | 8359 | 913 | -16 | 11.82 | 15 |
+| nwall_medium_low | 45 | 1844 | 1614 | 1104 | -22 | 11.76 | 14 |
+| nwall_large_low | 45 | 2849 | 5324 | 1329 | -36 | 13.38 | 16 |
+| nwall_medium_high | 45 | 4078 | 4633 | 2740 | -41 | 13.56 | 16 |
+| ncorner_small_corner_lowmid | 45 | 2414 | 4769 | 957 | -16 | 10.84 | 14 |
+| ncorner_medium_corner_lowmid | 45 | 3307 | 3230 | 2083 | -23 | 12.67 | 15 |
+| ncorner_large_corner_lowmid | 45 | 5059 | 6644 | 3171 | -36 | 14.27 | 16 |
+
+### 判断
+
+* 次は `small_reselect`, `nwall_refined`, `ncorner_safe` の3系列を150seedでC評価する。
+* 最有力は `small_reselect` と `nwall_refined`。
+* `large_high` や `large corner high` は現行維持が安全。
+* `large_low` はgainが大きいがnegativeも多いため、C評価で慎重に見る。
+
 ## 2026-06-XX TODO: nwall low safe提出候補の確認
 
 ### 変更内容
