@@ -14,7 +14,7 @@ OUTPUT_DIR = Path("out")
 RESULT_CSV = Path("result.csv")
 
 QUICK_TRIAL = 1
-DAILY_TRIAL = 1000
+DAILY_TRIAL = 150
 
 
 def parse_result(output_str: str) -> dict:

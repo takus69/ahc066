@@ -1,5 +1,172 @@
 # Log
 
+## 2026-06-XX TODO: ncorner small low/mid addを通常採用する
+
+### 変更内容
+
+* Small corner low/mid向けに、10000seed由来 `ncorner_safe.small_corner_lowmid_45` をbaseline込みで通常追加評価。
+* 対象条件は `N=10..12 and corner_count<=12`。
+* baselineは必ず残し、追加候補がsafeかつ厳密改善した場合のみ採用。
+* ncorner small追加評価に時間制限を導入。
+  * start skip: `1,600,000us`
+  * soft limit: `1,850,000us`
+  * hard limit: `1,900,000us`
+* 不要な分析コード・未使用候補定数を整理。
+* `simulator.py` は変更なし。
+
+### version
+
+* `solver_version`: `v24_safe_add_nwall_ncorner_ms_v1`
+* `macro_candidate_set_version`: `small_high_nwall_ncorner_medium_small_v1`
+* `optimization_version`: `rot3_top5_safe_add_nwall_ncorner_ms_v1`
+
+### 150seed結果
+
+| 項目 | 前版 | 今回 | gain |
+|---|---:|---:|---:|
+| daily | `29,923` | `29,904` | `19` |
+| 50ケース換算 | `9,974.33` | `9,968.00` | `6.33` |
+| train `0..99` | `19,695` | `19,689` | `6` |
+| validation `100..149` | `10,228` | `10,215` | `13` |
+
+### 1000seed結果
+
+| 項目 | 前版 | 今回 | gain |
+|---|---:|---:|---:|
+| score | `203,186` | `203,089` | `97` |
+
+* 改善 / 同値 / 悪化: `42 / 953 / 5`
+* 最大改善 / 最大悪化: `7 / 5`
+
+### ncorner small add内訳
+
+| group | 対象seed | gain | selected | start skipped | soft cut | hard cut |
+|---|---:|---:|---:|---:|---:|---:|
+| Small corner low | `102` | `74` | `26` | `8` | `14` | `2` |
+| Small corner mid | `88` | `43` | `16` | `6` | `12` | `2` |
+| 合計 | `190` | `117` | `42` | `14` | `26` | `4` |
+
+### safety
+
+* completed: `1000/1000`
+* `V == M`: `1000/1000`
+* `A <= T`: `1000/1000`
+* `expanded <= T`: `1000/1000`
+* min slack: `1`
+* ncorner small add mismatch / fallback / parent failure / unreachable: `0 / 30 / 0 / 0`
+* completed failure / safe failure: `4 / 4`
+* baseline fallbackにより最終出力は全件成立。
+
+### 時間
+
+| 項目 | 前版 | 今回 | 差 |
+|---|---:|---:|---:|
+| simulator平均 | `1.944s` | `2.145s` | `+0.201s` |
+| internal total平均 | `1,172,095us` | `1,241,993us` | `+69,898us` |
+| ncorner small add平均 / 最大 | - | `43,545us / 566,806us` | - |
+
+### 考察
+
+* ncorner small addは1000seedで97改善し、150seedでも19改善した。
+* train / validationとも改善しており、150過学習ではなさそう。
+* 悪化seedが5件あるが、最大悪化は5で小さい。
+* safetyは全件成立。
+* ローカルsimulator平均は重く見えるが、内部total増加は約70msで、時間制限も機能している。
+* 提出時間は2秒近くになる可能性があるが、hard limit付きなので許容範囲と判断。
+
+### 判断
+
+* 提出候補。
+
+### 提出結果
+
+* submit score: `10,593`
+* submit time: `1,846 ms`
+* rank: `175`
+* relative score: `42,291,331,696`
+
+### 前回提出との差
+
+* submit score: `10,603 -> 10,593`
+* 改善: `10`
+* submit time: `1,826ms -> 1,846ms`
+* time増加: `20ms`
+* rank: `179 -> 175`
+* 順位改善: `4`
+* relative score: `42,089,043,620 -> 42,291,331,696`
+* relative score改善: `+202,288,076`
+
+### 提出後判断
+
+* `nwall + ncorner medium/small safe add` 版は提出でも改善した。
+* 1000seedでの改善傾向どおり、Small corner low/mid追加も有効だった。
+* submit timeは`1,846ms`でやや重いが、時間制限付きで2秒以内に収まった。
+* この版を正式baselineとする。
+
+## 2026-06-XX TODO: ncorner small low/mid addを時間制限付きで分析する
+
+### 変更内容
+
+* `AHC066_NCORNER_SMALL_ADD_ANALYSIS=1` を追加。
+* Small corner low/midで、10000seed由来 `ncorner_safe.small_corner_lowmid_45` をbaseline込みで追加評価。
+* baselineは必ず残し、追加候補がsafeかつ厳密改善した場合のみ分析上採用。
+* ncorner small追加評価に時間制限を導入。
+* 不要分析コード・未使用候補集合を整理。
+
+### 150seed結果
+
+| 系列 | score | baseline差 | 改善 / 同値 / 悪化 |
+|---|---:|---:|---:|
+| baseline | `29,930` | `0` | - |
+| small low | `29,920` | `-10` | `3 / 147 / 0` |
+| small mid | `29,921` | `-9` | `2 / 148 / 0` |
+| small lowmid | `29,911` | `-19` | `5 / 145 / 0` |
+| union | `29,911` | `-19` | `5 / 145 / 0` |
+
+### train / validation
+
+* baseline train / validation: `19,700 / 10,230`
+* union train / validation: `19,694 / 10,217`
+* gain: `6 / 13`
+
+### group別
+
+| group | 対象seed | gain | selected | start skipped | soft cut | hard cut |
+|---|---:|---:|---:|---:|---:|---:|
+| Small corner low | `14` | `10` | `3` | `0` | `1` | `0` |
+| Small corner mid | `13` | `9` | `2` | `3` | `4` | `0` |
+| 合計 | `27` | `19` | `5` | `3` | `5` | `0` |
+
+### safety
+
+* completed: `150/150`
+* `V == M`: `150/150`
+* `A <= T`: `150/150`
+* `expanded <= T`: `150/150`
+* min slack: `11`
+* ncorner_small_add mismatch / fallback / parent failure / unreachable: `0 / 7 / 0 / 0`
+* completed failure / safe failure: `2 / 2`
+* baseline fallbackにより最終出力は全件成立。
+
+### 時間
+
+* simulator平均 / 最大: `2.188s / 5.738s`
+* internal total平均 / 最大: `1,187,616us / 3,926,951us`
+* ncorner small add平均 / 最大: `38,033us / 418,899us`
+
+### 注意
+
+* 直前baselineは `29,923` だったが、今回CSVのbaselineは `29,930`。
+* ncorner medium addのgainが前回 `20` から今回 `13` に落ちている可能性がある。
+* small add自体は `19` 改善しているが、baseline差分の確認が必要。
+
+### 判断
+
+* ncorner small add自体は有効。
+* ただし、まず通常モードでbaselineが `29,923` を再現するか確認する。
+* baselineズレがなければ1000seedへ進む。
+* baselineが悪化している場合は、ncorner medium add再現を先に修正する。
+
 ## 2026-06-XX TODO: ncorner_medium_lowmid_addを通常採用し、不要分析コードを整理する
 
 ### 変更内容
