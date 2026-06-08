@@ -1,5 +1,101 @@
 # Log
 
+## 2026-06-XX TODO: nwall low safe提出候補の確認
+
+### 変更内容
+
+* `nwall low only` から、gainが小さく重い可能性のある `large_low` を現行候補維持へ戻した。
+* 通常候補policyを `nwall_low_safe_rot3_balanced45_v1` とした。
+* 採用policy:
+  * `small_low`: nwall候補
+  * `medium_low`: nwall候補
+  * `large_low`: 現行N帯別rot3 Balanced45
+  * high-wall各group: 現行N帯別rot3 Balanced45
+* B上位5、C 30,000反復、近傍比率、topK true DP、Solver内部seedは維持。
+* `simulator.py`は変更なし。
+
+### 確認結果
+
+* daily: `30,018`
+* 50ケース換算: `10,006.00`
+* 現行提出版 `30,096`との差: `-78`
+* nwall low all `30,016`との差: `+2`
+* train `0..99`: `19,786`
+* validation `100..149`: `10,232`
+* 改善 / 同値 / 悪化seed: `29 / 106 / 15`
+* 最大改善 / 最大悪化: `-10 / +8`
+* completed: `150/150`
+* `V == M`: `150/150`
+* `A <= T`: `150/150`
+* `expanded <= T`: `150/150`
+* min slack: `35`
+
+### group別
+
+| group | baseline | 今回 | gain | 改善 / 同値 / 悪化 |
+|---|---:|---:|---:|---:|
+| small_low | `2,222` | `2,190` | `32` | `8 / 7 / 3` |
+| medium_low | `6,465` | `6,419` | `46` | `21 / 6 / 12` |
+| large_low | `3,565` | `3,565` | `0` | `0 / 15 / 0` |
+| high-wall全体 | `17,844` | `17,844` | `0` | `0 / 78 / 0` |
+
+### safety
+
+* true_order_dp mismatch / fallback / parent failure / unreachable: `0 / 0 / 0 / 0`
+* topK true DP fallback / mismatch / completed failure / safe failure: `0 / 0 / 0 / 0`
+
+### 時間
+
+| 項目 | 現行提出版 | 今回 | 増加 |
+|---|---:|---:|---:|
+| simulator平均 | `1.4636s` | `1.9134s` | `+0.4498s` |
+| simulator最大 | `3.7006s` | `4.7980s` | `+1.0974s` |
+| 内部total平均 | `800,842us` | `965,403us` | `+164,561us` |
+| B固定マクロ評価平均 | `386,254us` | `464,901us` | `+78,647us` |
+| fixed macro Dijkstra平均 | `514,690us` | `620,887us` | `+106,198us` |
+| C search平均 | `186,653us` | `227,811us` | `+41,157us` |
+
+### 考察
+
+* score面では、現行提出版から78改善し、50ケース換算で約26改善した。
+* `large_low`を現行維持へ戻してもscore悪化は2のみで、safety failureは消えた。
+* 候補policyとしては、`small_low + medium_low`だけnwallを使うのが最も安全。
+* 一方、実行時間は現行提出版よりかなり重い。
+* Dijkstra run数やtransition build数はほぼ同じであり、回数増加ではなく候補中身・検索コスト・実行揺れが原因と考えられる。
+* submit time 2秒制限に対して余裕が小さく、そのまま提出するかは慎重判断。
+
+### 判断
+
+* score面・safety面では提出候補。
+* 時間面ではリスクが高いため、提出前にもう一度150seed時間確認を推奨。
+* 時間が再現して重い場合は提出を控え、現行提出版を維持する。
+
+### 提出結果
+
+* submit score: `10,628`
+* submit time: `1,652 ms`
+* rank: `179`
+* relative score: `42,306,150,445`
+
+### 前回提出との差
+
+* submit score: `10,670 -> 10,628`
+* 改善: `42`
+* submit time: `1,802ms -> 1,652ms`
+* 短縮: `150ms`
+* rank: `193 -> 179`
+* 順位改善: `14`
+* relative score: `42,106,703,209 -> 42,306,150,445`
+* relative score改善: `+199,447,236`
+
+### 提出後判断
+
+* nwall low safe版は提出でも改善した。
+* ローカルでは時間リスクが懸念されたが、提出時間は`1,652ms`で前回より`150ms`短縮した。
+* small_low / medium_lowのみN×wall候補集合を使い、large_lowとhigh-wall側は現行候補維持にした判断は有効だった。
+* この版を正式baselineとする。
+* 次は10000seedのrot3 SA分析により、汎用候補・wall/corner/complexity閾値・安全なlow-wall候補集合を再選定する。
+
 ### 修正後の確認結果
 
 * release build: 成功
