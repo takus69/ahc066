@@ -1,5 +1,78 @@
 # Log
 
+## 2026-06-XX TODO: ncorner_medium_lowmid_addを1000seedで確認する
+
+### 実行条件
+
+* `AHC066_NCORNER_ADD_ANALYSIS=1`
+* baseline: small_high only + nwall medium_low add
+* 対象: `N=13..16 and corner low/mid`
+* 追加候補: `ncorner_safe.medium_corner_lowmid_45`
+* baseline fallbackあり
+* 時間制限:
+  * start skip: `1,500,000us`
+  * soft: `1,800,000us`
+  * hard: `1,900,000us`
+
+### 1000seed結果
+
+| 系列 | score | baseline差 | 改善 / 同値 / 悪化 |
+|---|---:|---:|---:|
+| baseline | `203,270` | `0` | - |
+| medium_low | `203,239` | `-31` | `8 / 992 / 0` |
+| medium_mid | `203,224` | `-46` | `13 / 987 / 0` |
+| medium_lowmid | `203,193` | `-77` | `21 / 979 / 0` |
+| union | `203,193` | `-77` | `21 / 979 / 0` |
+
+### 150seed部分
+
+| 系列 | score | baseline差 | 改善 / 同値 / 悪化 |
+|---|---:|---:|---:|
+| baseline | `29,943` | `0` | - |
+| medium_low | `29,936` | `-7` | `2 / 148 / 0` |
+| medium_mid | `29,932` | `-11` | `2 / 148 / 0` |
+| medium_lowmid | `29,925` | `-18` | `4 / 146 / 0` |
+| union | `29,925` | `-18` | `4 / 146 / 0` |
+
+### group別
+
+| group | 対象seed | gain | selected | start skipped | soft cut | hard cut |
+|---|---:|---:|---:|---:|---:|---:|
+| Medium corner low | `192` | `31` | `8` | `134` | `136` | `95` |
+| Medium corner mid | `100` | `46` | `13` | `45` | `64` | `26` |
+| 合計 | `292` | `77` | `21` | `179` | `200` | `121` |
+
+### safety
+
+* completed: `1000/1000`
+* `V == M`: `1000/1000`
+* `A <= T`: `1000/1000`
+* `expanded <= T`: `1000/1000`
+* min slack: `1`
+* ncorner_add mismatch / fallback / parent failure / unreachable: `1 / 1 / 0 / 0`
+* completed failure / safe failure: `1 / 1`
+
+### 時間
+
+* simulator平均 / 最大: `1.980s / 5.173s`
+* internal total平均 / 最大: `1,140,734us / 4,267,875us`
+* ncorner add total平均 / 最大: `34,636us / 588,496us`
+* medium low add平均: `13,521us`
+* medium mid add平均: `21,109us`
+
+### 考察
+
+* 1000seedで悪化0のまま77改善した。
+* 改善幅は小さいが、baseline fallbackと時間制限により安全。
+* corner midの方が対象あたりの効率は良いが、lowmid全体でも悪化0なので分ける必要は薄い。
+* 追加時間は平均約35msで、現在のsubmit timeから見ても許容範囲。
+* 最後の小改善として通常採用を検討する。
+
+### 判断
+
+* ncorner_medium_lowmid_addを通常採用して150seed確認へ進む。
+* 改善幅は小さいため、提出するかは150seedの時間とscoreを見て判断する。
+
 ## 2026-06-XX TODO: nwall_medium_low_addを通常候補化して確認する
 
 ### 変更内容
@@ -104,6 +177,80 @@
 * local 1000seedで悪化seed0・gain347だった傾向と整合。
 * submit timeも`1,588ms`で、前回より大きく短縮した。
 * この版を正式baselineとする。
+
+## 2026-06-XX TODO: ncorner_medium_lowmid_addを時間制限付きで分析する
+
+### 変更内容
+
+* `AHC066_NCORNER_ADD_ANALYSIS=1` を追加。
+* Medium corner low/midで、10000seed由来ncorner候補をbaseline込みで追加評価。
+* baselineは必ず残し、追加候補がsafeかつ改善した場合のみ分析上採用。
+* 追加候補評価にglobal time guardを導入。
+* 通常モードのstdout・候補集合は変更なし。
+
+### 時間制限
+
+* start skip: `1,500,000us`
+* soft limit: `1,800,000us`
+* hard limit: `1,900,000us`
+
+### 150seed結果
+
+| 系列 | score | baseline差 | 改善 / 同値 / 悪化 |
+|---|---:|---:|---:|
+| baseline | `29,943` | `0` | - |
+| medium_low | `29,934` | `-9` | `3 / 147 / 0` |
+| medium_mid | `29,932` | `-11` | `2 / 148 / 0` |
+| medium_lowmid | `29,923` | `-20` | `5 / 145 / 0` |
+| union | `29,923` | `-20` | `5 / 145 / 0` |
+
+### train / validation
+
+* baseline train / validation: `19,717 / 10,226`
+* union train / validation: `19,700 / 10,223`
+* gain: `17 / 3`
+
+### group別
+
+| group | 対象seed | start skipped | 評価seed | gain | selected |
+|---|---:|---:|---:|---:|---:|
+| medium corner low | `38` | `20` | `18` | `9` | `3` |
+| medium corner mid | `12` | `5` | `7` | `11` | `2` |
+| 合計 | `50` | `25` | `25` | `20` | `5` |
+
+### safety
+
+* completed: `150/150`
+* `V == M`: `150/150`
+* `A <= T`: `150/150`
+* `expanded <= T`: `150/150`
+* min slack: `11`
+* ncorner_add mismatch / fallback / parent failure / unreachable: `0 / 0 / 0 / 0`
+* completed failure / safe failure: `0 / 0`
+
+### 時間
+
+* simulator平均 / 最大: `1.7447s / 4.1678s`
+* internal total平均 / 最大: `1,024,692us / 3,336,759us`
+* ncorner add total平均 / 最大: `42,359us / 493,587us`
+* start skipped: `25`
+* fallback by time: `26`
+* soft cut: `26`
+* hard cut: `16`
+
+### 考察
+
+* ncorner追加は悪化0で安全に改善した。
+* ただし改善幅は20/150と小さい。
+* 対象50seed中25seedが時間制限でskipされており、保守的な時間制限がかなり効いている。
+* 実際に評価したseedでは効果があるが、通常採用するには1000seed確認が必要。
+* 改善幅が小さいため、現時点では即採用より1000seed確認を優先する。
+
+### 判断
+
+* このまま通常採用は見送り。
+* 現設定のまま1000seedへ上げ、悪化0とgainの大きさを確認する。
+* 1000seed gainが100以上なら通常採用を検討、50未満なら撤退。
 
 ## 2026-06-XX TODO: safe add候補の1000seed評価
 
