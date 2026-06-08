@@ -1,5 +1,94 @@
 # Log
 
+## 2026-06-XX TODO: small_high onlyを150/1000seedで確認する
+
+### 背景
+
+直近のsmall_reselect通常採用版では、150seedで改善したが、Small内訳を見ると `small_high` で改善し、`small_low` で悪化していた。
+
+### 変更内容
+
+* `N <= 12` 全体ではなく、`N <= 12 and wall_high` のみ `small_reselect_45` を使用。
+* `small_low` は従来のnwall low safe policyへ戻した。
+* Medium / Large は直近提出版と同じ。
+* B topK=5、C 30,000反復、topK true DP、stdout、Solver seedは維持。
+
+### 150seed結果
+
+| 系列 | score | nwall low safe比 | small_reselect all比 |
+|---|---:|---:|---:|
+| nwall low safe | `30,018` | 0 | - |
+| small_reselect all | `29,986` | `-32` | 0 |
+| small_high only | `29,973` | `-45` | `-13` |
+
+* 改善 / 同値 / 悪化 vs nwall low safe: `16 / 129 / 5`
+* 改善 / 同値 / 悪化 vs small_reselect all: `10 / 134 / 6`
+* 最大悪化 vs small_reselect all: `7`
+
+### 1000seed結果
+
+| 系列 | score | nwall low safe比 | small_reselect all比 |
+|---|---:|---:|---:|
+| nwall low safe | `204,002` | 0 | - |
+| small_reselect all | `203,687` | `-315` | 0 |
+| small_high only | `203,617` | `-385` | `-70` |
+
+* small_high only vs nwall low safe: `94 / 871 / 35`
+* small_high only vs small_reselect all: `65 / 886 / 49`
+* 最大改善 / 最大悪化 vs small_reselect all: `14 / 7`
+
+### Small内訳
+
+| group | seed数 | nwall low safe | small_reselect all | gain |
+|---|---:|---:|---:|---:|
+| small_low | `135` | `15,364` | `15,434` | `-70` |
+| small_high | `136` | `19,954` | `19,569` | `385` |
+
+### safety
+
+* 150seed completed / V==M / A<=T / expanded<=T: `150/150`
+* 1000seed completed / V==M / A<=T / expanded<=T: `1000/1000`
+* 1000seed min slack: `1`
+
+### 時間
+
+* 150seed simulator平均: `1.768s`
+* 150seed 内部total平均: `881,799us`
+* 1000seed simulator平均: `1.956s`
+* 1000seed 内部total平均: `1,033,787us`
+
+### 判断
+
+* small_high onlyは150seed・1000seedの両方で改善。
+* small_low悪化を回避し、small_highの改善だけを取れている。
+* 150過学習ではなく、1000seedでも汎化している。
+* 提出候補とする。
+
+### 提出結果
+
+* submit score: `10,625`
+* submit time: `1,809 ms`
+* rank: `184`
+* relative score: `42,253,495,614`
+
+### 前回提出との差
+
+* submit score: `10,626 -> 10,625`
+* 改善: `1`
+* submit time: `1,581ms -> 1,809ms`
+* time増加: `228ms`
+* rank: `186 -> 184`
+* relative score: `42,181,166,807 -> 42,253,495,614`
+* relative score改善: `+72,328,807`
+
+### 提出後判断
+
+* `small_high only + nwall low safe` 版は提出でもscoreを改善した。
+* local 150 / 1000の傾向どおり、small_low悪化を避け、small_highの改善だけを取る方針は有効だった。
+* submit timeは`1,809ms`でやや重め。
+* 次に探索量増加を行う場合は、時間打ち切りを併用する必要がある。
+* この版を正式baselineとする。
+
 ## 2026-06-XX TODO: small_reselectを通常候補化して150seed確認する
 
 ### 変更内容

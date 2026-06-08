@@ -2,17 +2,17 @@
 
 ## 現在のベスト
 
-- local daily sum: `29,986`
-- local 50eq: `9,995.33`
-- local train `0..99`: `19,762`
-- local validation `100..149`: `10,224`
+- local daily sum: `29,973`
+- local 50eq: `9,991.00`
+- local train `0..99`: （result_v24_2の値を記入）
+- local validation `100..149`: （result_v24_2の値を記入）
 - min slack: `11`
 - completed: `150/150`
-- submit score: `10,626`
-- submit time: `1,581 ms`
-- current rank: `186`
-- current relative score: `42,181,166,807`
-- 方針: small_reselect + nwall low safe。N<=12はsmall_reselect、N>=13は従来nwall low safe。
+- submit score: `10,625`
+- submit time: `1,809 ms`
+- current rank: `184`
+- current relative score: `42,253,495,614`
+- 方針: small_high only + nwall low safe。N<=12かつwall_highのみsmall_reselect、small_lowは従来候補へ戻す。
 
 ## スコア履歴
 
