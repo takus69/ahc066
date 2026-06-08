@@ -1,5 +1,54 @@
 # Log
 
+## 2026-06-XX TODO: Large safe add final challenge
+
+### 変更内容
+
+* Large向けに以下2候補をbaseline fallback付きで追加評価。
+  * `ncorner_large_lowmid_add`
+  * `nwall_large_low_add`
+* Large用時間制限:
+  * start skip: `1,350,000us`
+  * soft limit: `1,750,000us`
+  * hard limit: `1,900,000us`
+* baselineは必ず残し、追加候補がsafeかつ改善した場合のみ採用する設計。
+
+### 1000seed結果
+
+| 系列 | score | 現行提出版との差 |
+|---|---:|---:|
+| 現行提出版 | `203,089` | - |
+| Large safe add版 | `203,087` | `-2` |
+
+### 150seed結果
+
+| 系列 | score | 現行提出版との差 |
+|---|---:|---:|
+| 現行提出版 | `29,904` | - |
+| Large safe add版 | `29,908` | `+4` |
+
+### Large add発動状況
+
+* `large_add_selected`: `0/1000`
+* `large_add_best_series`: 全件 `baseline`
+* `large_add_gain`: `0`
+* ncorner target: `245`
+* nwall target: `162`
+* ncorner実評価: `10`
+* nwall実評価: `0`
+
+### 考察
+
+* Large候補は重く、baseline完成後の時刻ではほとんど評価できなかった。
+* ncorner largeでは4seedで改善候補が見えたが、すべてtime fallbackにより不採用。
+* nwall largeは実質未評価。
+* safetyは問題ないが、score効果がほぼない。
+
+### 判断
+
+* 提出しない。
+* 現行提出済みの `nwall + ncorner medium/small safe add` 版へ戻す。
+
 ## 2026-06-XX TODO: ncorner small low/mid addを通常採用する
 
 ### 変更内容

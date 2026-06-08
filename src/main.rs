@@ -8,8 +8,8 @@ use std::sync::OnceLock;
 use std::time::Instant;
 
 const SOLVER_SEED: u64 = 0;
-const SOLVER_VERSION: &str = "v24_safe_add_nwall_ncorner_ms_v1";
-const MACRO_CANDIDATE_SET_VERSION: &str = "small_high_nwall_ncorner_medium_small_v1";
+const SOLVER_VERSION: &str = "v25_safe_add_ms_large_v1";
+const MACRO_CANDIDATE_SET_VERSION: &str = "small_high_nwall_ncorner_ms_large_safe_v1";
 const UP: usize = 0;
 const RIGHT: usize = 1;
 const DOWN: usize = 2;
@@ -448,6 +448,9 @@ const NCORNER_ADD_HARD_LIMIT_US: u64 = 1_900_000;
 const NCORNER_SMALL_ADD_START_SKIP_US: u64 = 1_600_000;
 const NCORNER_SMALL_ADD_SOFT_LIMIT_US: u64 = 1_850_000;
 const NCORNER_SMALL_ADD_HARD_LIMIT_US: u64 = 1_900_000;
+const LARGE_ADD_START_SKIP_US: u64 = 1_600_000;
+const LARGE_ADD_SOFT_LIMIT_US: u64 = 1_850_000;
+const LARGE_ADD_HARD_LIMIT_US: u64 = 1_900_000;
 
 const ROT3_COMPRESS45_SMALL_FREQUENCY: &[&str] = &[
     "FFFFRFF", "FFFRFFFFFFFLFL", "FFFRFFFFFFFFLFL", "FFFFFFLFFFFRFR", "FFFFFLFFFFFRFR",
@@ -3069,6 +3072,34 @@ struct NCornerSmallAddAnalysisStats {
 }
 
 
+#[derive(Clone, Debug, Default)]
+struct LargeAddStats {
+    enabled: bool,
+    target_ncorner: bool,
+    target_nwall: bool,
+    selected: bool,
+    best_series: String,
+    baseline_score: usize,
+    ncorner_score: usize,
+    nwall_score: usize,
+    final_score: usize,
+    gain: isize,
+    total_us: u64,
+    ncorner_us: u64,
+    nwall_us: u64,
+    start_skipped: usize,
+    soft_cut_count: usize,
+    hard_cut_count: usize,
+    fallback_by_time: bool,
+    mismatch: usize,
+    fallback: usize,
+    parent_failure: usize,
+    unreachable: usize,
+    completed_failure: usize,
+    safe_failure: usize,
+}
+
+
 
 #[derive(Clone, Debug, Default)]
 struct BoardFeaturesForNWall {
@@ -3521,6 +3552,7 @@ struct Solver {
     safe_add_candidate_analysis_stats: SafeAddCandidateAnalysisStats,
     ncorner_add_analysis_stats: NCornerAddAnalysisStats,
     ncorner_small_add_analysis_stats: NCornerSmallAddAnalysisStats,
+    large_add_stats: LargeAddStats,
     nwall_candidate_analysis_stats: NWallCandidateAnalysisStats,
     split_candidate_analysis_stats: SplitCandidateAnalysisStats,
     cand10000_candidate_analysis_stats: Cand10000CandidateAnalysisStats,
@@ -3602,6 +3634,7 @@ impl Solver {
             safe_add_candidate_analysis_stats: SafeAddCandidateAnalysisStats::default(),
             ncorner_add_analysis_stats: NCornerAddAnalysisStats::default(),
             ncorner_small_add_analysis_stats: NCornerSmallAddAnalysisStats::default(),
+            large_add_stats: LargeAddStats::default(),
             nwall_candidate_analysis_stats: NWallCandidateAnalysisStats::default(),
             split_candidate_analysis_stats: SplitCandidateAnalysisStats::default(),
             cand10000_candidate_analysis_stats: Cand10000CandidateAnalysisStats::default(),
@@ -3895,6 +3928,8 @@ impl Solver {
         self.apply_ncorner_medium_lowmid_candidate(&order, &graph, ncorner_add_baseline_score);
         let ncorner_small_add_baseline_score = self.evaluate_candidate(&self.answer).score;
         self.apply_ncorner_small_lowmid_candidate(&order, &graph, ncorner_small_add_baseline_score);
+        let large_add_baseline_score = self.evaluate_candidate(&self.answer).score;
+        self.apply_large_safe_add_candidate(&order, &graph, large_add_baseline_score);
 
         // Deprecated heavy analysis hooks are intentionally not called in the final submission path.
 
@@ -5883,6 +5918,169 @@ impl Solver {
     }
 
 
+
+    fn apply_large_safe_add_candidate(
+        &mut self,
+        order: &[usize],
+        graph: &[Vec<usize>],
+        baseline_score: usize,
+    ) {
+        let total_start = Instant::now();
+        let features = self.compute_board_features();
+        let band = NBand::from_n(self.input.n);
+        let target_large = matches!(band, NBand::Large);
+        let target_ncorner = target_large && features.corner_count <= 22;
+        let wall_threshold = nwall_threshold_for_band(band);
+        let target_nwall = target_large && features.wall_density <= wall_threshold;
+
+        self.large_add_stats = LargeAddStats {
+            enabled: true,
+            target_ncorner,
+            target_nwall,
+            baseline_score,
+            ncorner_score: baseline_score,
+            nwall_score: baseline_score,
+            final_score: baseline_score,
+            best_series: "baseline".to_string(),
+            total_us: total_start.elapsed().as_micros() as u64,
+            ..LargeAddStats::default()
+        };
+
+        if !target_ncorner && !target_nwall {
+            return;
+        }
+
+        let mut best_score = baseline_score;
+        let mut best_answer: Option<Vec<char>> = None;
+        let mut best_series = "baseline".to_string();
+        let mut start_skipped = 0usize;
+        let mut soft_cut_count = 0usize;
+        let mut hard_cut_count = 0usize;
+        let mut fallback_by_time = false;
+        let mut ncorner_score = baseline_score;
+        let mut nwall_score = baseline_score;
+        let mut ncorner_us = 0u64;
+        let mut nwall_us = 0u64;
+        let mut mismatch = 0usize;
+        let mut fallback = 0usize;
+        let mut parent_failure = 0usize;
+        let mut unreachable = 0usize;
+        let mut completed_failure = 0usize;
+        let mut safe_failure = 0usize;
+
+        if target_ncorner {
+            let elapsed_before = self.start.elapsed().as_micros() as u64;
+            if elapsed_before > LARGE_ADD_START_SKIP_US {
+                start_skipped += 1;
+            } else {
+                let (_group, entries) = cand10000_ncorner_safe_entries_for(self.input.n, features.corner_count);
+                let (candidate, stats) = self.run_safe_add_candidate_variant(
+                    entries,
+                    order,
+                    graph,
+                    best_score,
+                    MACRO_GREEDY_SEARCH_ITER,
+                    MACRO_UNION_TOP_K,
+                    "resource_large_add_ncorner",
+                );
+                ncorner_us = stats.total_us;
+                ncorner_score = stats.score;
+                mismatch += stats.mismatch;
+                fallback += stats.fallback;
+                parent_failure += stats.parent_failure;
+                unreachable += stats.unreachable;
+                completed_failure += stats.completed_failure;
+                safe_failure += stats.safe_failure;
+                let elapsed_after = self.start.elapsed().as_micros() as u64;
+                let hard_cut = elapsed_after > LARGE_ADD_HARD_LIMIT_US;
+                let soft_cut = elapsed_after > LARGE_ADD_SOFT_LIMIT_US || stats.c_search_us >= LARGE_ADD_SOFT_LIMIT_US;
+                hard_cut_count += usize::from(hard_cut);
+                soft_cut_count += usize::from(soft_cut);
+                if hard_cut || soft_cut {
+                    fallback_by_time = true;
+                } else if stats.selected && stats.score < best_score {
+                    if let Some(candidate) = candidate {
+                        best_score = stats.score;
+                        best_answer = Some(candidate);
+                        best_series = "ncorner_large_lowmid_add".to_string();
+                    }
+                }
+            }
+        }
+
+        if target_nwall && self.start.elapsed().as_micros() as u64 <= LARGE_ADD_HARD_LIMIT_US {
+            let elapsed_before = self.start.elapsed().as_micros() as u64;
+            if elapsed_before > LARGE_ADD_START_SKIP_US {
+                start_skipped += 1;
+            } else {
+                let (_group, entries) = cand10000_nwall_refined_entries_for(self.input.n, features.wall_density);
+                let (candidate, stats) = self.run_safe_add_candidate_variant(
+                    entries,
+                    order,
+                    graph,
+                    best_score,
+                    MACRO_GREEDY_SEARCH_ITER,
+                    MACRO_UNION_TOP_K,
+                    "resource_large_add_nwall",
+                );
+                nwall_us = stats.total_us;
+                nwall_score = stats.score;
+                mismatch += stats.mismatch;
+                fallback += stats.fallback;
+                parent_failure += stats.parent_failure;
+                unreachable += stats.unreachable;
+                completed_failure += stats.completed_failure;
+                safe_failure += stats.safe_failure;
+                let elapsed_after = self.start.elapsed().as_micros() as u64;
+                let hard_cut = elapsed_after > LARGE_ADD_HARD_LIMIT_US;
+                let soft_cut = elapsed_after > LARGE_ADD_SOFT_LIMIT_US || stats.c_search_us >= LARGE_ADD_SOFT_LIMIT_US;
+                hard_cut_count += usize::from(hard_cut);
+                soft_cut_count += usize::from(soft_cut);
+                if hard_cut || soft_cut {
+                    fallback_by_time = true;
+                } else if stats.selected && stats.score < best_score {
+                    if let Some(candidate) = candidate {
+                        best_score = stats.score;
+                        best_answer = Some(candidate);
+                        best_series = "nwall_large_low_add".to_string();
+                    }
+                }
+            }
+        }
+
+        let selected = best_answer.is_some();
+        if let Some(candidate) = best_answer {
+            self.answer = candidate;
+        }
+        let final_score = if selected { best_score } else { baseline_score };
+
+        self.large_add_stats = LargeAddStats {
+            enabled: true,
+            target_ncorner,
+            target_nwall,
+            selected,
+            best_series,
+            baseline_score,
+            ncorner_score,
+            nwall_score,
+            final_score,
+            gain: baseline_score as isize - final_score as isize,
+            total_us: total_start.elapsed().as_micros() as u64,
+            ncorner_us,
+            nwall_us,
+            start_skipped,
+            soft_cut_count,
+            hard_cut_count,
+            fallback_by_time,
+            mismatch: if selected { mismatch } else { 0 },
+            fallback: if fallback_by_time { fallback + 1 } else { fallback },
+            parent_failure,
+            unreachable,
+            completed_failure,
+            safe_failure,
+        };
+    }
+
     fn apply_ncorner_small_lowmid_candidate(
         &mut self,
         order: &[usize],
@@ -6905,18 +7103,22 @@ impl Solver {
         let mut improved_macro_count = 0usize;
         let ncorner_add_limit_enabled = version.starts_with("resource_ncorner_add");
         let ncorner_small_add_limit_enabled = version.starts_with("resource_ncorner_small_add");
+        let large_add_limit_enabled = version.starts_with("resource_large_add");
         let resource_soft_limit_enabled = ncorner_add_limit_enabled
             || ncorner_small_add_limit_enabled
+            || large_add_limit_enabled
             || version.starts_with("resource_safe_add")
             || (resource_policy_analysis_enabled() && version.starts_with("resource_"));
         let resource_search_start = Instant::now();
         let mut resource_soft_cut = false;
 
         for seed in seeds {
-            if ncorner_add_limit_enabled || ncorner_small_add_limit_enabled {
+            if ncorner_add_limit_enabled || ncorner_small_add_limit_enabled || large_add_limit_enabled {
                 let elapsed_us = self.start.elapsed().as_micros() as u64;
                 let (hard_limit, soft_limit) = if ncorner_small_add_limit_enabled {
                     (NCORNER_SMALL_ADD_HARD_LIMIT_US, NCORNER_SMALL_ADD_SOFT_LIMIT_US)
+                } else if large_add_limit_enabled {
+                    (LARGE_ADD_HARD_LIMIT_US, LARGE_ADD_SOFT_LIMIT_US)
                 } else {
                     (NCORNER_ADD_HARD_LIMIT_US, NCORNER_ADD_SOFT_LIMIT_US)
                 };
@@ -6948,10 +7150,12 @@ impl Solver {
             if current_order.len() >= 2 {
                 for iter_index in 0..iter_limit {
                     if resource_soft_limit_enabled && iter_index % 512 == 0 {
-                        if ncorner_add_limit_enabled || ncorner_small_add_limit_enabled {
+                        if ncorner_add_limit_enabled || ncorner_small_add_limit_enabled || large_add_limit_enabled {
                             let elapsed_us = self.start.elapsed().as_micros() as u64;
                             let (hard_limit, soft_limit) = if ncorner_small_add_limit_enabled {
                                 (NCORNER_SMALL_ADD_HARD_LIMIT_US, NCORNER_SMALL_ADD_SOFT_LIMIT_US)
+                            } else if large_add_limit_enabled {
+                                (LARGE_ADD_HARD_LIMIT_US, LARGE_ADD_SOFT_LIMIT_US)
                             } else {
                                 (NCORNER_ADD_HARD_LIMIT_US, NCORNER_ADD_SOFT_LIMIT_US)
                             };
@@ -9241,7 +9445,7 @@ impl Solver {
         let true_dp = &self.true_order_dp_candidate_stats;
 
         let mut result_json = format!(
-            r#"{{"solver_version":"{}","optimization_version":"rot3_top5_safe_add_nwall_ncorner_ms_v1","solver_seed":{},"macro_candidate_set_version":"{}","score":{},"V":{},"M":{},"A":{},"T":{},"input_N":{},"input_M":{},"input_T":{},"expanded":{},"slack":{},"completed":{},"macro_btop6_macros":"{}","macro_btop6_best_macro":"{}","macro_btop6_best_b_rank":{},"macro_btop6_best_score":{},"macro_greedy_search_best_macro":"{}","macro_greedy_search_score":{},"true_order_dp_candidate_score":{},"true_order_dp_candidate_gain":{},"true_order_dp_mismatch":{},"true_order_dp_fallback":{},"true_order_dp_parent_restore_failed":{},"true_order_dp_unreachable":{},"true_dp_top6_analysis_enabled":{},"true_dp_top6_candidate_count":{},"true_dp_top6_applied_count":{},"true_dp_top6_built_count":{},"true_dp_top6_safe_count":{},"true_dp_top6_fallback_count":{},"true_dp_top6_unreachable_count":{},"true_dp_top6_parent_failure_count":{},"true_dp_top6_mismatch_count":{},"true_dp_top6_output_mismatch_count":{},"true_dp_top6_expanded_mismatch_count":{},"true_dp_top6_completed_failure_count":{},"true_dp_top6_safe_failure_count":{},"true_dp_top6_baseline_score":{},"true_dp_top6_score":{},"true_dp_top6_gain":{},"true_dp_top6_selected":{},"true_dp_top6_reversal":{},"true_dp_top6_baseline_b_rank":{},"true_dp_top6_selected_b_rank":{},"true_dp_top6_macro_changed":{},"true_dp_top6_transition_time_us":{},"true_dp_top6_dp_time_us":{},"true_dp_top6_reconstruct_time_us":{},"true_dp_top6_validate_time_us":{},"true_dp_top6_total_time_us":{},"true_dp_top6_dijkstra_additional_runs":{},"true_dp_top6_cache_hit_count":{},"true_dp_top6_cache_miss_count":{},"true_dp_top6_transition_build_count":{},"true_dp_top6_transition_reuse_count":{},"true_dp_top6_enabled":{},"true_dp_top6_built":{},"true_dp_top6_safe":{},"true_dp_top6_final_selected":{},"true_dp_top6_final_gain":{},"rot3_macro_enabled":{},"rot3_candidate_count_raw":{},"rot3_candidate_count_unique":{},"rot3_candidate_count_after_filter":{},"rot3_duplicate_count":{},"rot3_existing_overlap_count":{},"rot3_best_macro":"{}","rot3_best_score":{},"rot3_best_rank_against_existing":{},"rot3_top1_macro":"{}","rot3_top2_macro":"{}","rot3_top3_macro":"{}","rot3_top4_macro":"{}","rot3_top5_macro":"{}","rot3_top6_macro":"{}","rot3_best_beats_existing_best":{},"rot3_best_enters_top6":{},"rot3_top6_count":{},"rot3_existing_top6_overlap":{},"rot3_balanced45_best_score":{},"rot3_best_gain_vs_balanced45_best":{},"rot3_top6_min_rank":{},"rot3_best_rotation_pattern":"{}","rot3_best_total_len":{},"rot3_best_f_total":{},"rot3_best_prefix_f":{},"rot3_best_suffix_f":{},"rot3_best_middle_f1":{},"rot3_best_middle_f2":{},"rot3_total_us":{},"rot3_enum_us":{},"rot3_eval_us":{},"rot3_dijkstra_run_add":{},"rot3_cache_hit_add":{},"rot3_cache_miss_add":{},"rot3_sa_enabled":{},"rot3_sa_eval_limit":{},"rot3_sa_restart_count":{},"rot3_sa_iter_per_restart":{},"rot3_sa_archive_limit":{},"rot3_sa_candidate_evaluated":{},"rot3_sa_archive_size":{},"rot3_sa_best_macro":"{}","rot3_sa_best_score":{},"rot3_sa_balanced45_best_score":{},"rot3_sa_best_gain_vs_balanced45_best":{},"rot3_sa_best_rank_against_existing":{},"rot3_sa_best_beats_existing_best":{},"rot3_sa_best_enters_top6":{},"rot3_sa_top6_count":{},"rot3_sa_top1_macro":"{}","rot3_sa_top2_macro":"{}","rot3_sa_top3_macro":"{}","rot3_sa_top4_macro":"{}","rot3_sa_top5_macro":"{}","rot3_sa_top6_macro":"{}","rot3_sa_best_rotation_pattern":"{}","rot3_sa_best_total_len":{},"rot3_sa_best_f_total":{},"rot3_sa_best_prefix_f":{},"rot3_sa_best_middle_f1":{},"rot3_sa_best_middle_f2":{},"rot3_sa_best_suffix_f":{},"rot3_sa_total_us":{},"rot3_sa_eval_us":{},"rot3_sa_dijkstra_run_add":{},"rot3_sa_cache_hit_add":{},"rot3_sa_cache_miss_add":{},"rot3_sa_top_is_current_flags":"{}","feature_n_band":"{}","feature_wall_density":{},"feature_corner_density":{},"feature_corner_count":{},"feature_complexity_score":{},"rot3_fixed_c_enabled":{},"rot3_fixed_candidate_count":{},"rot3_fixed_existing_overlap_count":{},"rot3_fixed_total_candidate_count":{},"rot3_fixed_b_topk":{},"rot3_fixed_baseline_score":{},"rot3_fixed_expanded_score":{},"rot3_fixed_union_score":{},"rot3_fixed_gain":{},"rot3_fixed_expanded_diff":{},"rot3_fixed_selected":{},"rot3_fixed_expanded_selected":{},"rot3_fixed_btop6_rot3_count":{},"rot3_fixed_btop6_existing_count":{},"rot3_fixed_btop6_rot3_best_rank":{},"rot3_fixed_btop6_best_is_rot3":{},"rot3_fixed_btop6_best_macro":"{}","rot3_fixed_btop6_macros":"{}","rot3_fixed_c_candidate_count":{},"rot3_fixed_c_best_is_rot3":{},"rot3_fixed_c_best_macro":"{}","rot3_fixed_c_best_b_rank":{},"rot3_fixed_c_score_before_true_dp":{},"rot3_fixed_true_dp_score":{},"rot3_fixed_true_dp_gain":{},"rot3_fixed_true_dp_selected":{},"rot3_fixed_mismatch":{},"rot3_fixed_fallback":{},"rot3_fixed_parent_failure":{},"rot3_fixed_unreachable":{},"rot3_fixed_completed_failure":{},"rot3_fixed_safe_failure":{},"rot3_fixed_total_us":{},"rot3_fixed_b_eval_us":{},"rot3_fixed_c_build_us":{},"rot3_fixed_c_search_us":{},"rot3_fixed_true_dp_us":{},"rot3_fixed_dijkstra_run_add":{},"rot3_fixed_cache_hit_add":{},"rot3_fixed_cache_miss_add":{},"rot3_fixed_transition_build_add":{},"rot3_fixed_transition_reuse_add":{},"rot3_compress45_enabled":{},"rot3_compress45_population_count":{},"rot3_compress45_rot3_count":{},"rot3_compress45_existing_overlap_count":{},"rot3_compress45_frequency_count":{},"rot3_compress45_gain_count":{},"rot3_compress45_balanced_count":{},"rot3_compress45_small_rot3_count":{},"rot3_compress45_medium_rot3_count":{},"rot3_compress45_large_rot3_count":{},"rot3_compress45_small_existing_count":{},"rot3_compress45_medium_existing_count":{},"rot3_compress45_large_existing_count":{},"rot3_compress45_baseline_score":{},"rot3_compress45_expanded75_score":{},"rot3_compress45_frequency_score":{},"rot3_compress45_gain_score":{},"rot3_compress45_balanced_score":{},"rot3_compress45_union_score":{},"rot3_compress45_expanded75_gain":{},"rot3_compress45_frequency_gain":{},"rot3_compress45_gain_gain":{},"rot3_compress45_balanced_gain":{},"rot3_compress45_union_gain":{},"rot3_compress45_best_series":"{}","rot3_compress45_frequency_selected":{},"rot3_compress45_gain_selected":{},"rot3_compress45_balanced_selected":{},"rot3_compress45_frequency_btop6_rot3_count":{},"rot3_compress45_frequency_btop6_best_is_rot3":{},"rot3_compress45_frequency_c_best_is_rot3":{},"rot3_compress45_frequency_c_best_macro":"{}","rot3_compress45_frequency_c_best_b_rank":{},"rot3_compress45_frequency_true_dp_gain":{},"rot3_compress45_frequency_true_dp_selected":{},"rot3_compress45_gain_btop6_rot3_count":{},"rot3_compress45_gain_btop6_best_is_rot3":{},"rot3_compress45_gain_c_best_is_rot3":{},"rot3_compress45_gain_c_best_macro":"{}","rot3_compress45_gain_c_best_b_rank":{},"rot3_compress45_gain_true_dp_gain":{},"rot3_compress45_gain_true_dp_selected":{},"rot3_compress45_balanced_btop6_rot3_count":{},"rot3_compress45_balanced_btop6_best_is_rot3":{},"rot3_compress45_balanced_c_best_is_rot3":{},"rot3_compress45_balanced_c_best_macro":"{}","rot3_compress45_balanced_c_best_b_rank":{},"rot3_compress45_balanced_true_dp_gain":{},"rot3_compress45_balanced_true_dp_selected":{},"rot3_compress45_mismatch":{},"rot3_compress45_fallback":{},"rot3_compress45_parent_failure":{},"rot3_compress45_unreachable":{},"rot3_compress45_completed_failure":{},"rot3_compress45_safe_failure":{},"rot3_compress45_total_us":{},"rot3_compress45_expanded75_us":{},"rot3_compress45_frequency_us":{},"rot3_compress45_gain_us":{},"rot3_compress45_balanced_us":{},"rot3_compress45_dijkstra_run_add":{},"rot3_compress45_cache_hit_add":{},"rot3_compress45_cache_miss_add":{},"rot3_compress45_transition_build_add":{},"rot3_compress45_transition_reuse_add":{},"rot3_speed_enabled":{},"rot3_speed_variant_count":{},"rot3_speed_baseline_score":{},"rot3_speed_baseline_time_us":{},"rot3_speed_iter20000_score":{},"rot3_speed_iter20000_gain_vs_current":{},"rot3_speed_iter20000_diff_vs_current":{},"rot3_speed_iter20000_selected":{},"rot3_speed_iter20000_time_us":{},"rot3_speed_iter20000_c_search_us":{},"rot3_speed_iter20000_mismatch":{},"rot3_speed_iter20000_fallback":{},"rot3_speed_iter20000_parent_failure":{},"rot3_speed_iter20000_unreachable":{},"rot3_speed_iter20000_completed_failure":{},"rot3_speed_iter20000_safe_failure":{},"rot3_speed_cond_iter_score":{},"rot3_speed_cond_iter_diff_vs_current":{},"rot3_speed_cond_iter_selected":{},"rot3_speed_cond_iter_time_us":{},"rot3_speed_cond_iter_c_search_us":{},"rot3_speed_cond_iter_mismatch":{},"rot3_speed_cond_iter_fallback":{},"rot3_speed_cond_iter_parent_failure":{},"rot3_speed_cond_iter_unreachable":{},"rot3_speed_cond_iter_completed_failure":{},"rot3_speed_cond_iter_safe_failure":{},"rot3_speed_iter15000_score":{},"rot3_speed_iter15000_diff_vs_current":{},"rot3_speed_iter15000_time_us":{},"rot3_speed_iter15000_c_search_us":{},"rot3_speed_top5_score":{},"rot3_speed_top5_diff_vs_current":{},"rot3_speed_top5_time_us":{},"rot3_speed_top5_c_search_us":{},"nwall_enabled":{},"nwall_group":"{}","nwall_n_band":"{}","nwall_wall_band":"{}","nwall_wall_density":{},"nwall_wall_threshold":{},"nwall_candidate_count":{},"nwall_rot3_count":{},"nwall_existing_count":{},"nwall_current_overlap_count":{},"nwall_new_from_1000_count":{},"nwall_baseline_score":{},"nwall_score":{},"nwall_union_score":{},"nwall_gain":{},"nwall_diff_vs_baseline":{},"nwall_selected":{},"nwall_btop5_rot3_count":{},"nwall_btop5_best_is_rot3":{},"nwall_btop5_best_macro":"{}","nwall_c_best_is_rot3":{},"nwall_c_best_macro":"{}","nwall_c_best_b_rank":{},"nwall_true_dp_gain":{},"nwall_true_dp_selected":{},"nwall_mismatch":{},"nwall_fallback":{},"nwall_parent_failure":{},"nwall_unreachable":{},"nwall_completed_failure":{},"nwall_safe_failure":{},"nwall_total_us":{},"nwall_b_eval_us":{},"nwall_c_build_us":{},"nwall_c_search_us":{},"nwall_true_dp_us":{},"nwall_dijkstra_run_add":{},"nwall_cache_hit_add":{},"nwall_cache_miss_add":{},"nwall_transition_build_add":{},"nwall_transition_reuse_add":{},"split_enabled":{},"split_n_band":"{}","split_wall_band":"{}","split_corner_band":"{}","split_complexity_band":"{}","split_wall_density":{},"split_wall_threshold":{},"split_corner_count":{},"split_corner_threshold":{},"split_complexity_score":{},"split_complexity_threshold":{},"split_baseline_score":{},"split_nwall_hybrid_score":{},"split_ncorner_score":{},"split_ncomplexity_score":{},"split_union_score":{},"split_nwall_hybrid_gain":{},"split_ncorner_gain":{},"split_ncomplexity_gain":{},"split_union_gain":{},"split_best_series":"{}","split_nwall_hybrid_selected":{},"split_ncorner_selected":{},"split_ncomplexity_selected":{},"split_nwall_hybrid_candidate_count":{},"split_nwall_hybrid_rot3_count":{},"split_nwall_hybrid_current_overlap_count":{},"split_nwall_hybrid_new_from_1000_count":{},"split_ncorner_candidate_count":{},"split_ncorner_rot3_count":{},"split_ncorner_current_overlap_count":{},"split_ncorner_new_from_1000_count":{},"split_ncomplexity_candidate_count":{},"split_ncomplexity_rot3_count":{},"split_ncomplexity_current_overlap_count":{},"split_ncomplexity_new_from_1000_count":{},"split_nwall_hybrid_btop5_rot3_count":{},"split_nwall_hybrid_c_best_is_rot3":{},"split_nwall_hybrid_c_best_macro":"{}","split_nwall_hybrid_c_best_b_rank":{},"split_nwall_hybrid_true_dp_gain":{},"split_nwall_hybrid_true_dp_selected":{},"split_ncorner_btop5_rot3_count":{},"split_ncorner_c_best_is_rot3":{},"split_ncorner_c_best_macro":"{}","split_ncorner_c_best_b_rank":{},"split_ncorner_true_dp_gain":{},"split_ncorner_true_dp_selected":{},"split_ncomplexity_btop5_rot3_count":{},"split_ncomplexity_c_best_is_rot3":{},"split_ncomplexity_c_best_macro":"{}","split_ncomplexity_c_best_b_rank":{},"split_ncomplexity_true_dp_gain":{},"split_ncomplexity_true_dp_selected":{},"split_mismatch":{},"split_fallback":{},"split_parent_failure":{},"split_unreachable":{},"split_completed_failure":{},"split_safe_failure":{},"split_total_us":{},"split_nwall_hybrid_us":{},"split_ncorner_us":{},"split_ncomplexity_us":{},"split_dijkstra_run_add":{},"split_cache_hit_add":{},"split_cache_miss_add":{},"split_transition_build_add":{},"split_transition_reuse_add":{},"fixed_macro_cache_macro_count":{},"fixed_macro_cache_start_state_count":{},"fixed_macro_cache_dijkstra_run_count":{},"fixed_macro_cache_hit_count":{},"fixed_macro_cache_miss_count":{},"fixed_macro_cache_path_query_count":{},"fixed_macro_cache_reconstructed_path_count":{},"fixed_macro_cache_fallback_count":{},"fixed_macro_transition_matrix_build_count":{},"fixed_macro_transition_matrix_reuse_count":{},"fixed_macro_transition_matrix_entry_count":{},"fixed_macro_transition_matrix_lookup_count":{},"time_total_us":{},"time_precompute_us":{},"time_a_total_us":{},"time_b_total_us":{},"time_b_fixed_macro_45_us":{},"time_b_fixed_order_search_us":{},"time_c_total_us":{},"time_c_macro_greedy_build_us":{},"time_c_transition_matrix_us":{},"time_c_macro_greedy_search_us":{},"time_fixed_macro_dijkstra_us":{},"time_fixed_macro_path_reconstruct_us":{},"time_transition_matrix_build_us":{},"time_final_select_us":{}}}"#,
+            r#"{{"solver_version":"{}","optimization_version":"rot3_top5_safe_add_ms_large_v1","solver_seed":{},"macro_candidate_set_version":"{}","score":{},"V":{},"M":{},"A":{},"T":{},"input_N":{},"input_M":{},"input_T":{},"expanded":{},"slack":{},"completed":{},"macro_btop6_macros":"{}","macro_btop6_best_macro":"{}","macro_btop6_best_b_rank":{},"macro_btop6_best_score":{},"macro_greedy_search_best_macro":"{}","macro_greedy_search_score":{},"true_order_dp_candidate_score":{},"true_order_dp_candidate_gain":{},"true_order_dp_mismatch":{},"true_order_dp_fallback":{},"true_order_dp_parent_restore_failed":{},"true_order_dp_unreachable":{},"true_dp_top6_analysis_enabled":{},"true_dp_top6_candidate_count":{},"true_dp_top6_applied_count":{},"true_dp_top6_built_count":{},"true_dp_top6_safe_count":{},"true_dp_top6_fallback_count":{},"true_dp_top6_unreachable_count":{},"true_dp_top6_parent_failure_count":{},"true_dp_top6_mismatch_count":{},"true_dp_top6_output_mismatch_count":{},"true_dp_top6_expanded_mismatch_count":{},"true_dp_top6_completed_failure_count":{},"true_dp_top6_safe_failure_count":{},"true_dp_top6_baseline_score":{},"true_dp_top6_score":{},"true_dp_top6_gain":{},"true_dp_top6_selected":{},"true_dp_top6_reversal":{},"true_dp_top6_baseline_b_rank":{},"true_dp_top6_selected_b_rank":{},"true_dp_top6_macro_changed":{},"true_dp_top6_transition_time_us":{},"true_dp_top6_dp_time_us":{},"true_dp_top6_reconstruct_time_us":{},"true_dp_top6_validate_time_us":{},"true_dp_top6_total_time_us":{},"true_dp_top6_dijkstra_additional_runs":{},"true_dp_top6_cache_hit_count":{},"true_dp_top6_cache_miss_count":{},"true_dp_top6_transition_build_count":{},"true_dp_top6_transition_reuse_count":{},"true_dp_top6_enabled":{},"true_dp_top6_built":{},"true_dp_top6_safe":{},"true_dp_top6_final_selected":{},"true_dp_top6_final_gain":{},"rot3_macro_enabled":{},"rot3_candidate_count_raw":{},"rot3_candidate_count_unique":{},"rot3_candidate_count_after_filter":{},"rot3_duplicate_count":{},"rot3_existing_overlap_count":{},"rot3_best_macro":"{}","rot3_best_score":{},"rot3_best_rank_against_existing":{},"rot3_top1_macro":"{}","rot3_top2_macro":"{}","rot3_top3_macro":"{}","rot3_top4_macro":"{}","rot3_top5_macro":"{}","rot3_top6_macro":"{}","rot3_best_beats_existing_best":{},"rot3_best_enters_top6":{},"rot3_top6_count":{},"rot3_existing_top6_overlap":{},"rot3_balanced45_best_score":{},"rot3_best_gain_vs_balanced45_best":{},"rot3_top6_min_rank":{},"rot3_best_rotation_pattern":"{}","rot3_best_total_len":{},"rot3_best_f_total":{},"rot3_best_prefix_f":{},"rot3_best_suffix_f":{},"rot3_best_middle_f1":{},"rot3_best_middle_f2":{},"rot3_total_us":{},"rot3_enum_us":{},"rot3_eval_us":{},"rot3_dijkstra_run_add":{},"rot3_cache_hit_add":{},"rot3_cache_miss_add":{},"rot3_sa_enabled":{},"rot3_sa_eval_limit":{},"rot3_sa_restart_count":{},"rot3_sa_iter_per_restart":{},"rot3_sa_archive_limit":{},"rot3_sa_candidate_evaluated":{},"rot3_sa_archive_size":{},"rot3_sa_best_macro":"{}","rot3_sa_best_score":{},"rot3_sa_balanced45_best_score":{},"rot3_sa_best_gain_vs_balanced45_best":{},"rot3_sa_best_rank_against_existing":{},"rot3_sa_best_beats_existing_best":{},"rot3_sa_best_enters_top6":{},"rot3_sa_top6_count":{},"rot3_sa_top1_macro":"{}","rot3_sa_top2_macro":"{}","rot3_sa_top3_macro":"{}","rot3_sa_top4_macro":"{}","rot3_sa_top5_macro":"{}","rot3_sa_top6_macro":"{}","rot3_sa_best_rotation_pattern":"{}","rot3_sa_best_total_len":{},"rot3_sa_best_f_total":{},"rot3_sa_best_prefix_f":{},"rot3_sa_best_middle_f1":{},"rot3_sa_best_middle_f2":{},"rot3_sa_best_suffix_f":{},"rot3_sa_total_us":{},"rot3_sa_eval_us":{},"rot3_sa_dijkstra_run_add":{},"rot3_sa_cache_hit_add":{},"rot3_sa_cache_miss_add":{},"rot3_sa_top_is_current_flags":"{}","feature_n_band":"{}","feature_wall_density":{},"feature_corner_density":{},"feature_corner_count":{},"feature_complexity_score":{},"rot3_fixed_c_enabled":{},"rot3_fixed_candidate_count":{},"rot3_fixed_existing_overlap_count":{},"rot3_fixed_total_candidate_count":{},"rot3_fixed_b_topk":{},"rot3_fixed_baseline_score":{},"rot3_fixed_expanded_score":{},"rot3_fixed_union_score":{},"rot3_fixed_gain":{},"rot3_fixed_expanded_diff":{},"rot3_fixed_selected":{},"rot3_fixed_expanded_selected":{},"rot3_fixed_btop6_rot3_count":{},"rot3_fixed_btop6_existing_count":{},"rot3_fixed_btop6_rot3_best_rank":{},"rot3_fixed_btop6_best_is_rot3":{},"rot3_fixed_btop6_best_macro":"{}","rot3_fixed_btop6_macros":"{}","rot3_fixed_c_candidate_count":{},"rot3_fixed_c_best_is_rot3":{},"rot3_fixed_c_best_macro":"{}","rot3_fixed_c_best_b_rank":{},"rot3_fixed_c_score_before_true_dp":{},"rot3_fixed_true_dp_score":{},"rot3_fixed_true_dp_gain":{},"rot3_fixed_true_dp_selected":{},"rot3_fixed_mismatch":{},"rot3_fixed_fallback":{},"rot3_fixed_parent_failure":{},"rot3_fixed_unreachable":{},"rot3_fixed_completed_failure":{},"rot3_fixed_safe_failure":{},"rot3_fixed_total_us":{},"rot3_fixed_b_eval_us":{},"rot3_fixed_c_build_us":{},"rot3_fixed_c_search_us":{},"rot3_fixed_true_dp_us":{},"rot3_fixed_dijkstra_run_add":{},"rot3_fixed_cache_hit_add":{},"rot3_fixed_cache_miss_add":{},"rot3_fixed_transition_build_add":{},"rot3_fixed_transition_reuse_add":{},"rot3_compress45_enabled":{},"rot3_compress45_population_count":{},"rot3_compress45_rot3_count":{},"rot3_compress45_existing_overlap_count":{},"rot3_compress45_frequency_count":{},"rot3_compress45_gain_count":{},"rot3_compress45_balanced_count":{},"rot3_compress45_small_rot3_count":{},"rot3_compress45_medium_rot3_count":{},"rot3_compress45_large_rot3_count":{},"rot3_compress45_small_existing_count":{},"rot3_compress45_medium_existing_count":{},"rot3_compress45_large_existing_count":{},"rot3_compress45_baseline_score":{},"rot3_compress45_expanded75_score":{},"rot3_compress45_frequency_score":{},"rot3_compress45_gain_score":{},"rot3_compress45_balanced_score":{},"rot3_compress45_union_score":{},"rot3_compress45_expanded75_gain":{},"rot3_compress45_frequency_gain":{},"rot3_compress45_gain_gain":{},"rot3_compress45_balanced_gain":{},"rot3_compress45_union_gain":{},"rot3_compress45_best_series":"{}","rot3_compress45_frequency_selected":{},"rot3_compress45_gain_selected":{},"rot3_compress45_balanced_selected":{},"rot3_compress45_frequency_btop6_rot3_count":{},"rot3_compress45_frequency_btop6_best_is_rot3":{},"rot3_compress45_frequency_c_best_is_rot3":{},"rot3_compress45_frequency_c_best_macro":"{}","rot3_compress45_frequency_c_best_b_rank":{},"rot3_compress45_frequency_true_dp_gain":{},"rot3_compress45_frequency_true_dp_selected":{},"rot3_compress45_gain_btop6_rot3_count":{},"rot3_compress45_gain_btop6_best_is_rot3":{},"rot3_compress45_gain_c_best_is_rot3":{},"rot3_compress45_gain_c_best_macro":"{}","rot3_compress45_gain_c_best_b_rank":{},"rot3_compress45_gain_true_dp_gain":{},"rot3_compress45_gain_true_dp_selected":{},"rot3_compress45_balanced_btop6_rot3_count":{},"rot3_compress45_balanced_btop6_best_is_rot3":{},"rot3_compress45_balanced_c_best_is_rot3":{},"rot3_compress45_balanced_c_best_macro":"{}","rot3_compress45_balanced_c_best_b_rank":{},"rot3_compress45_balanced_true_dp_gain":{},"rot3_compress45_balanced_true_dp_selected":{},"rot3_compress45_mismatch":{},"rot3_compress45_fallback":{},"rot3_compress45_parent_failure":{},"rot3_compress45_unreachable":{},"rot3_compress45_completed_failure":{},"rot3_compress45_safe_failure":{},"rot3_compress45_total_us":{},"rot3_compress45_expanded75_us":{},"rot3_compress45_frequency_us":{},"rot3_compress45_gain_us":{},"rot3_compress45_balanced_us":{},"rot3_compress45_dijkstra_run_add":{},"rot3_compress45_cache_hit_add":{},"rot3_compress45_cache_miss_add":{},"rot3_compress45_transition_build_add":{},"rot3_compress45_transition_reuse_add":{},"rot3_speed_enabled":{},"rot3_speed_variant_count":{},"rot3_speed_baseline_score":{},"rot3_speed_baseline_time_us":{},"rot3_speed_iter20000_score":{},"rot3_speed_iter20000_gain_vs_current":{},"rot3_speed_iter20000_diff_vs_current":{},"rot3_speed_iter20000_selected":{},"rot3_speed_iter20000_time_us":{},"rot3_speed_iter20000_c_search_us":{},"rot3_speed_iter20000_mismatch":{},"rot3_speed_iter20000_fallback":{},"rot3_speed_iter20000_parent_failure":{},"rot3_speed_iter20000_unreachable":{},"rot3_speed_iter20000_completed_failure":{},"rot3_speed_iter20000_safe_failure":{},"rot3_speed_cond_iter_score":{},"rot3_speed_cond_iter_diff_vs_current":{},"rot3_speed_cond_iter_selected":{},"rot3_speed_cond_iter_time_us":{},"rot3_speed_cond_iter_c_search_us":{},"rot3_speed_cond_iter_mismatch":{},"rot3_speed_cond_iter_fallback":{},"rot3_speed_cond_iter_parent_failure":{},"rot3_speed_cond_iter_unreachable":{},"rot3_speed_cond_iter_completed_failure":{},"rot3_speed_cond_iter_safe_failure":{},"rot3_speed_iter15000_score":{},"rot3_speed_iter15000_diff_vs_current":{},"rot3_speed_iter15000_time_us":{},"rot3_speed_iter15000_c_search_us":{},"rot3_speed_top5_score":{},"rot3_speed_top5_diff_vs_current":{},"rot3_speed_top5_time_us":{},"rot3_speed_top5_c_search_us":{},"nwall_enabled":{},"nwall_group":"{}","nwall_n_band":"{}","nwall_wall_band":"{}","nwall_wall_density":{},"nwall_wall_threshold":{},"nwall_candidate_count":{},"nwall_rot3_count":{},"nwall_existing_count":{},"nwall_current_overlap_count":{},"nwall_new_from_1000_count":{},"nwall_baseline_score":{},"nwall_score":{},"nwall_union_score":{},"nwall_gain":{},"nwall_diff_vs_baseline":{},"nwall_selected":{},"nwall_btop5_rot3_count":{},"nwall_btop5_best_is_rot3":{},"nwall_btop5_best_macro":"{}","nwall_c_best_is_rot3":{},"nwall_c_best_macro":"{}","nwall_c_best_b_rank":{},"nwall_true_dp_gain":{},"nwall_true_dp_selected":{},"nwall_mismatch":{},"nwall_fallback":{},"nwall_parent_failure":{},"nwall_unreachable":{},"nwall_completed_failure":{},"nwall_safe_failure":{},"nwall_total_us":{},"nwall_b_eval_us":{},"nwall_c_build_us":{},"nwall_c_search_us":{},"nwall_true_dp_us":{},"nwall_dijkstra_run_add":{},"nwall_cache_hit_add":{},"nwall_cache_miss_add":{},"nwall_transition_build_add":{},"nwall_transition_reuse_add":{},"split_enabled":{},"split_n_band":"{}","split_wall_band":"{}","split_corner_band":"{}","split_complexity_band":"{}","split_wall_density":{},"split_wall_threshold":{},"split_corner_count":{},"split_corner_threshold":{},"split_complexity_score":{},"split_complexity_threshold":{},"split_baseline_score":{},"split_nwall_hybrid_score":{},"split_ncorner_score":{},"split_ncomplexity_score":{},"split_union_score":{},"split_nwall_hybrid_gain":{},"split_ncorner_gain":{},"split_ncomplexity_gain":{},"split_union_gain":{},"split_best_series":"{}","split_nwall_hybrid_selected":{},"split_ncorner_selected":{},"split_ncomplexity_selected":{},"split_nwall_hybrid_candidate_count":{},"split_nwall_hybrid_rot3_count":{},"split_nwall_hybrid_current_overlap_count":{},"split_nwall_hybrid_new_from_1000_count":{},"split_ncorner_candidate_count":{},"split_ncorner_rot3_count":{},"split_ncorner_current_overlap_count":{},"split_ncorner_new_from_1000_count":{},"split_ncomplexity_candidate_count":{},"split_ncomplexity_rot3_count":{},"split_ncomplexity_current_overlap_count":{},"split_ncomplexity_new_from_1000_count":{},"split_nwall_hybrid_btop5_rot3_count":{},"split_nwall_hybrid_c_best_is_rot3":{},"split_nwall_hybrid_c_best_macro":"{}","split_nwall_hybrid_c_best_b_rank":{},"split_nwall_hybrid_true_dp_gain":{},"split_nwall_hybrid_true_dp_selected":{},"split_ncorner_btop5_rot3_count":{},"split_ncorner_c_best_is_rot3":{},"split_ncorner_c_best_macro":"{}","split_ncorner_c_best_b_rank":{},"split_ncorner_true_dp_gain":{},"split_ncorner_true_dp_selected":{},"split_ncomplexity_btop5_rot3_count":{},"split_ncomplexity_c_best_is_rot3":{},"split_ncomplexity_c_best_macro":"{}","split_ncomplexity_c_best_b_rank":{},"split_ncomplexity_true_dp_gain":{},"split_ncomplexity_true_dp_selected":{},"split_mismatch":{},"split_fallback":{},"split_parent_failure":{},"split_unreachable":{},"split_completed_failure":{},"split_safe_failure":{},"split_total_us":{},"split_nwall_hybrid_us":{},"split_ncorner_us":{},"split_ncomplexity_us":{},"split_dijkstra_run_add":{},"split_cache_hit_add":{},"split_cache_miss_add":{},"split_transition_build_add":{},"split_transition_reuse_add":{},"fixed_macro_cache_macro_count":{},"fixed_macro_cache_start_state_count":{},"fixed_macro_cache_dijkstra_run_count":{},"fixed_macro_cache_hit_count":{},"fixed_macro_cache_miss_count":{},"fixed_macro_cache_path_query_count":{},"fixed_macro_cache_reconstructed_path_count":{},"fixed_macro_cache_fallback_count":{},"fixed_macro_transition_matrix_build_count":{},"fixed_macro_transition_matrix_reuse_count":{},"fixed_macro_transition_matrix_entry_count":{},"fixed_macro_transition_matrix_lookup_count":{},"time_total_us":{},"time_precompute_us":{},"time_a_total_us":{},"time_b_total_us":{},"time_b_fixed_macro_45_us":{},"time_b_fixed_order_search_us":{},"time_c_total_us":{},"time_c_macro_greedy_build_us":{},"time_c_transition_matrix_us":{},"time_c_macro_greedy_search_us":{},"time_fixed_macro_dijkstra_us":{},"time_fixed_macro_path_reconstruct_us":{},"time_transition_matrix_build_us":{},"time_final_select_us":{}}}"#,
             SOLVER_VERSION,
             SOLVER_SEED,
             MACRO_CANDIDATE_SET_VERSION,
@@ -9956,6 +10160,41 @@ impl Solver {
             );
         }
 
+
+
+        if result_json.ends_with('}') {
+            result_json.pop();
+            let large = &self.large_add_stats;
+            let _ = std::fmt::Write::write_fmt(
+                &mut result_json,
+                format_args!(
+                    r#","large_add_enabled":{},"large_add_target_ncorner":{},"large_add_target_nwall":{},"large_add_selected":{},"large_add_best_series":"{}","large_add_baseline_score":{},"large_add_ncorner_score":{},"large_add_nwall_score":{},"large_add_final_score":{},"large_add_gain":{},"large_add_total_us":{},"large_add_ncorner_us":{},"large_add_nwall_us":{},"large_add_start_skipped":{},"large_add_soft_cut_count":{},"large_add_hard_cut_count":{},"large_add_fallback_by_time":{},"large_add_mismatch":{},"large_add_fallback":{},"large_add_parent_failure":{},"large_add_unreachable":{},"large_add_completed_failure":{},"large_add_safe_failure":{}}}"#,
+                    large.enabled,
+                    large.target_ncorner,
+                    large.target_nwall,
+                    large.selected,
+                    large.best_series.as_str(),
+                    large.baseline_score,
+                    large.ncorner_score,
+                    large.nwall_score,
+                    large.final_score,
+                    large.gain,
+                    large.total_us,
+                    large.ncorner_us,
+                    large.nwall_us,
+                    large.start_skipped,
+                    large.soft_cut_count,
+                    large.hard_cut_count,
+                    large.fallback_by_time,
+                    large.mismatch,
+                    large.fallback,
+                    large.parent_failure,
+                    large.unreachable,
+                    large.completed_failure,
+                    large.safe_failure,
+                ),
+            );
+        }
 
         eprintln!("{}", result_json);
     }
