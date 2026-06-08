@@ -413,6 +413,22 @@ const ROT3_SPEED_COND_ITER: usize = 20000;
 const ROT3_SPEED_TOP5: usize = 5;
 const ROT3_SPEED_DEFAULT_TOPK: usize = MACRO_UNION_TOP_K;
 
+const RESOURCE_POLICY_ANALYSIS_ENV: &str = "AHC066_RESOURCE_POLICY_ANALYSIS";
+const RESOURCE_POLICY_ANALYSIS_VERSION: &str = "resource_small_iter50k_top6_v1";
+const RESOURCE_POLICY_SMALL_ITER_50K: usize = 50000;
+const RESOURCE_POLICY_SMALL_ITER_80K: usize = 80000;
+const RESOURCE_POLICY_SMALL_TOP6: usize = 6;
+const RESOURCE_POLICY_SOFT_LIMIT_US: u64 = 1_650_000;
+
+fn resource_policy_analysis_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        std::env::var(RESOURCE_POLICY_ANALYSIS_ENV)
+            .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+            .unwrap_or(false)
+    })
+}
+
 
 const ROT3_COMPRESS45_SMALL_FREQUENCY: &[&str] = &[
     "FFFFRFF", "FFFRFFFFFFFLFL", "FFFRFFFFFFFFLFL", "FFFFFFLFFFFRFR", "FFFFFLFFFFFRFR",
@@ -2896,6 +2912,29 @@ struct Rot3SpeedAnalysisStats {
     top5: Rot3SpeedVariantStats,
 }
 
+#[derive(Clone, Debug, Default)]
+struct ResourcePolicyAnalysisStats {
+    enabled: bool,
+    n_band: String,
+    is_small: bool,
+    baseline_topk: usize,
+    baseline_iter: usize,
+    soft_limit_us: u64,
+    baseline_score: usize,
+    baseline_time_us: u64,
+    baseline_c_search_us: u64,
+    small_iter50k: Rot3SpeedVariantStats,
+    small_top6: Rot3SpeedVariantStats,
+    small_iter50k_top6: Rot3SpeedVariantStats,
+    small_iter80k: Rot3SpeedVariantStats,
+    union_score: usize,
+    union_gain: isize,
+    best_series: String,
+    total_us: u64,
+    soft_cut_count: usize,
+    soft_cut_series: String,
+}
+
 
 
 #[derive(Clone, Debug, Default)]
@@ -3345,6 +3384,7 @@ struct Solver {
     rot3_fixed_c_analysis_stats: Rot3FixedCAnalysisStats,
     rot3_compress45_analysis_stats: Rot3Compress45AnalysisStats,
     rot3_speed_analysis_stats: Rot3SpeedAnalysisStats,
+    resource_policy_analysis_stats: ResourcePolicyAnalysisStats,
     nwall_candidate_analysis_stats: NWallCandidateAnalysisStats,
     split_candidate_analysis_stats: SplitCandidateAnalysisStats,
     cand10000_candidate_analysis_stats: Cand10000CandidateAnalysisStats,
@@ -3422,6 +3462,7 @@ impl Solver {
             rot3_fixed_c_analysis_stats: Rot3FixedCAnalysisStats::default(),
             rot3_compress45_analysis_stats: Rot3Compress45AnalysisStats::default(),
             rot3_speed_analysis_stats: Rot3SpeedAnalysisStats::default(),
+            resource_policy_analysis_stats: ResourcePolicyAnalysisStats::default(),
             nwall_candidate_analysis_stats: NWallCandidateAnalysisStats::default(),
             split_candidate_analysis_stats: SplitCandidateAnalysisStats::default(),
             cand10000_candidate_analysis_stats: Cand10000CandidateAnalysisStats::default(),
@@ -3723,6 +3764,12 @@ impl Solver {
         self.analyze_nwall_candidate_analysis(&order, &graph, rot3_fixed_baseline_score);
         self.analyze_split_candidate_analysis(&order, &graph, rot3_fixed_baseline_score);
         self.analyze_cand10000_candidate_analysis(&order, &graph, rot3_fixed_baseline_score);
+        self.analyze_resource_policy_variants(
+            &order,
+            &graph,
+            rot3_fixed_baseline_score,
+            solve_start.elapsed().as_micros() as u64,
+        );
 
         if ENABLE_STAGE_TIMING_LOG {
             self.stage_timing_stats.borrow_mut().total_us = solve_start.elapsed().as_micros() as u64;
@@ -6200,6 +6247,135 @@ impl Solver {
         );
     }
 
+
+    fn resource_variant_passthrough(&self, baseline_score: usize) -> Rot3SpeedVariantStats {
+        Rot3SpeedVariantStats {
+            score: baseline_score,
+            diff_vs_current: 0,
+            gain_vs_current: 0,
+            selected: false,
+            ..Rot3SpeedVariantStats::default()
+        }
+    }
+
+    fn analyze_resource_policy_variants(
+        &mut self,
+        order: &[usize],
+        graph: &[Vec<usize>],
+        baseline_score: usize,
+        baseline_time_us: u64,
+    ) {
+        let is_small = self.input.n <= 12;
+        let n_band = NBand::from_n(self.input.n).name().to_string();
+        let baseline_c_search_us = self.stage_timing_stats.borrow().c_macro_greedy_search_us;
+        let enabled = resource_policy_analysis_enabled();
+        self.resource_policy_analysis_stats = ResourcePolicyAnalysisStats {
+            enabled,
+            n_band,
+            is_small,
+            baseline_topk: MACRO_UNION_TOP_K,
+            baseline_iter: MACRO_GREEDY_SEARCH_ITER,
+            soft_limit_us: RESOURCE_POLICY_SOFT_LIMIT_US,
+            baseline_score,
+            baseline_time_us,
+            baseline_c_search_us,
+            union_score: baseline_score,
+            union_gain: 0,
+            best_series: "baseline".to_string(),
+            ..ResourcePolicyAnalysisStats::default()
+        };
+        if !enabled {
+            return;
+        }
+
+        let total_start = Instant::now();
+        let entries = self.normal_fixed_macro_candidates();
+
+        let small_iter50k = if is_small {
+            self.run_rot3_speed_variant(entries, order, graph, baseline_score, RESOURCE_POLICY_SMALL_ITER_50K, MACRO_UNION_TOP_K, "resource_small_iter50k")
+        } else {
+            self.resource_variant_passthrough(baseline_score)
+        };
+
+        let small_top6 = if is_small {
+            self.run_rot3_speed_variant(entries, order, graph, baseline_score, MACRO_GREEDY_SEARCH_ITER, RESOURCE_POLICY_SMALL_TOP6, "resource_small_top6")
+        } else {
+            self.resource_variant_passthrough(baseline_score)
+        };
+
+        let small_iter50k_top6 = if is_small {
+            self.run_rot3_speed_variant(entries, order, graph, baseline_score, RESOURCE_POLICY_SMALL_ITER_50K, RESOURCE_POLICY_SMALL_TOP6, "resource_small_iter50k_top6")
+        } else {
+            self.resource_variant_passthrough(baseline_score)
+        };
+
+        let small_iter80k = if is_small {
+            self.run_rot3_speed_variant(entries, order, graph, baseline_score, RESOURCE_POLICY_SMALL_ITER_80K, MACRO_UNION_TOP_K, "resource_small_iter80k")
+        } else {
+            self.resource_variant_passthrough(baseline_score)
+        };
+
+        let mut union_score = baseline_score;
+        let mut best_series = "baseline".to_string();
+        for (name, score) in [
+            ("small_iter50k", small_iter50k.score),
+            ("small_top6", small_top6.score),
+            ("small_iter50k_top6", small_iter50k_top6.score),
+            ("small_iter80k", small_iter80k.score),
+        ] {
+            if score < union_score {
+                union_score = score;
+                best_series = name.to_string();
+            }
+        }
+
+        let soft_cut_count = usize::from(small_iter50k.c_search_us >= RESOURCE_POLICY_SOFT_LIMIT_US)
+            + usize::from(small_top6.c_search_us >= RESOURCE_POLICY_SOFT_LIMIT_US)
+            + usize::from(small_iter50k_top6.c_search_us >= RESOURCE_POLICY_SOFT_LIMIT_US)
+            + usize::from(small_iter80k.c_search_us >= RESOURCE_POLICY_SOFT_LIMIT_US);
+        let mut soft_cut_names = Vec::new();
+        if small_iter50k.c_search_us >= RESOURCE_POLICY_SOFT_LIMIT_US { soft_cut_names.push("small_iter50k"); }
+        if small_top6.c_search_us >= RESOURCE_POLICY_SOFT_LIMIT_US { soft_cut_names.push("small_top6"); }
+        if small_iter50k_top6.c_search_us >= RESOURCE_POLICY_SOFT_LIMIT_US { soft_cut_names.push("small_iter50k_top6"); }
+        if small_iter80k.c_search_us >= RESOURCE_POLICY_SOFT_LIMIT_US { soft_cut_names.push("small_iter80k"); }
+
+        self.resource_policy_analysis_stats = ResourcePolicyAnalysisStats {
+            enabled,
+            n_band: NBand::from_n(self.input.n).name().to_string(),
+            is_small,
+            baseline_topk: MACRO_UNION_TOP_K,
+            baseline_iter: MACRO_GREEDY_SEARCH_ITER,
+            soft_limit_us: RESOURCE_POLICY_SOFT_LIMIT_US,
+            baseline_score,
+            baseline_time_us,
+            baseline_c_search_us,
+            small_iter50k,
+            small_top6,
+            small_iter50k_top6,
+            small_iter80k,
+            union_score,
+            union_gain: baseline_score as isize - union_score as isize,
+            best_series,
+            total_us: total_start.elapsed().as_micros() as u64,
+            soft_cut_count,
+            soft_cut_series: soft_cut_names.join("|"),
+        };
+
+        eprintln!(
+            r#"RESOURCE_POLICY_ANALYSIS {{"version":"{}","baseline_score":{},"is_small":{},"small_iter50k_score":{},"small_top6_score":{},"small_iter50k_top6_score":{},"small_iter80k_score":{},"union_score":{},"best_series":"{}","total_us":{}}}"#,
+            RESOURCE_POLICY_ANALYSIS_VERSION,
+            self.resource_policy_analysis_stats.baseline_score,
+            self.resource_policy_analysis_stats.is_small,
+            self.resource_policy_analysis_stats.small_iter50k.score,
+            self.resource_policy_analysis_stats.small_top6.score,
+            self.resource_policy_analysis_stats.small_iter50k_top6.score,
+            self.resource_policy_analysis_stats.small_iter80k.score,
+            self.resource_policy_analysis_stats.union_score,
+            self.resource_policy_analysis_stats.best_series.as_str(),
+            self.resource_policy_analysis_stats.total_us,
+        );
+    }
+
     fn analyze_nwall_candidate_analysis(
         &mut self,
         order: &[usize],
@@ -7774,8 +7950,18 @@ impl Solver {
         let mut swap_max_gain = 0usize;
         let mut insert_max_gain = 0usize;
         let mut improved_macro_count = 0usize;
+        let resource_soft_limit_enabled = resource_policy_analysis_enabled()
+            && version.starts_with("resource_");
+        let resource_search_start = Instant::now();
+        let mut resource_soft_cut = false;
 
         for seed in seeds {
+            if resource_soft_limit_enabled
+                && resource_search_start.elapsed().as_micros() as u64 > RESOURCE_POLICY_SOFT_LIMIT_US
+            {
+                resource_soft_cut = true;
+                break;
+            }
             let mut search_rng =
                 StdRng::seed_from_u64(Self::dynamic_macro_seed(seed.name));
             let transition_matrix =
@@ -7792,7 +7978,14 @@ impl Solver {
                 self.build_fixed_macro_order_prefix(&current_order, &transition_matrix);
 
             if current_order.len() >= 2 {
-                for _ in 0..iter_limit {
+                for iter_index in 0..iter_limit {
+                    if resource_soft_limit_enabled
+                        && iter_index % 512 == 0
+                        && resource_search_start.elapsed().as_micros() as u64 > RESOURCE_POLICY_SOFT_LIMIT_US
+                    {
+                        resource_soft_cut = true;
+                        break;
+                    }
                     let (next_order, neighbor_kind, delta_start, segment_len) =
                         Self::make_fixed_order_neighbor(&mut search_rng, &current_order);
                     match neighbor_kind {
@@ -7942,6 +8135,11 @@ impl Solver {
                 best_order = Some(current_order);
             }
 
+        }
+
+        if resource_soft_cut {
+            // Soft cut is intentionally local to resource-policy analysis.
+            // It keeps the best partial result and lets validation/final comparison run normally.
         }
 
         if let Some(eval) = best_eval {
@@ -10531,6 +10729,54 @@ impl Solver {
                     candidate_policy_group,
                     _candidate_policy_entries.len(),
                     MACRO_UNION_TOP_K,
+                ),
+            );
+        }
+
+        if result_json.ends_with('}') {
+            result_json.pop();
+            let resource = &self.resource_policy_analysis_stats;
+            let _ = std::fmt::Write::write_fmt(
+                &mut result_json,
+                format_args!(
+                    r#","resource_analysis_enabled":{},"resource_n_band":"{}","resource_is_small":{},"resource_baseline_topk":{},"resource_baseline_iter":{},"resource_soft_limit_us":{},"resource_baseline_score":{},"resource_baseline_time_us":{},"resource_small_iter50k_score":{},"resource_small_top6_score":{},"resource_small_iter50k_top6_score":{},"resource_union_score":{},"resource_best_series":"{}","resource_small_iter50k_gain":{},"resource_small_top6_gain":{},"resource_small_iter50k_top6_gain":{},"resource_union_gain":{},"resource_total_us":{},"resource_small_iter50k_us":{},"resource_small_top6_us":{},"resource_small_iter50k_top6_us":{},"resource_soft_cut_count":{},"resource_soft_cut_series":"{}","resource_c_search_us_baseline":{},"resource_c_search_us_iter50k":{},"resource_c_search_us_top6":{},"resource_c_search_us_iter50k_top6":{},"resource_mismatch":{},"resource_fallback":{},"resource_parent_failure":{},"resource_unreachable":{},"resource_completed_failure":{},"resource_safe_failure":{},"resource_small_iter80k_score":{},"resource_small_iter80k_diff_vs_current":{},"resource_small_iter80k_us":{},"resource_c_search_us_iter80k":{}}}"#,
+                    resource.enabled,
+                    resource.n_band.as_str(),
+                    resource.is_small,
+                    resource.baseline_topk,
+                    resource.baseline_iter,
+                    resource.soft_limit_us,
+                    resource.baseline_score,
+                    resource.baseline_time_us,
+                    resource.small_iter50k.score,
+                    resource.small_top6.score,
+                    resource.small_iter50k_top6.score,
+                    resource.union_score,
+                    resource.best_series.as_str(),
+                    resource.small_iter50k.gain_vs_current,
+                    resource.small_top6.gain_vs_current,
+                    resource.small_iter50k_top6.gain_vs_current,
+                    resource.union_gain,
+                    resource.total_us,
+                    resource.small_iter50k.total_us,
+                    resource.small_top6.total_us,
+                    resource.small_iter50k_top6.total_us,
+                    resource.soft_cut_count,
+                    resource.soft_cut_series.as_str(),
+                    resource.baseline_c_search_us,
+                    resource.small_iter50k.c_search_us,
+                    resource.small_top6.c_search_us,
+                    resource.small_iter50k_top6.c_search_us,
+                    resource.small_iter50k.mismatch + resource.small_top6.mismatch + resource.small_iter50k_top6.mismatch,
+                    resource.small_iter50k.fallback + resource.small_top6.fallback + resource.small_iter50k_top6.fallback,
+                    resource.small_iter50k.parent_failure + resource.small_top6.parent_failure + resource.small_iter50k_top6.parent_failure,
+                    resource.small_iter50k.unreachable + resource.small_top6.unreachable + resource.small_iter50k_top6.unreachable,
+                    resource.small_iter50k.completed_failure + resource.small_top6.completed_failure + resource.small_iter50k_top6.completed_failure,
+                    resource.small_iter50k.safe_failure + resource.small_top6.safe_failure + resource.small_iter50k_top6.safe_failure,
+                    resource.small_iter80k.score,
+                    resource.small_iter80k.diff_vs_current,
+                    resource.small_iter80k.total_us,
+                    resource.small_iter80k.c_search_us,
                 ),
             );
         }
