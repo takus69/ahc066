@@ -429,6 +429,19 @@ fn resource_policy_analysis_enabled() -> bool {
     })
 }
 
+const SAFE_ADD_CANDIDATE_ANALYSIS_ENV: &str = "AHC066_SAFE_ADD_CANDIDATE_ANALYSIS";
+const SAFE_ADD_CANDIDATE_ANALYSIS_VERSION: &str = "safe_add_ncorner_sm_nwall_medium_low_v1";
+const SAFE_ADD_SOFT_LIMIT_US: u64 = 1_650_000;
+
+fn safe_add_candidate_analysis_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        std::env::var(SAFE_ADD_CANDIDATE_ANALYSIS_ENV)
+            .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+            .unwrap_or(false)
+    })
+}
+
 
 const ROT3_COMPRESS45_SMALL_FREQUENCY: &[&str] = &[
     "FFFFRFF", "FFFRFFFFFFFLFL", "FFFRFFFFFFFFLFL", "FFFFFFLFFFFRFR", "FFFFFLFFFFFRFR",
@@ -2935,6 +2948,40 @@ struct ResourcePolicyAnalysisStats {
     soft_cut_series: String,
 }
 
+#[derive(Clone, Debug, Default)]
+struct SafeAddCandidateAnalysisStats {
+    enabled: bool,
+    n_band: String,
+    wall_band: String,
+    corner_count: usize,
+    corner_band: String,
+    target_ncorner_sm: bool,
+    target_nwall_medium_low: bool,
+    baseline_score: usize,
+    ncorner_sm_score: usize,
+    nwall_medium_low_score: usize,
+    union_score: usize,
+    best_series: String,
+    ncorner_sm_gain: isize,
+    nwall_medium_low_gain: isize,
+    union_gain: isize,
+    ncorner_sm_selected: bool,
+    nwall_medium_low_selected: bool,
+    ncorner_sm: Rot3SpeedVariantStats,
+    nwall_medium_low: Rot3SpeedVariantStats,
+    total_us: u64,
+    ncorner_sm_us: u64,
+    nwall_medium_low_us: u64,
+    soft_cut_count: usize,
+    soft_cut_series: String,
+    mismatch: usize,
+    fallback: usize,
+    parent_failure: usize,
+    unreachable: usize,
+    completed_failure: usize,
+    safe_failure: usize,
+}
+
 
 
 #[derive(Clone, Debug, Default)]
@@ -3385,6 +3432,7 @@ struct Solver {
     rot3_compress45_analysis_stats: Rot3Compress45AnalysisStats,
     rot3_speed_analysis_stats: Rot3SpeedAnalysisStats,
     resource_policy_analysis_stats: ResourcePolicyAnalysisStats,
+    safe_add_candidate_analysis_stats: SafeAddCandidateAnalysisStats,
     nwall_candidate_analysis_stats: NWallCandidateAnalysisStats,
     split_candidate_analysis_stats: SplitCandidateAnalysisStats,
     cand10000_candidate_analysis_stats: Cand10000CandidateAnalysisStats,
@@ -3463,6 +3511,7 @@ impl Solver {
             rot3_compress45_analysis_stats: Rot3Compress45AnalysisStats::default(),
             rot3_speed_analysis_stats: Rot3SpeedAnalysisStats::default(),
             resource_policy_analysis_stats: ResourcePolicyAnalysisStats::default(),
+            safe_add_candidate_analysis_stats: SafeAddCandidateAnalysisStats::default(),
             nwall_candidate_analysis_stats: NWallCandidateAnalysisStats::default(),
             split_candidate_analysis_stats: SplitCandidateAnalysisStats::default(),
             cand10000_candidate_analysis_stats: Cand10000CandidateAnalysisStats::default(),
@@ -3770,6 +3819,7 @@ impl Solver {
             rot3_fixed_baseline_score,
             solve_start.elapsed().as_micros() as u64,
         );
+        self.analyze_safe_add_candidate_variants(&order, &graph, rot3_fixed_baseline_score);
 
         if ENABLE_STAGE_TIMING_LOG {
             self.stage_timing_stats.borrow_mut().total_us = solve_start.elapsed().as_micros() as u64;
@@ -6256,6 +6306,148 @@ impl Solver {
             selected: false,
             ..Rot3SpeedVariantStats::default()
         }
+    }
+
+    fn corner_band_name_for_resource(&self, band: NBand, corner_count: usize) -> (&'static str, usize) {
+        match band {
+            NBand::Small => {
+                if corner_count <= 8 { ("low", 8) }
+                else if corner_count <= 12 { ("mid", 12) }
+                else { ("high", 12) }
+            }
+            NBand::Medium => {
+                if corner_count <= 12 { ("low", 12) }
+                else if corner_count <= 17 { ("mid", 17) }
+                else { ("high", 17) }
+            }
+            NBand::Large => {
+                if corner_count <= 14 { ("low", 14) }
+                else if corner_count <= 22 { ("mid", 22) }
+                else { ("high", 22) }
+            }
+        }
+    }
+
+    fn analyze_safe_add_candidate_variants(
+        &mut self,
+        order: &[usize],
+        graph: &[Vec<usize>],
+        baseline_score: usize,
+    ) {
+        let enabled = safe_add_candidate_analysis_enabled();
+        let features = self.compute_board_features();
+        let band = NBand::from_n(self.input.n);
+        let n_band = band.name().to_string();
+        let wall_threshold = nwall_threshold_for_band(band);
+        let wall_band = if features.wall_density <= wall_threshold { "low" } else { "high" }.to_string();
+        let (corner_band_name, _corner_threshold) = self.corner_band_name_for_resource(band, features.corner_count);
+        let corner_band = corner_band_name.to_string();
+        let target_ncorner_sm = matches!(band, NBand::Small | NBand::Medium) && corner_band_name != "high";
+        let target_nwall_medium_low = matches!(band, NBand::Medium) && features.wall_density <= wall_threshold;
+
+        self.safe_add_candidate_analysis_stats = SafeAddCandidateAnalysisStats {
+            enabled,
+            n_band: n_band.clone(),
+            wall_band: wall_band.clone(),
+            corner_count: features.corner_count,
+            corner_band: corner_band.clone(),
+            target_ncorner_sm,
+            target_nwall_medium_low,
+            baseline_score,
+            ncorner_sm_score: baseline_score,
+            nwall_medium_low_score: baseline_score,
+            union_score: baseline_score,
+            best_series: "baseline".to_string(),
+            ..SafeAddCandidateAnalysisStats::default()
+        };
+        if !enabled {
+            return;
+        }
+
+        let total_start = Instant::now();
+        let ncorner_sm = if target_ncorner_sm {
+            let (_group, entries) = cand10000_ncorner_safe_entries_for(self.input.n, features.corner_count);
+            self.run_rot3_speed_variant(entries, order, graph, baseline_score, MACRO_GREEDY_SEARCH_ITER, MACRO_UNION_TOP_K, "resource_safe_add_ncorner_sm")
+        } else {
+            self.resource_variant_passthrough(baseline_score)
+        };
+
+        let nwall_medium_low = if target_nwall_medium_low {
+            let (_group, entries) = cand10000_nwall_refined_entries_for(self.input.n, features.wall_density);
+            self.run_rot3_speed_variant(entries, order, graph, baseline_score, MACRO_GREEDY_SEARCH_ITER, MACRO_UNION_TOP_K, "resource_safe_add_nwall_medium_low")
+        } else {
+            self.resource_variant_passthrough(baseline_score)
+        };
+
+        let ncorner_sm_score = baseline_score.min(ncorner_sm.score);
+        let nwall_medium_low_score = baseline_score.min(nwall_medium_low.score);
+        let mut union_score = baseline_score;
+        let mut best_series = "baseline".to_string();
+        for (name, score) in [
+            ("ncorner_sm_add", ncorner_sm_score),
+            ("nwall_medium_low_add", nwall_medium_low_score),
+        ] {
+            if score < union_score {
+                union_score = score;
+                best_series = name.to_string();
+            }
+        }
+
+        let ncorner_sm_selected = target_ncorner_sm && ncorner_sm.score < baseline_score;
+        let nwall_medium_low_selected = target_nwall_medium_low && nwall_medium_low.score < baseline_score;
+        let soft_cut_count = usize::from(ncorner_sm.c_search_us >= SAFE_ADD_SOFT_LIMIT_US)
+            + usize::from(nwall_medium_low.c_search_us >= SAFE_ADD_SOFT_LIMIT_US);
+        let mut soft_cut_names = Vec::new();
+        if ncorner_sm.c_search_us >= SAFE_ADD_SOFT_LIMIT_US { soft_cut_names.push("ncorner_sm"); }
+        if nwall_medium_low.c_search_us >= SAFE_ADD_SOFT_LIMIT_US { soft_cut_names.push("nwall_medium_low"); }
+
+        self.safe_add_candidate_analysis_stats = SafeAddCandidateAnalysisStats {
+            enabled,
+            n_band,
+            wall_band,
+            corner_count: features.corner_count,
+            corner_band,
+            target_ncorner_sm,
+            target_nwall_medium_low,
+            baseline_score,
+            ncorner_sm_score,
+            nwall_medium_low_score,
+            union_score,
+            best_series,
+            ncorner_sm_gain: baseline_score as isize - ncorner_sm_score as isize,
+            nwall_medium_low_gain: baseline_score as isize - nwall_medium_low_score as isize,
+            union_gain: baseline_score as isize - union_score as isize,
+            ncorner_sm_selected,
+            nwall_medium_low_selected,
+            total_us: total_start.elapsed().as_micros() as u64,
+            ncorner_sm_us: ncorner_sm.total_us,
+            nwall_medium_low_us: nwall_medium_low.total_us,
+            soft_cut_count,
+            soft_cut_series: soft_cut_names.join("|"),
+            mismatch: ncorner_sm.mismatch + nwall_medium_low.mismatch,
+            fallback: ncorner_sm.fallback + nwall_medium_low.fallback,
+            parent_failure: ncorner_sm.parent_failure + nwall_medium_low.parent_failure,
+            unreachable: ncorner_sm.unreachable + nwall_medium_low.unreachable,
+            completed_failure: ncorner_sm.completed_failure + nwall_medium_low.completed_failure,
+            safe_failure: ncorner_sm.safe_failure + nwall_medium_low.safe_failure,
+            ncorner_sm,
+            nwall_medium_low,
+        };
+
+        eprintln!(
+            r#"SAFE_ADD_CANDIDATE_ANALYSIS {{"version":"{}","n_band":"{}","wall_band":"{}","corner_count":{},"corner_band":"{}","baseline_score":{},"ncorner_sm_score":{},"nwall_medium_low_score":{},"union_score":{},"best_series":"{}","total_us":{}}}"#,
+            SAFE_ADD_CANDIDATE_ANALYSIS_VERSION,
+            self.safe_add_candidate_analysis_stats.n_band.as_str(),
+            self.safe_add_candidate_analysis_stats.wall_band.as_str(),
+            self.safe_add_candidate_analysis_stats.corner_count,
+            self.safe_add_candidate_analysis_stats.corner_band.as_str(),
+            self.safe_add_candidate_analysis_stats.baseline_score,
+            self.safe_add_candidate_analysis_stats.ncorner_sm_score,
+            self.safe_add_candidate_analysis_stats.nwall_medium_low_score,
+            self.safe_add_candidate_analysis_stats.union_score,
+            self.safe_add_candidate_analysis_stats.best_series.as_str(),
+            self.safe_add_candidate_analysis_stats.total_us,
+        );
     }
 
     fn analyze_resource_policy_variants(
@@ -10830,6 +11022,49 @@ impl Solver {
                 ),
             );
         }
+        if result_json.ends_with('}') {
+            result_json.pop();
+            let safe_add = &self.safe_add_candidate_analysis_stats;
+            let _ = std::fmt::Write::write_fmt(
+                &mut result_json,
+                format_args!(
+                    r#","safe_add_enabled":{},"safe_add_n_band":"{}","safe_add_wall_band":"{}","safe_add_corner_count":{},"safe_add_corner_band":"{}","safe_add_target_ncorner_sm":{},"safe_add_target_nwall_medium_low":{},"safe_add_baseline_score":{},"safe_add_ncorner_sm_score":{},"safe_add_nwall_medium_low_score":{},"safe_add_union_score":{},"safe_add_best_series":"{}","safe_add_ncorner_sm_gain":{},"safe_add_nwall_medium_low_gain":{},"safe_add_union_gain":{},"safe_add_ncorner_sm_selected":{},"safe_add_nwall_medium_low_selected":{},"safe_add_total_us":{},"safe_add_ncorner_sm_us":{},"safe_add_nwall_medium_low_us":{},"safe_add_soft_cut_count":{},"safe_add_soft_cut_series":"{}","safe_add_mismatch":{},"safe_add_fallback":{},"safe_add_parent_failure":{},"safe_add_unreachable":{},"safe_add_completed_failure":{},"safe_add_safe_failure":{},"safe_add_ncorner_sm_c_search_us":{},"safe_add_nwall_medium_low_c_search_us":{},"safe_add_ncorner_sm_dijkstra_run_add":{},"safe_add_nwall_medium_low_dijkstra_run_add":{}}}"#,
+                    safe_add.enabled,
+                    safe_add.n_band.as_str(),
+                    safe_add.wall_band.as_str(),
+                    safe_add.corner_count,
+                    safe_add.corner_band.as_str(),
+                    safe_add.target_ncorner_sm,
+                    safe_add.target_nwall_medium_low,
+                    safe_add.baseline_score,
+                    safe_add.ncorner_sm_score,
+                    safe_add.nwall_medium_low_score,
+                    safe_add.union_score,
+                    safe_add.best_series.as_str(),
+                    safe_add.ncorner_sm_gain,
+                    safe_add.nwall_medium_low_gain,
+                    safe_add.union_gain,
+                    safe_add.ncorner_sm_selected,
+                    safe_add.nwall_medium_low_selected,
+                    safe_add.total_us,
+                    safe_add.ncorner_sm_us,
+                    safe_add.nwall_medium_low_us,
+                    safe_add.soft_cut_count,
+                    safe_add.soft_cut_series.as_str(),
+                    safe_add.mismatch,
+                    safe_add.fallback,
+                    safe_add.parent_failure,
+                    safe_add.unreachable,
+                    safe_add.completed_failure,
+                    safe_add.safe_failure,
+                    safe_add.ncorner_sm.c_search_us,
+                    safe_add.nwall_medium_low.c_search_us,
+                    safe_add.ncorner_sm.dijkstra_run_add,
+                    safe_add.nwall_medium_low.dijkstra_run_add,
+                ),
+            );
+        }
+
         eprintln!("{}", result_json);
     }
 

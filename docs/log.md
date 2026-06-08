@@ -1,5 +1,72 @@
 # Log
 
+## 2026-06-XX TODO: safe add候補の1000seed評価
+
+### 変更内容
+
+* `AHC066_SAFE_ADD_CANDIDATE_ANALYSIS=1` で、baseline込み追加候補評価を実施。
+* `ncorner_sm_add`: Small/Medium corner low/midでncorner_safe候補を追加評価。
+* `nwall_medium_low_add`: Medium wall_lowでnwall_refined候補を追加評価。
+* 追加系列はbaselineより改善した場合のみ分析上採用。
+* 通常モードのstdout・候補集合は変更なし。
+
+### 1000seed結果
+
+| 系列 | score | baseline差 | 改善 / 同値 / 悪化 |
+|---|---:|---:|---:|
+| baseline | `203,617` | `0` | - |
+| ncorner_sm_add | `203,078` | `-539` | `159 / 841 / 0` |
+| nwall_medium_low_add | `203,313` | `-304` | `82 / 918 / 0` |
+| union | `202,993` | `-624` | `175 / 825 / 0` |
+
+### 150seed結果
+
+| 系列 | score | baseline差 | 改善 / 同値 / 悪化 |
+|---|---:|---:|---:|
+| baseline | `29,973` | `0` | - |
+| ncorner_sm_add | `29,904` | `-69` | `20 / 130 / 0` |
+| nwall_medium_low_add | `29,947` | `-26` | `9 / 141 / 0` |
+| union | `29,899` | `-74` | `22 / 128 / 0` |
+
+### group別
+
+* ncorner_sm_add:
+  * Small corner low/mid gain: `115`
+  * Medium corner low/mid gain: `424`
+* nwall_medium_low_add:
+  * Medium wall_low gain: `304`
+
+### safety
+
+* completed: `1000/1000`
+* `V == M`: `1000/1000`
+* `A <= T`: `1000/1000`
+* `expanded <= T`: `1000/1000`
+* min slack: `1`
+* 追加系列内のsafe failureは多いが、baseline込みのため最終出力は安全。
+
+### 時間
+
+| 項目 | 平均 | 最大 |
+|---|---:|---:|
+| simulator time | `2.091s` | `5.229s` |
+| internal total | `1,307,603us` | `4,192,507us` |
+| safe_add total | `300,517us` | `2,227,373us` |
+| ncorner_sm追加 | `233,110us` | `1,467,891us` |
+| nwall_medium_low追加 | `67,349us` | `978,962us` |
+
+### 考察
+
+* baseline込み追加候補方式は有効で、1000seedで悪化seed0を維持しながら改善した。
+* ncorner_sm_addはgainが大きいが時間が重い。
+* nwall_medium_low_addはgain/timeのバランスが良く、通常採用候補として最も現実的。
+* Resource policyのgain `27` と比べると、safe add候補の方が優先度が高い。
+
+### 判断
+
+* 次は `nwall_medium_low_add` を通常候補化して150seed確認する。
+* ncorner_medium_lowmidは時間打ち切り込みで次点候補。
+
 ## 2026-06-XX TODO: small_high onlyを150/1000seedで確認する
 
 ### 背景
