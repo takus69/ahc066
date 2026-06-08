@@ -2410,6 +2410,7 @@ struct Rot3SaArchiveEntry {
     best_gain_vs_balanced45_best: isize,
     best_rank_against_existing: isize,
     best_beats_existing_best: bool,
+    best_enters_top5: bool,
     best_enters_top6: bool,
 }
 
@@ -2486,13 +2487,38 @@ struct Rot3MacroSaAnalysisStats {
     best_gain_vs_balanced45_best: isize,
     best_rank_against_existing: isize,
     best_beats_existing_best: bool,
+    best_enters_top5: bool,
     best_enters_top6: bool,
+    top5_count: usize,
     top6_count: usize,
+    top10_count: usize,
     top_is_current_flags: String,
+    top10_macros: String,
+    top10_scores: String,
+    top10_ranks: String,
+    top10_gains_vs_balanced45_best: String,
+    top10_is_current_flags: String,
+    top10_rotation_patterns: String,
+    top10_total_lens: String,
+    top10_f_totals: String,
+    top10_prefix_fs: String,
+    top10_middle_f1s: String,
+    top10_middle_f2s: String,
+    top10_suffix_fs: String,
     feature_n_band: String,
+    feature_wall_count: usize,
     feature_wall_density: f64,
     feature_corner_density: f64,
     feature_corner_count: usize,
+    feature_dead_end_count: usize,
+    feature_dead_end_density: f64,
+    feature_straight_corridor_count: usize,
+    feature_corridor_ratio: f64,
+    feature_degree1_count: usize,
+    feature_degree2_count: usize,
+    feature_degree3_count: usize,
+    feature_degree4_count: usize,
+    feature_junction_count: usize,
     feature_complexity_score: f64,
     top1_macro: String,
     top2_macro: String,
@@ -2602,9 +2628,20 @@ struct Rot3SpeedAnalysisStats {
 
 #[derive(Clone, Debug, Default)]
 struct BoardFeaturesForNWall {
+    wall_count: usize,
     wall_density: f64,
     corner_count: usize,
     corner_density: f64,
+    dead_end_count: usize,
+    dead_end_density: f64,
+    straight_corridor_count: usize,
+    corridor_ratio: f64,
+    degree1_count: usize,
+    degree2_count: usize,
+    degree3_count: usize,
+    degree4_count: usize,
+    junction_count: usize,
+    open_cell_count: usize,
     complexity_score: f64,
 }
 
@@ -5602,11 +5639,24 @@ impl Solver {
         };
 
         let mut corner_count = 0usize;
+        let mut straight_corridor_count = 0usize;
+        let mut degree1_count = 0usize;
+        let mut degree2_count = 0usize;
+        let mut degree3_count = 0usize;
+        let mut degree4_count = 0usize;
+
         for pos in 0..n * n {
             let r = pos / n;
             let c = pos % n;
             let mut dirs = Vec::new();
-            for &(dr, dc, dir_id) in [(-1isize, 0isize, 0usize), (0, 1, 1), (1, 0, 2), (0, -1, 3)].iter() {
+            for &(dr, dc, dir_id) in [
+                (-1isize, 0isize, 0usize),
+                (0, 1, 1),
+                (1, 0, 2),
+                (0, -1, 3),
+            ]
+            .iter()
+            {
                 let nr = r as isize + dr;
                 let nc = c as isize + dc;
                 if nr < 0 || nr >= n as isize || nc < 0 || nc >= n as isize {
@@ -5617,12 +5667,21 @@ impl Solver {
                     dirs.push(dir_id);
                 }
             }
-            if dirs.len() == 2 {
-                let d0 = dirs[0];
-                let d1 = dirs[1];
-                if (d0 + 2) % 4 != d1 && (d1 + 2) % 4 != d0 {
-                    corner_count += 1;
+            match dirs.len() {
+                1 => degree1_count += 1,
+                2 => {
+                    degree2_count += 1;
+                    let d0 = dirs[0];
+                    let d1 = dirs[1];
+                    if (d0 + 2) % 4 == d1 || (d1 + 2) % 4 == d0 {
+                        straight_corridor_count += 1;
+                    } else {
+                        corner_count += 1;
+                    }
                 }
+                3 => degree3_count += 1,
+                4 => degree4_count += 1,
+                _ => {}
             }
         }
         let cell_count = n * n;
@@ -5631,10 +5690,31 @@ impl Solver {
         } else {
             corner_count as f64 / cell_count as f64
         };
+        let dead_end_density = if cell_count == 0 {
+            0.0
+        } else {
+            degree1_count as f64 / cell_count as f64
+        };
+        let corridor_ratio = if degree2_count == 0 {
+            0.0
+        } else {
+            straight_corridor_count as f64 / degree2_count as f64
+        };
         BoardFeaturesForNWall {
+            wall_count,
             wall_density,
             corner_count,
             corner_density,
+            dead_end_count: degree1_count,
+            dead_end_density,
+            straight_corridor_count,
+            corridor_ratio,
+            degree1_count,
+            degree2_count,
+            degree3_count,
+            degree4_count,
+            junction_count: degree3_count + degree4_count,
+            open_cell_count: degree4_count,
             complexity_score: wall_density + corner_density,
         }
     }
@@ -6528,7 +6608,8 @@ impl Solver {
                         - record.score as isize,
                     best_rank_against_existing: rank_against_existing,
                     best_beats_existing_best: record.score < balanced45_best_score,
-                    best_enters_top6: rank_against_existing as usize <= MACRO_UNION_TOP_K,
+                    best_enters_top5: rank_against_existing as usize <= 5,
+                    best_enters_top6: rank_against_existing as usize <= 6,
                     record: record.clone(),
                 });
                 archive.sort_by_key(|entry| {
@@ -6633,13 +6714,21 @@ impl Solver {
             ..Rot3MacroSaAnalysisStats::default()
         };
 
-        let mut top6_count = 0usize;
-        for entry in &archive {
-            if entry.best_enters_top6 {
-                top6_count += 1;
-            }
-        }
-        stats.top6_count = top6_count.min(MACRO_UNION_TOP_K);
+        let top5_count = archive
+            .iter()
+            .filter(|entry| entry.best_rank_against_existing > 0 && entry.best_rank_against_existing <= 5)
+            .count();
+        let top6_count = archive
+            .iter()
+            .filter(|entry| entry.best_rank_against_existing > 0 && entry.best_rank_against_existing <= 6)
+            .count();
+        let top10_count = archive
+            .iter()
+            .filter(|entry| entry.best_rank_against_existing > 0 && entry.best_rank_against_existing <= 10)
+            .count();
+        stats.top5_count = top5_count.min(5);
+        stats.top6_count = top6_count.min(6);
+        stats.top10_count = top10_count.min(10);
 
         for (rank, entry) in archive.iter().take(ROT3_MACRO_TOP_OUTPUT_COUNT).enumerate() {
             let name = entry.record.candidate.name.clone();
@@ -6654,6 +6743,74 @@ impl Solver {
             }
         }
 
+        let top10_entries: Vec<&Rot3SaArchiveEntry> = archive.iter().take(10).collect();
+        stats.top10_macros = top10_entries
+            .iter()
+            .map(|entry| entry.record.candidate.name.as_str())
+            .collect::<Vec<_>>()
+            .join("|");
+        stats.top10_scores = top10_entries
+            .iter()
+            .map(|entry| entry.record.score.to_string())
+            .collect::<Vec<_>>()
+            .join("|");
+        stats.top10_ranks = top10_entries
+            .iter()
+            .map(|entry| entry.best_rank_against_existing.to_string())
+            .collect::<Vec<_>>()
+            .join("|");
+        stats.top10_gains_vs_balanced45_best = top10_entries
+            .iter()
+            .map(|entry| entry.best_gain_vs_balanced45_best.to_string())
+            .collect::<Vec<_>>()
+            .join("|");
+        stats.top10_is_current_flags = top10_entries
+            .iter()
+            .map(|entry| {
+                if existing_names.contains(entry.record.candidate.name.as_str()) {
+                    "1"
+                } else {
+                    "0"
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("|");
+        stats.top10_rotation_patterns = top10_entries
+            .iter()
+            .map(|entry| entry.record.candidate.rotation_pattern.as_str())
+            .collect::<Vec<_>>()
+            .join("|");
+        stats.top10_total_lens = top10_entries
+            .iter()
+            .map(|entry| entry.record.candidate.total_len.to_string())
+            .collect::<Vec<_>>()
+            .join("|");
+        stats.top10_f_totals = top10_entries
+            .iter()
+            .map(|entry| entry.record.candidate.f_total.to_string())
+            .collect::<Vec<_>>()
+            .join("|");
+        stats.top10_prefix_fs = top10_entries
+            .iter()
+            .map(|entry| entry.record.candidate.prefix_f.to_string())
+            .collect::<Vec<_>>()
+            .join("|");
+        stats.top10_middle_f1s = top10_entries
+            .iter()
+            .map(|entry| entry.record.candidate.middle_f1.to_string())
+            .collect::<Vec<_>>()
+            .join("|");
+        stats.top10_middle_f2s = top10_entries
+            .iter()
+            .map(|entry| entry.record.candidate.middle_f2.to_string())
+            .collect::<Vec<_>>()
+            .join("|");
+        stats.top10_suffix_fs = top10_entries
+            .iter()
+            .map(|entry| entry.record.candidate.suffix_f.to_string())
+            .collect::<Vec<_>>()
+            .join("|");
+
         if let Some(best) = archive.first() {
             let candidate = &best.record.candidate;
             stats.best_macro = candidate.name.clone();
@@ -6661,6 +6818,7 @@ impl Solver {
             stats.best_gain_vs_balanced45_best = best.best_gain_vs_balanced45_best;
             stats.best_rank_against_existing = best.best_rank_against_existing;
             stats.best_beats_existing_best = best.best_beats_existing_best;
+            stats.best_enters_top5 = best.best_enters_top5;
             stats.best_enters_top6 = best.best_enters_top6;
             stats.best_rotation_pattern = candidate.rotation_pattern.clone();
             stats.best_total_len = candidate.total_len;
@@ -6679,24 +6837,23 @@ impl Solver {
             NBand::Medium => "medium".to_string(),
             NBand::Large => "large".to_string(),
         };
+        stats.feature_wall_count = features.wall_count;
         stats.feature_wall_density = features.wall_density;
         stats.feature_corner_density = features.corner_density;
         stats.feature_corner_count = features.corner_count;
+        stats.feature_dead_end_count = features.dead_end_count;
+        stats.feature_dead_end_density = features.dead_end_density;
+        stats.feature_straight_corridor_count = features.straight_corridor_count;
+        stats.feature_corridor_ratio = features.corridor_ratio;
+        stats.feature_degree1_count = features.degree1_count;
+        stats.feature_degree2_count = features.degree2_count;
+        stats.feature_degree3_count = features.degree3_count;
+        stats.feature_degree4_count = features.degree4_count;
+        stats.feature_junction_count = features.junction_count;
         stats.feature_complexity_score = features.complexity_score;
-        stats.top_is_current_flags = archive
-            .iter()
-            .take(10)
-            .map(|entry| {
-                if existing_names.contains(entry.record.candidate.name.as_str()) {
-                    "1"
-                } else {
-                    "0"
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("|");
+        stats.top_is_current_flags = stats.top10_is_current_flags.clone();
 
-        eprintln!(
+        let mut rot3_sa_json = format!(
             r#"ROT3_SA_ANALYSIS {{"version":"{}","eval_limit":{},"restart_count":{},"iter_per_restart":{},"candidate_evaluated":{},"archive_size":{},"top1_macro":"{}","top2_macro":"{}","top3_macro":"{}","top4_macro":"{}","top5_macro":"{}","top6_macro":"{}","balanced45_best_score":{},"rot3_sa_best_score":{},"rot3_sa_best_rank_against_existing":{},"rot3_sa_best_gain_vs_balanced45_best":{},"rot3_sa_best_enters_top6":{},"rot3_sa_total_us":{},"rot3_sa_eval_us":{},"rot3_sa_dijkstra_run_add":{},"rot3_sa_top_is_current_flags":"{}","feature_complexity_score":{}}}"#,
             ROT3_MACRO_SA_ANALYSIS_VERSION,
             stats.eval_limit,
@@ -6721,6 +6878,28 @@ impl Solver {
             stats.top_is_current_flags.as_str(),
             stats.feature_complexity_score,
         );
+        if rot3_sa_json.ends_with('}') {
+            rot3_sa_json.pop();
+            let _ = std::fmt::Write::write_fmt(
+                &mut rot3_sa_json,
+                format_args!(
+                    r#","rot3_sa_top10_macros":"{}","rot3_sa_top10_scores":"{}","rot3_sa_top10_ranks":"{}","rot3_sa_top10_gains_vs_balanced45_best":"{}","rot3_sa_top10_is_current_flags":"{}","rot3_sa_top10_rotation_patterns":"{}","rot3_sa_top10_total_lens":"{}","rot3_sa_top10_f_totals":"{}","rot3_sa_top10_prefix_fs":"{}","rot3_sa_top10_middle_f1s":"{}","rot3_sa_top10_middle_f2s":"{}","rot3_sa_top10_suffix_fs":"{}"}}"#,
+                    stats.top10_macros.as_str(),
+                    stats.top10_scores.as_str(),
+                    stats.top10_ranks.as_str(),
+                    stats.top10_gains_vs_balanced45_best.as_str(),
+                    stats.top10_is_current_flags.as_str(),
+                    stats.top10_rotation_patterns.as_str(),
+                    stats.top10_total_lens.as_str(),
+                    stats.top10_f_totals.as_str(),
+                    stats.top10_prefix_fs.as_str(),
+                    stats.top10_middle_f1s.as_str(),
+                    stats.top10_middle_f2s.as_str(),
+                    stats.top10_suffix_fs.as_str(),
+                ),
+            );
+        }
+        eprintln!("{}", rot3_sa_json);
 
         self.rot3_macro_sa_analysis_stats = stats;
     }
@@ -9424,7 +9603,7 @@ impl Solver {
             + timing.c_macro_reselect_us;
         let true_dp = &self.true_order_dp_candidate_stats;
 
-        eprintln!(
+        let mut result_json = format!(
             r#"{{"solver_version":"{}","optimization_version":"rot3_balanced45_top5_nwall_low_safe_v1","solver_seed":{},"macro_candidate_set_version":"{}","score":{},"V":{},"M":{},"A":{},"T":{},"input_N":{},"input_M":{},"input_T":{},"expanded":{},"slack":{},"completed":{},"macro_btop6_macros":"{}","macro_btop6_best_macro":"{}","macro_btop6_best_b_rank":{},"macro_btop6_best_score":{},"macro_greedy_search_best_macro":"{}","macro_greedy_search_score":{},"true_order_dp_candidate_score":{},"true_order_dp_candidate_gain":{},"true_order_dp_mismatch":{},"true_order_dp_fallback":{},"true_order_dp_parent_restore_failed":{},"true_order_dp_unreachable":{},"true_dp_top6_analysis_enabled":{},"true_dp_top6_candidate_count":{},"true_dp_top6_applied_count":{},"true_dp_top6_built_count":{},"true_dp_top6_safe_count":{},"true_dp_top6_fallback_count":{},"true_dp_top6_unreachable_count":{},"true_dp_top6_parent_failure_count":{},"true_dp_top6_mismatch_count":{},"true_dp_top6_output_mismatch_count":{},"true_dp_top6_expanded_mismatch_count":{},"true_dp_top6_completed_failure_count":{},"true_dp_top6_safe_failure_count":{},"true_dp_top6_baseline_score":{},"true_dp_top6_score":{},"true_dp_top6_gain":{},"true_dp_top6_selected":{},"true_dp_top6_reversal":{},"true_dp_top6_baseline_b_rank":{},"true_dp_top6_selected_b_rank":{},"true_dp_top6_macro_changed":{},"true_dp_top6_transition_time_us":{},"true_dp_top6_dp_time_us":{},"true_dp_top6_reconstruct_time_us":{},"true_dp_top6_validate_time_us":{},"true_dp_top6_total_time_us":{},"true_dp_top6_dijkstra_additional_runs":{},"true_dp_top6_cache_hit_count":{},"true_dp_top6_cache_miss_count":{},"true_dp_top6_transition_build_count":{},"true_dp_top6_transition_reuse_count":{},"true_dp_top6_enabled":{},"true_dp_top6_built":{},"true_dp_top6_safe":{},"true_dp_top6_final_selected":{},"true_dp_top6_final_gain":{},"rot3_macro_enabled":{},"rot3_candidate_count_raw":{},"rot3_candidate_count_unique":{},"rot3_candidate_count_after_filter":{},"rot3_duplicate_count":{},"rot3_existing_overlap_count":{},"rot3_best_macro":"{}","rot3_best_score":{},"rot3_best_rank_against_existing":{},"rot3_top1_macro":"{}","rot3_top2_macro":"{}","rot3_top3_macro":"{}","rot3_top4_macro":"{}","rot3_top5_macro":"{}","rot3_top6_macro":"{}","rot3_best_beats_existing_best":{},"rot3_best_enters_top6":{},"rot3_top6_count":{},"rot3_existing_top6_overlap":{},"rot3_balanced45_best_score":{},"rot3_best_gain_vs_balanced45_best":{},"rot3_top6_min_rank":{},"rot3_best_rotation_pattern":"{}","rot3_best_total_len":{},"rot3_best_f_total":{},"rot3_best_prefix_f":{},"rot3_best_suffix_f":{},"rot3_best_middle_f1":{},"rot3_best_middle_f2":{},"rot3_total_us":{},"rot3_enum_us":{},"rot3_eval_us":{},"rot3_dijkstra_run_add":{},"rot3_cache_hit_add":{},"rot3_cache_miss_add":{},"rot3_sa_enabled":{},"rot3_sa_eval_limit":{},"rot3_sa_restart_count":{},"rot3_sa_iter_per_restart":{},"rot3_sa_archive_limit":{},"rot3_sa_candidate_evaluated":{},"rot3_sa_archive_size":{},"rot3_sa_best_macro":"{}","rot3_sa_best_score":{},"rot3_sa_balanced45_best_score":{},"rot3_sa_best_gain_vs_balanced45_best":{},"rot3_sa_best_rank_against_existing":{},"rot3_sa_best_beats_existing_best":{},"rot3_sa_best_enters_top6":{},"rot3_sa_top6_count":{},"rot3_sa_top1_macro":"{}","rot3_sa_top2_macro":"{}","rot3_sa_top3_macro":"{}","rot3_sa_top4_macro":"{}","rot3_sa_top5_macro":"{}","rot3_sa_top6_macro":"{}","rot3_sa_best_rotation_pattern":"{}","rot3_sa_best_total_len":{},"rot3_sa_best_f_total":{},"rot3_sa_best_prefix_f":{},"rot3_sa_best_middle_f1":{},"rot3_sa_best_middle_f2":{},"rot3_sa_best_suffix_f":{},"rot3_sa_total_us":{},"rot3_sa_eval_us":{},"rot3_sa_dijkstra_run_add":{},"rot3_sa_cache_hit_add":{},"rot3_sa_cache_miss_add":{},"rot3_sa_top_is_current_flags":"{}","feature_n_band":"{}","feature_wall_density":{},"feature_corner_density":{},"feature_corner_count":{},"feature_complexity_score":{},"rot3_fixed_c_enabled":{},"rot3_fixed_candidate_count":{},"rot3_fixed_existing_overlap_count":{},"rot3_fixed_total_candidate_count":{},"rot3_fixed_b_topk":{},"rot3_fixed_baseline_score":{},"rot3_fixed_expanded_score":{},"rot3_fixed_union_score":{},"rot3_fixed_gain":{},"rot3_fixed_expanded_diff":{},"rot3_fixed_selected":{},"rot3_fixed_expanded_selected":{},"rot3_fixed_btop6_rot3_count":{},"rot3_fixed_btop6_existing_count":{},"rot3_fixed_btop6_rot3_best_rank":{},"rot3_fixed_btop6_best_is_rot3":{},"rot3_fixed_btop6_best_macro":"{}","rot3_fixed_btop6_macros":"{}","rot3_fixed_c_candidate_count":{},"rot3_fixed_c_best_is_rot3":{},"rot3_fixed_c_best_macro":"{}","rot3_fixed_c_best_b_rank":{},"rot3_fixed_c_score_before_true_dp":{},"rot3_fixed_true_dp_score":{},"rot3_fixed_true_dp_gain":{},"rot3_fixed_true_dp_selected":{},"rot3_fixed_mismatch":{},"rot3_fixed_fallback":{},"rot3_fixed_parent_failure":{},"rot3_fixed_unreachable":{},"rot3_fixed_completed_failure":{},"rot3_fixed_safe_failure":{},"rot3_fixed_total_us":{},"rot3_fixed_b_eval_us":{},"rot3_fixed_c_build_us":{},"rot3_fixed_c_search_us":{},"rot3_fixed_true_dp_us":{},"rot3_fixed_dijkstra_run_add":{},"rot3_fixed_cache_hit_add":{},"rot3_fixed_cache_miss_add":{},"rot3_fixed_transition_build_add":{},"rot3_fixed_transition_reuse_add":{},"rot3_compress45_enabled":{},"rot3_compress45_population_count":{},"rot3_compress45_rot3_count":{},"rot3_compress45_existing_overlap_count":{},"rot3_compress45_frequency_count":{},"rot3_compress45_gain_count":{},"rot3_compress45_balanced_count":{},"rot3_compress45_small_rot3_count":{},"rot3_compress45_medium_rot3_count":{},"rot3_compress45_large_rot3_count":{},"rot3_compress45_small_existing_count":{},"rot3_compress45_medium_existing_count":{},"rot3_compress45_large_existing_count":{},"rot3_compress45_baseline_score":{},"rot3_compress45_expanded75_score":{},"rot3_compress45_frequency_score":{},"rot3_compress45_gain_score":{},"rot3_compress45_balanced_score":{},"rot3_compress45_union_score":{},"rot3_compress45_expanded75_gain":{},"rot3_compress45_frequency_gain":{},"rot3_compress45_gain_gain":{},"rot3_compress45_balanced_gain":{},"rot3_compress45_union_gain":{},"rot3_compress45_best_series":"{}","rot3_compress45_frequency_selected":{},"rot3_compress45_gain_selected":{},"rot3_compress45_balanced_selected":{},"rot3_compress45_frequency_btop6_rot3_count":{},"rot3_compress45_frequency_btop6_best_is_rot3":{},"rot3_compress45_frequency_c_best_is_rot3":{},"rot3_compress45_frequency_c_best_macro":"{}","rot3_compress45_frequency_c_best_b_rank":{},"rot3_compress45_frequency_true_dp_gain":{},"rot3_compress45_frequency_true_dp_selected":{},"rot3_compress45_gain_btop6_rot3_count":{},"rot3_compress45_gain_btop6_best_is_rot3":{},"rot3_compress45_gain_c_best_is_rot3":{},"rot3_compress45_gain_c_best_macro":"{}","rot3_compress45_gain_c_best_b_rank":{},"rot3_compress45_gain_true_dp_gain":{},"rot3_compress45_gain_true_dp_selected":{},"rot3_compress45_balanced_btop6_rot3_count":{},"rot3_compress45_balanced_btop6_best_is_rot3":{},"rot3_compress45_balanced_c_best_is_rot3":{},"rot3_compress45_balanced_c_best_macro":"{}","rot3_compress45_balanced_c_best_b_rank":{},"rot3_compress45_balanced_true_dp_gain":{},"rot3_compress45_balanced_true_dp_selected":{},"rot3_compress45_mismatch":{},"rot3_compress45_fallback":{},"rot3_compress45_parent_failure":{},"rot3_compress45_unreachable":{},"rot3_compress45_completed_failure":{},"rot3_compress45_safe_failure":{},"rot3_compress45_total_us":{},"rot3_compress45_expanded75_us":{},"rot3_compress45_frequency_us":{},"rot3_compress45_gain_us":{},"rot3_compress45_balanced_us":{},"rot3_compress45_dijkstra_run_add":{},"rot3_compress45_cache_hit_add":{},"rot3_compress45_cache_miss_add":{},"rot3_compress45_transition_build_add":{},"rot3_compress45_transition_reuse_add":{},"rot3_speed_enabled":{},"rot3_speed_variant_count":{},"rot3_speed_baseline_score":{},"rot3_speed_baseline_time_us":{},"rot3_speed_iter20000_score":{},"rot3_speed_iter20000_gain_vs_current":{},"rot3_speed_iter20000_diff_vs_current":{},"rot3_speed_iter20000_selected":{},"rot3_speed_iter20000_time_us":{},"rot3_speed_iter20000_c_search_us":{},"rot3_speed_iter20000_mismatch":{},"rot3_speed_iter20000_fallback":{},"rot3_speed_iter20000_parent_failure":{},"rot3_speed_iter20000_unreachable":{},"rot3_speed_iter20000_completed_failure":{},"rot3_speed_iter20000_safe_failure":{},"rot3_speed_cond_iter_score":{},"rot3_speed_cond_iter_diff_vs_current":{},"rot3_speed_cond_iter_selected":{},"rot3_speed_cond_iter_time_us":{},"rot3_speed_cond_iter_c_search_us":{},"rot3_speed_cond_iter_mismatch":{},"rot3_speed_cond_iter_fallback":{},"rot3_speed_cond_iter_parent_failure":{},"rot3_speed_cond_iter_unreachable":{},"rot3_speed_cond_iter_completed_failure":{},"rot3_speed_cond_iter_safe_failure":{},"rot3_speed_iter15000_score":{},"rot3_speed_iter15000_diff_vs_current":{},"rot3_speed_iter15000_time_us":{},"rot3_speed_iter15000_c_search_us":{},"rot3_speed_top5_score":{},"rot3_speed_top5_diff_vs_current":{},"rot3_speed_top5_time_us":{},"rot3_speed_top5_c_search_us":{},"nwall_enabled":{},"nwall_group":"{}","nwall_n_band":"{}","nwall_wall_band":"{}","nwall_wall_density":{},"nwall_wall_threshold":{},"nwall_candidate_count":{},"nwall_rot3_count":{},"nwall_existing_count":{},"nwall_current_overlap_count":{},"nwall_new_from_1000_count":{},"nwall_baseline_score":{},"nwall_score":{},"nwall_union_score":{},"nwall_gain":{},"nwall_diff_vs_baseline":{},"nwall_selected":{},"nwall_btop5_rot3_count":{},"nwall_btop5_best_is_rot3":{},"nwall_btop5_best_macro":"{}","nwall_c_best_is_rot3":{},"nwall_c_best_macro":"{}","nwall_c_best_b_rank":{},"nwall_true_dp_gain":{},"nwall_true_dp_selected":{},"nwall_mismatch":{},"nwall_fallback":{},"nwall_parent_failure":{},"nwall_unreachable":{},"nwall_completed_failure":{},"nwall_safe_failure":{},"nwall_total_us":{},"nwall_b_eval_us":{},"nwall_c_build_us":{},"nwall_c_search_us":{},"nwall_true_dp_us":{},"nwall_dijkstra_run_add":{},"nwall_cache_hit_add":{},"nwall_cache_miss_add":{},"nwall_transition_build_add":{},"nwall_transition_reuse_add":{},"split_enabled":{},"split_n_band":"{}","split_wall_band":"{}","split_corner_band":"{}","split_complexity_band":"{}","split_wall_density":{},"split_wall_threshold":{},"split_corner_count":{},"split_corner_threshold":{},"split_complexity_score":{},"split_complexity_threshold":{},"split_baseline_score":{},"split_nwall_hybrid_score":{},"split_ncorner_score":{},"split_ncomplexity_score":{},"split_union_score":{},"split_nwall_hybrid_gain":{},"split_ncorner_gain":{},"split_ncomplexity_gain":{},"split_union_gain":{},"split_best_series":"{}","split_nwall_hybrid_selected":{},"split_ncorner_selected":{},"split_ncomplexity_selected":{},"split_nwall_hybrid_candidate_count":{},"split_nwall_hybrid_rot3_count":{},"split_nwall_hybrid_current_overlap_count":{},"split_nwall_hybrid_new_from_1000_count":{},"split_ncorner_candidate_count":{},"split_ncorner_rot3_count":{},"split_ncorner_current_overlap_count":{},"split_ncorner_new_from_1000_count":{},"split_ncomplexity_candidate_count":{},"split_ncomplexity_rot3_count":{},"split_ncomplexity_current_overlap_count":{},"split_ncomplexity_new_from_1000_count":{},"split_nwall_hybrid_btop5_rot3_count":{},"split_nwall_hybrid_c_best_is_rot3":{},"split_nwall_hybrid_c_best_macro":"{}","split_nwall_hybrid_c_best_b_rank":{},"split_nwall_hybrid_true_dp_gain":{},"split_nwall_hybrid_true_dp_selected":{},"split_ncorner_btop5_rot3_count":{},"split_ncorner_c_best_is_rot3":{},"split_ncorner_c_best_macro":"{}","split_ncorner_c_best_b_rank":{},"split_ncorner_true_dp_gain":{},"split_ncorner_true_dp_selected":{},"split_ncomplexity_btop5_rot3_count":{},"split_ncomplexity_c_best_is_rot3":{},"split_ncomplexity_c_best_macro":"{}","split_ncomplexity_c_best_b_rank":{},"split_ncomplexity_true_dp_gain":{},"split_ncomplexity_true_dp_selected":{},"split_mismatch":{},"split_fallback":{},"split_parent_failure":{},"split_unreachable":{},"split_completed_failure":{},"split_safe_failure":{},"split_total_us":{},"split_nwall_hybrid_us":{},"split_ncorner_us":{},"split_ncomplexity_us":{},"split_dijkstra_run_add":{},"split_cache_hit_add":{},"split_cache_miss_add":{},"split_transition_build_add":{},"split_transition_reuse_add":{},"fixed_macro_cache_macro_count":{},"fixed_macro_cache_start_state_count":{},"fixed_macro_cache_dijkstra_run_count":{},"fixed_macro_cache_hit_count":{},"fixed_macro_cache_miss_count":{},"fixed_macro_cache_path_query_count":{},"fixed_macro_cache_reconstructed_path_count":{},"fixed_macro_cache_fallback_count":{},"fixed_macro_transition_matrix_build_count":{},"fixed_macro_transition_matrix_reuse_count":{},"fixed_macro_transition_matrix_entry_count":{},"fixed_macro_transition_matrix_lookup_count":{},"time_total_us":{},"time_precompute_us":{},"time_a_total_us":{},"time_b_total_us":{},"time_b_fixed_macro_45_us":{},"time_b_fixed_order_search_us":{},"time_c_total_us":{},"time_c_macro_greedy_build_us":{},"time_c_transition_matrix_us":{},"time_c_macro_greedy_search_us":{},"time_fixed_macro_dijkstra_us":{},"time_fixed_macro_path_reconstruct_us":{},"time_transition_matrix_build_us":{},"time_final_select_us":{}}}"#,
             SOLVER_VERSION,
             SOLVER_SEED,
@@ -9841,6 +10020,57 @@ impl Solver {
             timing.transition_matrix_build_us,
             timing.final_select_us,
         );
+
+        let result_features = self.compute_board_features();
+        let (candidate_policy_group, candidate_policy_n_band, candidate_policy_wall_threshold, candidate_policy_used_nwall, _candidate_policy_entries) =
+            nwall_low_only_candidate_entries_for(self.input.n, result_features.wall_density);
+        let candidate_policy_wall_band = if result_features.wall_density <= candidate_policy_wall_threshold {
+            "low"
+        } else {
+            "high"
+        };
+        if result_json.ends_with('}') {
+            result_json.pop();
+            let _ = std::fmt::Write::write_fmt(
+                &mut result_json,
+                format_args!(
+                    r#","rot3_sa_best_enters_top5":{},"rot3_sa_top5_count":{},"rot3_sa_top10_count":{},"rot3_sa_top10_macros":"{}","rot3_sa_top10_scores":"{}","rot3_sa_top10_ranks":"{}","rot3_sa_top10_gains_vs_balanced45_best":"{}","rot3_sa_top10_is_current_flags":"{}","rot3_sa_top10_rotation_patterns":"{}","rot3_sa_top10_total_lens":"{}","rot3_sa_top10_f_totals":"{}","rot3_sa_top10_prefix_fs":"{}","rot3_sa_top10_middle_f1s":"{}","rot3_sa_top10_middle_f2s":"{}","rot3_sa_top10_suffix_fs":"{}","feature_wall_count":{},"feature_dead_end_count":{},"feature_dead_end_density":{},"feature_straight_corridor_count":{},"feature_corridor_ratio":{},"feature_degree1_count":{},"feature_degree2_count":{},"feature_degree3_count":{},"feature_degree4_count":{},"feature_junction_count":{},"candidate_policy":"nwall_low_safe","candidate_policy_n_band":"{}","candidate_policy_wall_band":"{}","candidate_policy_wall_density":{},"candidate_policy_wall_threshold":{},"candidate_policy_used_nwall":{},"candidate_policy_candidate_set_name":"{}","macro_c_topk":{}}}"#,
+                    self.rot3_macro_sa_analysis_stats.best_enters_top5,
+                    self.rot3_macro_sa_analysis_stats.top5_count,
+                    self.rot3_macro_sa_analysis_stats.top10_count,
+                    self.rot3_macro_sa_analysis_stats.top10_macros.as_str(),
+                    self.rot3_macro_sa_analysis_stats.top10_scores.as_str(),
+                    self.rot3_macro_sa_analysis_stats.top10_ranks.as_str(),
+                    self.rot3_macro_sa_analysis_stats.top10_gains_vs_balanced45_best.as_str(),
+                    self.rot3_macro_sa_analysis_stats.top10_is_current_flags.as_str(),
+                    self.rot3_macro_sa_analysis_stats.top10_rotation_patterns.as_str(),
+                    self.rot3_macro_sa_analysis_stats.top10_total_lens.as_str(),
+                    self.rot3_macro_sa_analysis_stats.top10_f_totals.as_str(),
+                    self.rot3_macro_sa_analysis_stats.top10_prefix_fs.as_str(),
+                    self.rot3_macro_sa_analysis_stats.top10_middle_f1s.as_str(),
+                    self.rot3_macro_sa_analysis_stats.top10_middle_f2s.as_str(),
+                    self.rot3_macro_sa_analysis_stats.top10_suffix_fs.as_str(),
+                    result_features.wall_count,
+                    result_features.dead_end_count,
+                    result_features.dead_end_density,
+                    result_features.straight_corridor_count,
+                    result_features.corridor_ratio,
+                    result_features.degree1_count,
+                    result_features.degree2_count,
+                    result_features.degree3_count,
+                    result_features.degree4_count,
+                    result_features.junction_count,
+                    candidate_policy_n_band,
+                    candidate_policy_wall_band,
+                    result_features.wall_density,
+                    candidate_policy_wall_threshold,
+                    candidate_policy_used_nwall,
+                    candidate_policy_group,
+                    MACRO_UNION_TOP_K,
+                ),
+            );
+        }
+        eprintln!("{}", result_json);
     }
 
 }
