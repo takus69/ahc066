@@ -1,5 +1,91 @@
 # Log
 
+## 2026-06-XX TODO: ncorner_medium_lowmid_addを通常採用し、不要分析コードを整理する
+
+### 変更内容
+
+* Medium corner low/mid向けに、10000seed由来 `ncorner_safe.medium_corner_lowmid_45` をbaseline込みで通常追加評価。
+* 対象条件は `N=13..16 and corner_count<=17`。
+* baselineは必ず残し、追加候補がsafeかつ厳密改善した場合のみ採用。
+* ncorner追加評価に時間制限を導入。
+  * start skip: `1,500,000us`
+  * soft limit: `1,800,000us`
+  * hard limit: `1,900,000us`
+* 不要な分析コード・未使用候補定数を整理。
+* `simulator.py` は変更なし。
+
+### version
+
+* `solver_version`: `v23_safe_add_nwall_ncorner_medium_v1`
+* `macro_candidate_set_version`: `small_high_nwall_medium_low_ncorner_medium_lowmid_v1`
+* `optimization_version`: `rot3_top5_safe_add_nwall_ncorner_medium_v1`
+
+### 150seed結果
+
+| 項目 | baseline | 今回 | gain |
+|---|---:|---:|---:|
+| daily | `29,943` | `29,923` | `20` |
+| 50ケース換算 | `9,981.00` | `9,974.33` | `6.67` |
+| mean | `199.62` | `199.49` | `0.13` |
+| train `0..99` | `19,703` | `19,695` | `8` |
+| validation `100..149` | `10,240` | `10,228` | `12` |
+
+* 改善 / 同値 / 悪化: `5 / 145 / 0`
+* 最大改善 / 最大悪化: `10 / 0`
+
+### 1000seed結果
+
+| 項目 | baseline | 今回 | gain |
+|---|---:|---:|---:|
+| score | `203,270` | `203,186` | `84` |
+
+* 改善 / 同値 / 悪化: `23 / 977 / 0`
+* 最大改善 / 最大悪化: `10 / 0`
+
+### group別
+
+| group | 対象seed | gain | selected | start skipped |
+|---|---:|---:|---:|---:|
+| Medium corner low | `192` | `36` | `9` | `138` |
+| Medium corner mid | `100` | `48` | `14` | `45` |
+| 合計 | `292` | `84` | `23` | `183` |
+
+### safety
+
+* completed: `1000/1000`
+* `V == M`: `1000/1000`
+* `A <= T`: `1000/1000`
+* `expanded <= T`: `1000/1000`
+* min slack: `1`
+* ncorner_add mismatch / fallback / parent failure / unreachable: `1 / 210 / 0 / 0`
+* completed failure / safe failure: `1 / 1`
+* baseline fallbackにより最終出力は全件成立。
+
+### 時間
+
+* simulator平均 / 最大: `1.944s / 4.895s`
+* internal total平均 / 最大: `1,172,095us / 4,106,338us`
+* ncorner add平均 / 最大: `35,108us / 568,786us`
+* target medium low/mid: `292`
+* start skipped: `183`
+* fallback by time: `209`
+* soft cut: `209`
+* hard cut: `117`
+* selected: `23`
+
+### 考察
+
+* ncorner追加は1000seedで悪化0のまま84改善した。
+* 改善幅は小さいが、train / validationとも改善し、安全性が高い。
+* 時間制限はかなり保守的に働いており、target 292seed中183seedが開始skipされた。
+* 平均追加時間は約35msで、提出時間への影響は小さい見込み。
+* 最後の小改善として提出候補とする。
+
+### 判断
+
+* 提出候補。
+* 改善幅は小さいが、悪化0・安全・時間増小のため採用価値あり。
+
 ## 2026-06-XX TODO: ncorner_medium_lowmid_addを1000seedで確認する
 
 ### 実行条件

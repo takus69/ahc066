@@ -8,8 +8,8 @@ use std::sync::OnceLock;
 use std::time::Instant;
 
 const SOLVER_SEED: u64 = 0;
-const SOLVER_VERSION: &str = "v22_small_high_safe_add_medium_low_v1";
-const MACRO_CANDIDATE_SET_VERSION: &str = "small_high_nwall_add_medium_low_v1";
+const SOLVER_VERSION: &str = "v23_safe_add_nwall_ncorner_medium_v1";
+const MACRO_CANDIDATE_SET_VERSION: &str = "small_high_nwall_medium_low_ncorner_medium_lowmid_v1";
 const UP: usize = 0;
 const RIGHT: usize = 1;
 const DOWN: usize = 2;
@@ -442,21 +442,9 @@ fn safe_add_candidate_analysis_enabled() -> bool {
     })
 }
 
-const NCORNER_ADD_ANALYSIS_ENV: &str = "AHC066_NCORNER_ADD_ANALYSIS";
-const NCORNER_ADD_ANALYSIS_VERSION: &str = "ncorner_medium_lowmid_add_v1";
 const NCORNER_ADD_START_SKIP_US: u64 = 1_500_000;
 const NCORNER_ADD_SOFT_LIMIT_US: u64 = 1_800_000;
 const NCORNER_ADD_HARD_LIMIT_US: u64 = 1_900_000;
-
-fn ncorner_add_analysis_enabled() -> bool {
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| {
-        std::env::var(NCORNER_ADD_ANALYSIS_ENV)
-            .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
-            .unwrap_or(false)
-    })
-}
-
 
 const ROT3_COMPRESS45_SMALL_FREQUENCY: &[&str] = &[
     "FFFFRFF", "FFFRFFFFFFFLFL", "FFFRFFFFFFFFLFL", "FFFFFFLFFFFRFR", "FFFFFLFFFFFRFR",
@@ -3859,6 +3847,8 @@ impl Solver {
 
         let safe_add_baseline_score = self.evaluate_candidate(&self.answer).score;
         self.apply_safe_add_medium_low_candidate(&order, &graph, safe_add_baseline_score);
+        let ncorner_add_baseline_score = self.evaluate_candidate(&self.answer).score;
+        self.apply_ncorner_medium_lowmid_candidate(&order, &graph, ncorner_add_baseline_score);
 
         self.analyze_rot3_macro_candidates(&order, &graph);
         self.analyze_rot3_macro_sa_candidates(&order, &graph);
@@ -3881,7 +3871,6 @@ impl Solver {
             solve_start.elapsed().as_micros() as u64,
         );
         self.analyze_safe_add_candidate_variants(&order, &graph, rot3_fixed_baseline_score);
-        self.analyze_ncorner_add_candidate_variants(&order, &graph, rot3_fixed_baseline_score);
 
         if ENABLE_STAGE_TIMING_LOG {
             self.stage_timing_stats.borrow_mut().total_us = solve_start.elapsed().as_micros() as u64;
@@ -6740,139 +6729,118 @@ impl Solver {
     }
 
 
-    fn analyze_ncorner_add_candidate_variants(
+
+    fn apply_ncorner_medium_lowmid_candidate(
         &mut self,
         order: &[usize],
         graph: &[Vec<usize>],
         baseline_score: usize,
     ) {
-        let enabled = ncorner_add_analysis_enabled();
+        let total_start = Instant::now();
+        let features = self.compute_board_features();
+        let band = NBand::from_n(self.input.n);
+        let (corner_band_name, _corner_threshold) = self.corner_band_name_for_resource(band, features.corner_count);
+        let target = matches!(band, NBand::Medium) && (corner_band_name == "low" || corner_band_name == "mid");
+
         self.ncorner_add_analysis_stats = NCornerAddAnalysisStats {
-            enabled,
+            enabled: true,
+            n_band: band.name().to_string(),
+            corner_count: features.corner_count,
+            corner_band: corner_band_name.to_string(),
+            target_medium_low: matches!(band, NBand::Medium) && corner_band_name == "low",
+            target_medium_mid: matches!(band, NBand::Medium) && corner_band_name == "mid",
+            target_medium_lowmid: target,
             baseline_score,
             medium_low_score: baseline_score,
             medium_mid_score: baseline_score,
             medium_lowmid_score: baseline_score,
             union_score: baseline_score,
             best_series: "baseline".to_string(),
+            total_us: total_start.elapsed().as_micros() as u64,
             ..NCornerAddAnalysisStats::default()
         };
-        if !enabled {
+
+        if !target {
             return;
         }
 
-        let features = self.compute_board_features();
-        let band = NBand::from_n(self.input.n);
-        let n_band = band.name().to_string();
-        let (corner_band_name, _corner_threshold) = self.corner_band_name_for_resource(band, features.corner_count);
-        let corner_band = corner_band_name.to_string();
-        let target_medium_low = matches!(band, NBand::Medium) && corner_band_name == "low";
-        let target_medium_mid = matches!(band, NBand::Medium) && corner_band_name == "mid";
-        let target_medium_lowmid = target_medium_low || target_medium_mid;
-
-        self.ncorner_add_analysis_stats = NCornerAddAnalysisStats {
-            enabled,
-            n_band: n_band.clone(),
-            corner_count: features.corner_count,
-            corner_band: corner_band.clone(),
-            target_medium_low,
-            target_medium_mid,
-            target_medium_lowmid,
-            baseline_score,
-            medium_low_score: baseline_score,
-            medium_mid_score: baseline_score,
-            medium_lowmid_score: baseline_score,
-            union_score: baseline_score,
-            best_series: "baseline".to_string(),
-            ..NCornerAddAnalysisStats::default()
-        };
-
-        let total_start = Instant::now();
         let elapsed_before_add_us = self.start.elapsed().as_micros() as u64;
         let mut start_skipped = false;
         let mut fallback_by_time = false;
-        let mut medium_variant = self.resource_variant_passthrough(baseline_score);
+        let mut candidate: Option<Vec<char>> = None;
+        let mut stats = Rot3SpeedVariantStats {
+            score: baseline_score,
+            ..Rot3SpeedVariantStats::default()
+        };
 
-        if target_medium_lowmid {
-            if elapsed_before_add_us > NCORNER_ADD_START_SKIP_US {
-                start_skipped = true;
-                fallback_by_time = true;
-            } else {
-                let (_group, entries) = cand10000_ncorner_safe_entries_for(self.input.n, features.corner_count);
-                medium_variant = self.run_rot3_speed_variant(
-                    entries,
-                    order,
-                    graph,
-                    baseline_score,
-                    MACRO_GREEDY_SEARCH_ITER,
-                    MACRO_UNION_TOP_K,
-                    "resource_ncorner_add_medium_lowmid",
-                );
-                let elapsed_after_variant_us = self.start.elapsed().as_micros() as u64;
-                if elapsed_after_variant_us > NCORNER_ADD_HARD_LIMIT_US
-                    || elapsed_after_variant_us > NCORNER_ADD_SOFT_LIMIT_US
-                    || medium_variant.c_search_us >= NCORNER_ADD_SOFT_LIMIT_US
-                {
-                    fallback_by_time = true;
-                    medium_variant.score = baseline_score;
-                    medium_variant.diff_vs_current = 0;
-                    medium_variant.gain_vs_current = 0;
-                    medium_variant.selected = false;
-                }
-            }
+        if elapsed_before_add_us > NCORNER_ADD_START_SKIP_US {
+            start_skipped = true;
+            fallback_by_time = true;
+        } else {
+            let (_group, entries) = cand10000_ncorner_safe_entries_for(self.input.n, features.corner_count);
+            let (candidate_result, variant_stats) = self.run_safe_add_candidate_variant(
+                entries,
+                order,
+                graph,
+                baseline_score,
+                MACRO_GREEDY_SEARCH_ITER,
+                MACRO_UNION_TOP_K,
+                "resource_ncorner_add_normal_medium_lowmid",
+            );
+            candidate = candidate_result;
+            stats = variant_stats;
         }
 
-        let medium_low_score = if target_medium_low { baseline_score.min(medium_variant.score) } else { baseline_score };
-        let medium_mid_score = if target_medium_mid { baseline_score.min(medium_variant.score) } else { baseline_score };
-        let medium_lowmid_score = if target_medium_lowmid { baseline_score.min(medium_variant.score) } else { baseline_score };
-        let mut union_score = baseline_score;
-        let mut best_series = "baseline".to_string();
-        for (name, score) in [
-            ("ncorner_medium_low_add", medium_low_score),
-            ("ncorner_medium_mid_add", medium_mid_score),
-            ("ncorner_medium_lowmid_add", medium_lowmid_score),
-        ] {
-            if score < union_score {
-                union_score = score;
-                best_series = name.to_string();
-            }
-        }
-
-        let medium_low_selected = target_medium_low && medium_low_score < baseline_score;
-        let medium_mid_selected = target_medium_mid && medium_mid_score < baseline_score;
-        let medium_lowmid_selected = target_medium_lowmid && medium_lowmid_score < baseline_score;
         let elapsed_after_add_us = self.start.elapsed().as_micros() as u64;
-        let soft_cut = fallback_by_time && target_medium_lowmid;
-        let hard_cut = target_medium_lowmid && elapsed_after_add_us > NCORNER_ADD_HARD_LIMIT_US;
+        if elapsed_after_add_us > NCORNER_ADD_HARD_LIMIT_US
+            || elapsed_after_add_us > NCORNER_ADD_SOFT_LIMIT_US
+            || stats.c_search_us >= NCORNER_ADD_SOFT_LIMIT_US
+        {
+            fallback_by_time = true;
+        }
+
+        let selected = !fallback_by_time
+            && stats.selected
+            && stats.score < baseline_score
+            && candidate.is_some();
+        let final_score = if selected { stats.score } else { baseline_score };
+        if selected {
+            if let Some(candidate) = candidate {
+                self.answer = candidate;
+            }
+        }
+
+        let soft_cut = target && (fallback_by_time || stats.c_search_us >= NCORNER_ADD_SOFT_LIMIT_US);
+        let hard_cut = target && elapsed_after_add_us > NCORNER_ADD_HARD_LIMIT_US;
         let soft_cut_count = usize::from(soft_cut);
         let hard_cut_count = usize::from(hard_cut);
         let soft_cut_series = if soft_cut { "ncorner_medium_lowmid".to_string() } else { String::new() };
 
         self.ncorner_add_analysis_stats = NCornerAddAnalysisStats {
-            enabled,
-            n_band,
+            enabled: true,
+            n_band: band.name().to_string(),
             corner_count: features.corner_count,
-            corner_band,
-            target_medium_low,
-            target_medium_mid,
-            target_medium_lowmid,
+            corner_band: corner_band_name.to_string(),
+            target_medium_low: matches!(band, NBand::Medium) && corner_band_name == "low",
+            target_medium_mid: matches!(band, NBand::Medium) && corner_band_name == "mid",
+            target_medium_lowmid: target,
             baseline_score,
-            medium_low_score,
-            medium_mid_score,
-            medium_lowmid_score,
-            union_score,
-            best_series,
-            medium_low_gain: baseline_score as isize - medium_low_score as isize,
-            medium_mid_gain: baseline_score as isize - medium_mid_score as isize,
-            medium_lowmid_gain: baseline_score as isize - medium_lowmid_score as isize,
-            union_gain: baseline_score as isize - union_score as isize,
-            medium_low_selected,
-            medium_mid_selected,
-            medium_lowmid_selected,
+            medium_low_score: if corner_band_name == "low" { final_score } else { baseline_score },
+            medium_mid_score: if corner_band_name == "mid" { final_score } else { baseline_score },
+            medium_lowmid_score: final_score,
+            union_score: final_score,
+            best_series: if selected { "ncorner_medium_lowmid_add".to_string() } else { "baseline".to_string() },
+            medium_low_gain: if corner_band_name == "low" { baseline_score as isize - final_score as isize } else { 0 },
+            medium_mid_gain: if corner_band_name == "mid" { baseline_score as isize - final_score as isize } else { 0 },
+            medium_lowmid_gain: baseline_score as isize - final_score as isize,
+            union_gain: baseline_score as isize - final_score as isize,
+            medium_low_selected: selected && corner_band_name == "low",
+            medium_mid_selected: selected && corner_band_name == "mid",
+            medium_lowmid_selected: selected,
             total_us: total_start.elapsed().as_micros() as u64,
-            medium_low_us: if target_medium_low { medium_variant.total_us } else { 0 },
-            medium_mid_us: if target_medium_mid { medium_variant.total_us } else { 0 },
-            medium_lowmid_us: if target_medium_lowmid { medium_variant.total_us } else { 0 },
+            medium_low_us: if corner_band_name == "low" { stats.total_us } else { 0 },
+            medium_mid_us: if corner_band_name == "mid" { stats.total_us } else { 0 },
+            medium_lowmid_us: stats.total_us,
             soft_cut_count,
             hard_cut_count,
             soft_cut_series,
@@ -6880,30 +6848,13 @@ impl Solver {
             elapsed_before_add_us,
             elapsed_after_add_us,
             fallback_by_time,
-            mismatch: medium_variant.mismatch,
-            fallback: medium_variant.fallback,
-            parent_failure: medium_variant.parent_failure,
-            unreachable: medium_variant.unreachable,
-            completed_failure: medium_variant.completed_failure,
-            safe_failure: medium_variant.safe_failure,
+            mismatch: if selected || (!fallback_by_time && stats.score < baseline_score) { stats.mismatch } else { 0 },
+            fallback: if fallback_by_time { 1 } else { stats.fallback },
+            parent_failure: stats.parent_failure,
+            unreachable: stats.unreachable,
+            completed_failure: stats.completed_failure,
+            safe_failure: stats.safe_failure,
         };
-
-        eprintln!(
-            r#"NCORNER_ADD_ANALYSIS {{"version":"{}","n_band":"{}","corner_count":{},"corner_band":"{}","baseline_score":{},"medium_low_score":{},"medium_mid_score":{},"medium_lowmid_score":{},"union_score":{},"best_series":"{}","total_us":{},"start_skipped":{},"fallback_by_time":{}}}"#,
-            NCORNER_ADD_ANALYSIS_VERSION,
-            self.ncorner_add_analysis_stats.n_band.as_str(),
-            self.ncorner_add_analysis_stats.corner_count,
-            self.ncorner_add_analysis_stats.corner_band.as_str(),
-            self.ncorner_add_analysis_stats.baseline_score,
-            self.ncorner_add_analysis_stats.medium_low_score,
-            self.ncorner_add_analysis_stats.medium_mid_score,
-            self.ncorner_add_analysis_stats.medium_lowmid_score,
-            self.ncorner_add_analysis_stats.union_score,
-            self.ncorner_add_analysis_stats.best_series.as_str(),
-            self.ncorner_add_analysis_stats.total_us,
-            self.ncorner_add_analysis_stats.start_skipped,
-            self.ncorner_add_analysis_stats.fallback_by_time,
-        );
     }
 
     fn analyze_resource_policy_variants(
@@ -10924,7 +10875,7 @@ impl Solver {
         let true_dp = &self.true_order_dp_candidate_stats;
 
         let mut result_json = format!(
-            r#"{{"solver_version":"{}","optimization_version":"rot3_top5_small_high_safe_add_medium_low_v1","solver_seed":{},"macro_candidate_set_version":"{}","score":{},"V":{},"M":{},"A":{},"T":{},"input_N":{},"input_M":{},"input_T":{},"expanded":{},"slack":{},"completed":{},"macro_btop6_macros":"{}","macro_btop6_best_macro":"{}","macro_btop6_best_b_rank":{},"macro_btop6_best_score":{},"macro_greedy_search_best_macro":"{}","macro_greedy_search_score":{},"true_order_dp_candidate_score":{},"true_order_dp_candidate_gain":{},"true_order_dp_mismatch":{},"true_order_dp_fallback":{},"true_order_dp_parent_restore_failed":{},"true_order_dp_unreachable":{},"true_dp_top6_analysis_enabled":{},"true_dp_top6_candidate_count":{},"true_dp_top6_applied_count":{},"true_dp_top6_built_count":{},"true_dp_top6_safe_count":{},"true_dp_top6_fallback_count":{},"true_dp_top6_unreachable_count":{},"true_dp_top6_parent_failure_count":{},"true_dp_top6_mismatch_count":{},"true_dp_top6_output_mismatch_count":{},"true_dp_top6_expanded_mismatch_count":{},"true_dp_top6_completed_failure_count":{},"true_dp_top6_safe_failure_count":{},"true_dp_top6_baseline_score":{},"true_dp_top6_score":{},"true_dp_top6_gain":{},"true_dp_top6_selected":{},"true_dp_top6_reversal":{},"true_dp_top6_baseline_b_rank":{},"true_dp_top6_selected_b_rank":{},"true_dp_top6_macro_changed":{},"true_dp_top6_transition_time_us":{},"true_dp_top6_dp_time_us":{},"true_dp_top6_reconstruct_time_us":{},"true_dp_top6_validate_time_us":{},"true_dp_top6_total_time_us":{},"true_dp_top6_dijkstra_additional_runs":{},"true_dp_top6_cache_hit_count":{},"true_dp_top6_cache_miss_count":{},"true_dp_top6_transition_build_count":{},"true_dp_top6_transition_reuse_count":{},"true_dp_top6_enabled":{},"true_dp_top6_built":{},"true_dp_top6_safe":{},"true_dp_top6_final_selected":{},"true_dp_top6_final_gain":{},"rot3_macro_enabled":{},"rot3_candidate_count_raw":{},"rot3_candidate_count_unique":{},"rot3_candidate_count_after_filter":{},"rot3_duplicate_count":{},"rot3_existing_overlap_count":{},"rot3_best_macro":"{}","rot3_best_score":{},"rot3_best_rank_against_existing":{},"rot3_top1_macro":"{}","rot3_top2_macro":"{}","rot3_top3_macro":"{}","rot3_top4_macro":"{}","rot3_top5_macro":"{}","rot3_top6_macro":"{}","rot3_best_beats_existing_best":{},"rot3_best_enters_top6":{},"rot3_top6_count":{},"rot3_existing_top6_overlap":{},"rot3_balanced45_best_score":{},"rot3_best_gain_vs_balanced45_best":{},"rot3_top6_min_rank":{},"rot3_best_rotation_pattern":"{}","rot3_best_total_len":{},"rot3_best_f_total":{},"rot3_best_prefix_f":{},"rot3_best_suffix_f":{},"rot3_best_middle_f1":{},"rot3_best_middle_f2":{},"rot3_total_us":{},"rot3_enum_us":{},"rot3_eval_us":{},"rot3_dijkstra_run_add":{},"rot3_cache_hit_add":{},"rot3_cache_miss_add":{},"rot3_sa_enabled":{},"rot3_sa_eval_limit":{},"rot3_sa_restart_count":{},"rot3_sa_iter_per_restart":{},"rot3_sa_archive_limit":{},"rot3_sa_candidate_evaluated":{},"rot3_sa_archive_size":{},"rot3_sa_best_macro":"{}","rot3_sa_best_score":{},"rot3_sa_balanced45_best_score":{},"rot3_sa_best_gain_vs_balanced45_best":{},"rot3_sa_best_rank_against_existing":{},"rot3_sa_best_beats_existing_best":{},"rot3_sa_best_enters_top6":{},"rot3_sa_top6_count":{},"rot3_sa_top1_macro":"{}","rot3_sa_top2_macro":"{}","rot3_sa_top3_macro":"{}","rot3_sa_top4_macro":"{}","rot3_sa_top5_macro":"{}","rot3_sa_top6_macro":"{}","rot3_sa_best_rotation_pattern":"{}","rot3_sa_best_total_len":{},"rot3_sa_best_f_total":{},"rot3_sa_best_prefix_f":{},"rot3_sa_best_middle_f1":{},"rot3_sa_best_middle_f2":{},"rot3_sa_best_suffix_f":{},"rot3_sa_total_us":{},"rot3_sa_eval_us":{},"rot3_sa_dijkstra_run_add":{},"rot3_sa_cache_hit_add":{},"rot3_sa_cache_miss_add":{},"rot3_sa_top_is_current_flags":"{}","feature_n_band":"{}","feature_wall_density":{},"feature_corner_density":{},"feature_corner_count":{},"feature_complexity_score":{},"rot3_fixed_c_enabled":{},"rot3_fixed_candidate_count":{},"rot3_fixed_existing_overlap_count":{},"rot3_fixed_total_candidate_count":{},"rot3_fixed_b_topk":{},"rot3_fixed_baseline_score":{},"rot3_fixed_expanded_score":{},"rot3_fixed_union_score":{},"rot3_fixed_gain":{},"rot3_fixed_expanded_diff":{},"rot3_fixed_selected":{},"rot3_fixed_expanded_selected":{},"rot3_fixed_btop6_rot3_count":{},"rot3_fixed_btop6_existing_count":{},"rot3_fixed_btop6_rot3_best_rank":{},"rot3_fixed_btop6_best_is_rot3":{},"rot3_fixed_btop6_best_macro":"{}","rot3_fixed_btop6_macros":"{}","rot3_fixed_c_candidate_count":{},"rot3_fixed_c_best_is_rot3":{},"rot3_fixed_c_best_macro":"{}","rot3_fixed_c_best_b_rank":{},"rot3_fixed_c_score_before_true_dp":{},"rot3_fixed_true_dp_score":{},"rot3_fixed_true_dp_gain":{},"rot3_fixed_true_dp_selected":{},"rot3_fixed_mismatch":{},"rot3_fixed_fallback":{},"rot3_fixed_parent_failure":{},"rot3_fixed_unreachable":{},"rot3_fixed_completed_failure":{},"rot3_fixed_safe_failure":{},"rot3_fixed_total_us":{},"rot3_fixed_b_eval_us":{},"rot3_fixed_c_build_us":{},"rot3_fixed_c_search_us":{},"rot3_fixed_true_dp_us":{},"rot3_fixed_dijkstra_run_add":{},"rot3_fixed_cache_hit_add":{},"rot3_fixed_cache_miss_add":{},"rot3_fixed_transition_build_add":{},"rot3_fixed_transition_reuse_add":{},"rot3_compress45_enabled":{},"rot3_compress45_population_count":{},"rot3_compress45_rot3_count":{},"rot3_compress45_existing_overlap_count":{},"rot3_compress45_frequency_count":{},"rot3_compress45_gain_count":{},"rot3_compress45_balanced_count":{},"rot3_compress45_small_rot3_count":{},"rot3_compress45_medium_rot3_count":{},"rot3_compress45_large_rot3_count":{},"rot3_compress45_small_existing_count":{},"rot3_compress45_medium_existing_count":{},"rot3_compress45_large_existing_count":{},"rot3_compress45_baseline_score":{},"rot3_compress45_expanded75_score":{},"rot3_compress45_frequency_score":{},"rot3_compress45_gain_score":{},"rot3_compress45_balanced_score":{},"rot3_compress45_union_score":{},"rot3_compress45_expanded75_gain":{},"rot3_compress45_frequency_gain":{},"rot3_compress45_gain_gain":{},"rot3_compress45_balanced_gain":{},"rot3_compress45_union_gain":{},"rot3_compress45_best_series":"{}","rot3_compress45_frequency_selected":{},"rot3_compress45_gain_selected":{},"rot3_compress45_balanced_selected":{},"rot3_compress45_frequency_btop6_rot3_count":{},"rot3_compress45_frequency_btop6_best_is_rot3":{},"rot3_compress45_frequency_c_best_is_rot3":{},"rot3_compress45_frequency_c_best_macro":"{}","rot3_compress45_frequency_c_best_b_rank":{},"rot3_compress45_frequency_true_dp_gain":{},"rot3_compress45_frequency_true_dp_selected":{},"rot3_compress45_gain_btop6_rot3_count":{},"rot3_compress45_gain_btop6_best_is_rot3":{},"rot3_compress45_gain_c_best_is_rot3":{},"rot3_compress45_gain_c_best_macro":"{}","rot3_compress45_gain_c_best_b_rank":{},"rot3_compress45_gain_true_dp_gain":{},"rot3_compress45_gain_true_dp_selected":{},"rot3_compress45_balanced_btop6_rot3_count":{},"rot3_compress45_balanced_btop6_best_is_rot3":{},"rot3_compress45_balanced_c_best_is_rot3":{},"rot3_compress45_balanced_c_best_macro":"{}","rot3_compress45_balanced_c_best_b_rank":{},"rot3_compress45_balanced_true_dp_gain":{},"rot3_compress45_balanced_true_dp_selected":{},"rot3_compress45_mismatch":{},"rot3_compress45_fallback":{},"rot3_compress45_parent_failure":{},"rot3_compress45_unreachable":{},"rot3_compress45_completed_failure":{},"rot3_compress45_safe_failure":{},"rot3_compress45_total_us":{},"rot3_compress45_expanded75_us":{},"rot3_compress45_frequency_us":{},"rot3_compress45_gain_us":{},"rot3_compress45_balanced_us":{},"rot3_compress45_dijkstra_run_add":{},"rot3_compress45_cache_hit_add":{},"rot3_compress45_cache_miss_add":{},"rot3_compress45_transition_build_add":{},"rot3_compress45_transition_reuse_add":{},"rot3_speed_enabled":{},"rot3_speed_variant_count":{},"rot3_speed_baseline_score":{},"rot3_speed_baseline_time_us":{},"rot3_speed_iter20000_score":{},"rot3_speed_iter20000_gain_vs_current":{},"rot3_speed_iter20000_diff_vs_current":{},"rot3_speed_iter20000_selected":{},"rot3_speed_iter20000_time_us":{},"rot3_speed_iter20000_c_search_us":{},"rot3_speed_iter20000_mismatch":{},"rot3_speed_iter20000_fallback":{},"rot3_speed_iter20000_parent_failure":{},"rot3_speed_iter20000_unreachable":{},"rot3_speed_iter20000_completed_failure":{},"rot3_speed_iter20000_safe_failure":{},"rot3_speed_cond_iter_score":{},"rot3_speed_cond_iter_diff_vs_current":{},"rot3_speed_cond_iter_selected":{},"rot3_speed_cond_iter_time_us":{},"rot3_speed_cond_iter_c_search_us":{},"rot3_speed_cond_iter_mismatch":{},"rot3_speed_cond_iter_fallback":{},"rot3_speed_cond_iter_parent_failure":{},"rot3_speed_cond_iter_unreachable":{},"rot3_speed_cond_iter_completed_failure":{},"rot3_speed_cond_iter_safe_failure":{},"rot3_speed_iter15000_score":{},"rot3_speed_iter15000_diff_vs_current":{},"rot3_speed_iter15000_time_us":{},"rot3_speed_iter15000_c_search_us":{},"rot3_speed_top5_score":{},"rot3_speed_top5_diff_vs_current":{},"rot3_speed_top5_time_us":{},"rot3_speed_top5_c_search_us":{},"nwall_enabled":{},"nwall_group":"{}","nwall_n_band":"{}","nwall_wall_band":"{}","nwall_wall_density":{},"nwall_wall_threshold":{},"nwall_candidate_count":{},"nwall_rot3_count":{},"nwall_existing_count":{},"nwall_current_overlap_count":{},"nwall_new_from_1000_count":{},"nwall_baseline_score":{},"nwall_score":{},"nwall_union_score":{},"nwall_gain":{},"nwall_diff_vs_baseline":{},"nwall_selected":{},"nwall_btop5_rot3_count":{},"nwall_btop5_best_is_rot3":{},"nwall_btop5_best_macro":"{}","nwall_c_best_is_rot3":{},"nwall_c_best_macro":"{}","nwall_c_best_b_rank":{},"nwall_true_dp_gain":{},"nwall_true_dp_selected":{},"nwall_mismatch":{},"nwall_fallback":{},"nwall_parent_failure":{},"nwall_unreachable":{},"nwall_completed_failure":{},"nwall_safe_failure":{},"nwall_total_us":{},"nwall_b_eval_us":{},"nwall_c_build_us":{},"nwall_c_search_us":{},"nwall_true_dp_us":{},"nwall_dijkstra_run_add":{},"nwall_cache_hit_add":{},"nwall_cache_miss_add":{},"nwall_transition_build_add":{},"nwall_transition_reuse_add":{},"split_enabled":{},"split_n_band":"{}","split_wall_band":"{}","split_corner_band":"{}","split_complexity_band":"{}","split_wall_density":{},"split_wall_threshold":{},"split_corner_count":{},"split_corner_threshold":{},"split_complexity_score":{},"split_complexity_threshold":{},"split_baseline_score":{},"split_nwall_hybrid_score":{},"split_ncorner_score":{},"split_ncomplexity_score":{},"split_union_score":{},"split_nwall_hybrid_gain":{},"split_ncorner_gain":{},"split_ncomplexity_gain":{},"split_union_gain":{},"split_best_series":"{}","split_nwall_hybrid_selected":{},"split_ncorner_selected":{},"split_ncomplexity_selected":{},"split_nwall_hybrid_candidate_count":{},"split_nwall_hybrid_rot3_count":{},"split_nwall_hybrid_current_overlap_count":{},"split_nwall_hybrid_new_from_1000_count":{},"split_ncorner_candidate_count":{},"split_ncorner_rot3_count":{},"split_ncorner_current_overlap_count":{},"split_ncorner_new_from_1000_count":{},"split_ncomplexity_candidate_count":{},"split_ncomplexity_rot3_count":{},"split_ncomplexity_current_overlap_count":{},"split_ncomplexity_new_from_1000_count":{},"split_nwall_hybrid_btop5_rot3_count":{},"split_nwall_hybrid_c_best_is_rot3":{},"split_nwall_hybrid_c_best_macro":"{}","split_nwall_hybrid_c_best_b_rank":{},"split_nwall_hybrid_true_dp_gain":{},"split_nwall_hybrid_true_dp_selected":{},"split_ncorner_btop5_rot3_count":{},"split_ncorner_c_best_is_rot3":{},"split_ncorner_c_best_macro":"{}","split_ncorner_c_best_b_rank":{},"split_ncorner_true_dp_gain":{},"split_ncorner_true_dp_selected":{},"split_ncomplexity_btop5_rot3_count":{},"split_ncomplexity_c_best_is_rot3":{},"split_ncomplexity_c_best_macro":"{}","split_ncomplexity_c_best_b_rank":{},"split_ncomplexity_true_dp_gain":{},"split_ncomplexity_true_dp_selected":{},"split_mismatch":{},"split_fallback":{},"split_parent_failure":{},"split_unreachable":{},"split_completed_failure":{},"split_safe_failure":{},"split_total_us":{},"split_nwall_hybrid_us":{},"split_ncorner_us":{},"split_ncomplexity_us":{},"split_dijkstra_run_add":{},"split_cache_hit_add":{},"split_cache_miss_add":{},"split_transition_build_add":{},"split_transition_reuse_add":{},"fixed_macro_cache_macro_count":{},"fixed_macro_cache_start_state_count":{},"fixed_macro_cache_dijkstra_run_count":{},"fixed_macro_cache_hit_count":{},"fixed_macro_cache_miss_count":{},"fixed_macro_cache_path_query_count":{},"fixed_macro_cache_reconstructed_path_count":{},"fixed_macro_cache_fallback_count":{},"fixed_macro_transition_matrix_build_count":{},"fixed_macro_transition_matrix_reuse_count":{},"fixed_macro_transition_matrix_entry_count":{},"fixed_macro_transition_matrix_lookup_count":{},"time_total_us":{},"time_precompute_us":{},"time_a_total_us":{},"time_b_total_us":{},"time_b_fixed_macro_45_us":{},"time_b_fixed_order_search_us":{},"time_c_total_us":{},"time_c_macro_greedy_build_us":{},"time_c_transition_matrix_us":{},"time_c_macro_greedy_search_us":{},"time_fixed_macro_dijkstra_us":{},"time_fixed_macro_path_reconstruct_us":{},"time_transition_matrix_build_us":{},"time_final_select_us":{}}}"#,
+            r#"{{"solver_version":"{}","optimization_version":"rot3_top5_safe_add_nwall_ncorner_medium_v1","solver_seed":{},"macro_candidate_set_version":"{}","score":{},"V":{},"M":{},"A":{},"T":{},"input_N":{},"input_M":{},"input_T":{},"expanded":{},"slack":{},"completed":{},"macro_btop6_macros":"{}","macro_btop6_best_macro":"{}","macro_btop6_best_b_rank":{},"macro_btop6_best_score":{},"macro_greedy_search_best_macro":"{}","macro_greedy_search_score":{},"true_order_dp_candidate_score":{},"true_order_dp_candidate_gain":{},"true_order_dp_mismatch":{},"true_order_dp_fallback":{},"true_order_dp_parent_restore_failed":{},"true_order_dp_unreachable":{},"true_dp_top6_analysis_enabled":{},"true_dp_top6_candidate_count":{},"true_dp_top6_applied_count":{},"true_dp_top6_built_count":{},"true_dp_top6_safe_count":{},"true_dp_top6_fallback_count":{},"true_dp_top6_unreachable_count":{},"true_dp_top6_parent_failure_count":{},"true_dp_top6_mismatch_count":{},"true_dp_top6_output_mismatch_count":{},"true_dp_top6_expanded_mismatch_count":{},"true_dp_top6_completed_failure_count":{},"true_dp_top6_safe_failure_count":{},"true_dp_top6_baseline_score":{},"true_dp_top6_score":{},"true_dp_top6_gain":{},"true_dp_top6_selected":{},"true_dp_top6_reversal":{},"true_dp_top6_baseline_b_rank":{},"true_dp_top6_selected_b_rank":{},"true_dp_top6_macro_changed":{},"true_dp_top6_transition_time_us":{},"true_dp_top6_dp_time_us":{},"true_dp_top6_reconstruct_time_us":{},"true_dp_top6_validate_time_us":{},"true_dp_top6_total_time_us":{},"true_dp_top6_dijkstra_additional_runs":{},"true_dp_top6_cache_hit_count":{},"true_dp_top6_cache_miss_count":{},"true_dp_top6_transition_build_count":{},"true_dp_top6_transition_reuse_count":{},"true_dp_top6_enabled":{},"true_dp_top6_built":{},"true_dp_top6_safe":{},"true_dp_top6_final_selected":{},"true_dp_top6_final_gain":{},"rot3_macro_enabled":{},"rot3_candidate_count_raw":{},"rot3_candidate_count_unique":{},"rot3_candidate_count_after_filter":{},"rot3_duplicate_count":{},"rot3_existing_overlap_count":{},"rot3_best_macro":"{}","rot3_best_score":{},"rot3_best_rank_against_existing":{},"rot3_top1_macro":"{}","rot3_top2_macro":"{}","rot3_top3_macro":"{}","rot3_top4_macro":"{}","rot3_top5_macro":"{}","rot3_top6_macro":"{}","rot3_best_beats_existing_best":{},"rot3_best_enters_top6":{},"rot3_top6_count":{},"rot3_existing_top6_overlap":{},"rot3_balanced45_best_score":{},"rot3_best_gain_vs_balanced45_best":{},"rot3_top6_min_rank":{},"rot3_best_rotation_pattern":"{}","rot3_best_total_len":{},"rot3_best_f_total":{},"rot3_best_prefix_f":{},"rot3_best_suffix_f":{},"rot3_best_middle_f1":{},"rot3_best_middle_f2":{},"rot3_total_us":{},"rot3_enum_us":{},"rot3_eval_us":{},"rot3_dijkstra_run_add":{},"rot3_cache_hit_add":{},"rot3_cache_miss_add":{},"rot3_sa_enabled":{},"rot3_sa_eval_limit":{},"rot3_sa_restart_count":{},"rot3_sa_iter_per_restart":{},"rot3_sa_archive_limit":{},"rot3_sa_candidate_evaluated":{},"rot3_sa_archive_size":{},"rot3_sa_best_macro":"{}","rot3_sa_best_score":{},"rot3_sa_balanced45_best_score":{},"rot3_sa_best_gain_vs_balanced45_best":{},"rot3_sa_best_rank_against_existing":{},"rot3_sa_best_beats_existing_best":{},"rot3_sa_best_enters_top6":{},"rot3_sa_top6_count":{},"rot3_sa_top1_macro":"{}","rot3_sa_top2_macro":"{}","rot3_sa_top3_macro":"{}","rot3_sa_top4_macro":"{}","rot3_sa_top5_macro":"{}","rot3_sa_top6_macro":"{}","rot3_sa_best_rotation_pattern":"{}","rot3_sa_best_total_len":{},"rot3_sa_best_f_total":{},"rot3_sa_best_prefix_f":{},"rot3_sa_best_middle_f1":{},"rot3_sa_best_middle_f2":{},"rot3_sa_best_suffix_f":{},"rot3_sa_total_us":{},"rot3_sa_eval_us":{},"rot3_sa_dijkstra_run_add":{},"rot3_sa_cache_hit_add":{},"rot3_sa_cache_miss_add":{},"rot3_sa_top_is_current_flags":"{}","feature_n_band":"{}","feature_wall_density":{},"feature_corner_density":{},"feature_corner_count":{},"feature_complexity_score":{},"rot3_fixed_c_enabled":{},"rot3_fixed_candidate_count":{},"rot3_fixed_existing_overlap_count":{},"rot3_fixed_total_candidate_count":{},"rot3_fixed_b_topk":{},"rot3_fixed_baseline_score":{},"rot3_fixed_expanded_score":{},"rot3_fixed_union_score":{},"rot3_fixed_gain":{},"rot3_fixed_expanded_diff":{},"rot3_fixed_selected":{},"rot3_fixed_expanded_selected":{},"rot3_fixed_btop6_rot3_count":{},"rot3_fixed_btop6_existing_count":{},"rot3_fixed_btop6_rot3_best_rank":{},"rot3_fixed_btop6_best_is_rot3":{},"rot3_fixed_btop6_best_macro":"{}","rot3_fixed_btop6_macros":"{}","rot3_fixed_c_candidate_count":{},"rot3_fixed_c_best_is_rot3":{},"rot3_fixed_c_best_macro":"{}","rot3_fixed_c_best_b_rank":{},"rot3_fixed_c_score_before_true_dp":{},"rot3_fixed_true_dp_score":{},"rot3_fixed_true_dp_gain":{},"rot3_fixed_true_dp_selected":{},"rot3_fixed_mismatch":{},"rot3_fixed_fallback":{},"rot3_fixed_parent_failure":{},"rot3_fixed_unreachable":{},"rot3_fixed_completed_failure":{},"rot3_fixed_safe_failure":{},"rot3_fixed_total_us":{},"rot3_fixed_b_eval_us":{},"rot3_fixed_c_build_us":{},"rot3_fixed_c_search_us":{},"rot3_fixed_true_dp_us":{},"rot3_fixed_dijkstra_run_add":{},"rot3_fixed_cache_hit_add":{},"rot3_fixed_cache_miss_add":{},"rot3_fixed_transition_build_add":{},"rot3_fixed_transition_reuse_add":{},"rot3_compress45_enabled":{},"rot3_compress45_population_count":{},"rot3_compress45_rot3_count":{},"rot3_compress45_existing_overlap_count":{},"rot3_compress45_frequency_count":{},"rot3_compress45_gain_count":{},"rot3_compress45_balanced_count":{},"rot3_compress45_small_rot3_count":{},"rot3_compress45_medium_rot3_count":{},"rot3_compress45_large_rot3_count":{},"rot3_compress45_small_existing_count":{},"rot3_compress45_medium_existing_count":{},"rot3_compress45_large_existing_count":{},"rot3_compress45_baseline_score":{},"rot3_compress45_expanded75_score":{},"rot3_compress45_frequency_score":{},"rot3_compress45_gain_score":{},"rot3_compress45_balanced_score":{},"rot3_compress45_union_score":{},"rot3_compress45_expanded75_gain":{},"rot3_compress45_frequency_gain":{},"rot3_compress45_gain_gain":{},"rot3_compress45_balanced_gain":{},"rot3_compress45_union_gain":{},"rot3_compress45_best_series":"{}","rot3_compress45_frequency_selected":{},"rot3_compress45_gain_selected":{},"rot3_compress45_balanced_selected":{},"rot3_compress45_frequency_btop6_rot3_count":{},"rot3_compress45_frequency_btop6_best_is_rot3":{},"rot3_compress45_frequency_c_best_is_rot3":{},"rot3_compress45_frequency_c_best_macro":"{}","rot3_compress45_frequency_c_best_b_rank":{},"rot3_compress45_frequency_true_dp_gain":{},"rot3_compress45_frequency_true_dp_selected":{},"rot3_compress45_gain_btop6_rot3_count":{},"rot3_compress45_gain_btop6_best_is_rot3":{},"rot3_compress45_gain_c_best_is_rot3":{},"rot3_compress45_gain_c_best_macro":"{}","rot3_compress45_gain_c_best_b_rank":{},"rot3_compress45_gain_true_dp_gain":{},"rot3_compress45_gain_true_dp_selected":{},"rot3_compress45_balanced_btop6_rot3_count":{},"rot3_compress45_balanced_btop6_best_is_rot3":{},"rot3_compress45_balanced_c_best_is_rot3":{},"rot3_compress45_balanced_c_best_macro":"{}","rot3_compress45_balanced_c_best_b_rank":{},"rot3_compress45_balanced_true_dp_gain":{},"rot3_compress45_balanced_true_dp_selected":{},"rot3_compress45_mismatch":{},"rot3_compress45_fallback":{},"rot3_compress45_parent_failure":{},"rot3_compress45_unreachable":{},"rot3_compress45_completed_failure":{},"rot3_compress45_safe_failure":{},"rot3_compress45_total_us":{},"rot3_compress45_expanded75_us":{},"rot3_compress45_frequency_us":{},"rot3_compress45_gain_us":{},"rot3_compress45_balanced_us":{},"rot3_compress45_dijkstra_run_add":{},"rot3_compress45_cache_hit_add":{},"rot3_compress45_cache_miss_add":{},"rot3_compress45_transition_build_add":{},"rot3_compress45_transition_reuse_add":{},"rot3_speed_enabled":{},"rot3_speed_variant_count":{},"rot3_speed_baseline_score":{},"rot3_speed_baseline_time_us":{},"rot3_speed_iter20000_score":{},"rot3_speed_iter20000_gain_vs_current":{},"rot3_speed_iter20000_diff_vs_current":{},"rot3_speed_iter20000_selected":{},"rot3_speed_iter20000_time_us":{},"rot3_speed_iter20000_c_search_us":{},"rot3_speed_iter20000_mismatch":{},"rot3_speed_iter20000_fallback":{},"rot3_speed_iter20000_parent_failure":{},"rot3_speed_iter20000_unreachable":{},"rot3_speed_iter20000_completed_failure":{},"rot3_speed_iter20000_safe_failure":{},"rot3_speed_cond_iter_score":{},"rot3_speed_cond_iter_diff_vs_current":{},"rot3_speed_cond_iter_selected":{},"rot3_speed_cond_iter_time_us":{},"rot3_speed_cond_iter_c_search_us":{},"rot3_speed_cond_iter_mismatch":{},"rot3_speed_cond_iter_fallback":{},"rot3_speed_cond_iter_parent_failure":{},"rot3_speed_cond_iter_unreachable":{},"rot3_speed_cond_iter_completed_failure":{},"rot3_speed_cond_iter_safe_failure":{},"rot3_speed_iter15000_score":{},"rot3_speed_iter15000_diff_vs_current":{},"rot3_speed_iter15000_time_us":{},"rot3_speed_iter15000_c_search_us":{},"rot3_speed_top5_score":{},"rot3_speed_top5_diff_vs_current":{},"rot3_speed_top5_time_us":{},"rot3_speed_top5_c_search_us":{},"nwall_enabled":{},"nwall_group":"{}","nwall_n_band":"{}","nwall_wall_band":"{}","nwall_wall_density":{},"nwall_wall_threshold":{},"nwall_candidate_count":{},"nwall_rot3_count":{},"nwall_existing_count":{},"nwall_current_overlap_count":{},"nwall_new_from_1000_count":{},"nwall_baseline_score":{},"nwall_score":{},"nwall_union_score":{},"nwall_gain":{},"nwall_diff_vs_baseline":{},"nwall_selected":{},"nwall_btop5_rot3_count":{},"nwall_btop5_best_is_rot3":{},"nwall_btop5_best_macro":"{}","nwall_c_best_is_rot3":{},"nwall_c_best_macro":"{}","nwall_c_best_b_rank":{},"nwall_true_dp_gain":{},"nwall_true_dp_selected":{},"nwall_mismatch":{},"nwall_fallback":{},"nwall_parent_failure":{},"nwall_unreachable":{},"nwall_completed_failure":{},"nwall_safe_failure":{},"nwall_total_us":{},"nwall_b_eval_us":{},"nwall_c_build_us":{},"nwall_c_search_us":{},"nwall_true_dp_us":{},"nwall_dijkstra_run_add":{},"nwall_cache_hit_add":{},"nwall_cache_miss_add":{},"nwall_transition_build_add":{},"nwall_transition_reuse_add":{},"split_enabled":{},"split_n_band":"{}","split_wall_band":"{}","split_corner_band":"{}","split_complexity_band":"{}","split_wall_density":{},"split_wall_threshold":{},"split_corner_count":{},"split_corner_threshold":{},"split_complexity_score":{},"split_complexity_threshold":{},"split_baseline_score":{},"split_nwall_hybrid_score":{},"split_ncorner_score":{},"split_ncomplexity_score":{},"split_union_score":{},"split_nwall_hybrid_gain":{},"split_ncorner_gain":{},"split_ncomplexity_gain":{},"split_union_gain":{},"split_best_series":"{}","split_nwall_hybrid_selected":{},"split_ncorner_selected":{},"split_ncomplexity_selected":{},"split_nwall_hybrid_candidate_count":{},"split_nwall_hybrid_rot3_count":{},"split_nwall_hybrid_current_overlap_count":{},"split_nwall_hybrid_new_from_1000_count":{},"split_ncorner_candidate_count":{},"split_ncorner_rot3_count":{},"split_ncorner_current_overlap_count":{},"split_ncorner_new_from_1000_count":{},"split_ncomplexity_candidate_count":{},"split_ncomplexity_rot3_count":{},"split_ncomplexity_current_overlap_count":{},"split_ncomplexity_new_from_1000_count":{},"split_nwall_hybrid_btop5_rot3_count":{},"split_nwall_hybrid_c_best_is_rot3":{},"split_nwall_hybrid_c_best_macro":"{}","split_nwall_hybrid_c_best_b_rank":{},"split_nwall_hybrid_true_dp_gain":{},"split_nwall_hybrid_true_dp_selected":{},"split_ncorner_btop5_rot3_count":{},"split_ncorner_c_best_is_rot3":{},"split_ncorner_c_best_macro":"{}","split_ncorner_c_best_b_rank":{},"split_ncorner_true_dp_gain":{},"split_ncorner_true_dp_selected":{},"split_ncomplexity_btop5_rot3_count":{},"split_ncomplexity_c_best_is_rot3":{},"split_ncomplexity_c_best_macro":"{}","split_ncomplexity_c_best_b_rank":{},"split_ncomplexity_true_dp_gain":{},"split_ncomplexity_true_dp_selected":{},"split_mismatch":{},"split_fallback":{},"split_parent_failure":{},"split_unreachable":{},"split_completed_failure":{},"split_safe_failure":{},"split_total_us":{},"split_nwall_hybrid_us":{},"split_ncorner_us":{},"split_ncomplexity_us":{},"split_dijkstra_run_add":{},"split_cache_hit_add":{},"split_cache_miss_add":{},"split_transition_build_add":{},"split_transition_reuse_add":{},"fixed_macro_cache_macro_count":{},"fixed_macro_cache_start_state_count":{},"fixed_macro_cache_dijkstra_run_count":{},"fixed_macro_cache_hit_count":{},"fixed_macro_cache_miss_count":{},"fixed_macro_cache_path_query_count":{},"fixed_macro_cache_reconstructed_path_count":{},"fixed_macro_cache_fallback_count":{},"fixed_macro_transition_matrix_build_count":{},"fixed_macro_transition_matrix_reuse_count":{},"fixed_macro_transition_matrix_entry_count":{},"fixed_macro_transition_matrix_lookup_count":{},"time_total_us":{},"time_precompute_us":{},"time_a_total_us":{},"time_b_total_us":{},"time_b_fixed_macro_45_us":{},"time_b_fixed_order_search_us":{},"time_c_total_us":{},"time_c_macro_greedy_build_us":{},"time_c_transition_matrix_us":{},"time_c_macro_greedy_search_us":{},"time_fixed_macro_dijkstra_us":{},"time_fixed_macro_path_reconstruct_us":{},"time_transition_matrix_build_us":{},"time_final_select_us":{}}}"#,
             SOLVER_VERSION,
             SOLVER_SEED,
             MACRO_CANDIDATE_SET_VERSION,
@@ -11545,15 +11496,25 @@ impl Solver {
             let _ = std::fmt::Write::write_fmt(
                 &mut result_json,
                 format_args!(
-                    r#","ncorner_add_enabled":{},"ncorner_add_n_band":"{}","ncorner_add_corner_count":{},"ncorner_add_corner_band":"{}","ncorner_add_target_medium_low":{},"ncorner_add_target_medium_mid":{},"ncorner_add_target_medium_lowmid":{},"ncorner_add_baseline_score":{},"ncorner_add_medium_low_score":{},"ncorner_add_medium_mid_score":{},"ncorner_add_medium_lowmid_score":{},"ncorner_add_union_score":{},"ncorner_add_best_series":"{}","ncorner_add_medium_low_gain":{},"ncorner_add_medium_mid_gain":{},"ncorner_add_medium_lowmid_gain":{},"ncorner_add_union_gain":{},"ncorner_add_medium_low_selected":{},"ncorner_add_medium_mid_selected":{},"ncorner_add_medium_lowmid_selected":{},"ncorner_add_total_us":{},"ncorner_add_medium_low_us":{},"ncorner_add_medium_mid_us":{},"ncorner_add_medium_lowmid_us":{},"ncorner_add_soft_cut_count":{},"ncorner_add_hard_cut_count":{},"ncorner_add_soft_cut_series":"{}","ncorner_add_start_skipped":{},"ncorner_add_elapsed_before_add_us":{},"ncorner_add_elapsed_after_add_us":{},"ncorner_add_fallback_by_time":{},"ncorner_add_mismatch":{},"ncorner_add_fallback":{},"ncorner_add_parent_failure":{},"ncorner_add_unreachable":{},"ncorner_add_completed_failure":{},"ncorner_add_safe_failure":{}}}"#,
+                    r#","ncorner_add_enabled":{},"ncorner_add_target_medium_lowmid":{},"ncorner_add_selected":{},"ncorner_add_used_baseline":{},"ncorner_add_corner_count":{},"ncorner_add_corner_band":"{}","ncorner_add_baseline_score":{},"ncorner_add_candidate_score":{},"ncorner_add_final_score":{},"ncorner_add_gain":{},"ncorner_add_candidate_us":{},"ncorner_add_start_skipped":{},"ncorner_add_soft_cut_count":{},"ncorner_add_hard_cut_count":{},"ncorner_add_fallback_by_time":{},"ncorner_add_n_band":"{}","ncorner_add_target_medium_low":{},"ncorner_add_target_medium_mid":{},"ncorner_add_medium_low_score":{},"ncorner_add_medium_mid_score":{},"ncorner_add_medium_lowmid_score":{},"ncorner_add_union_score":{},"ncorner_add_best_series":"{}","ncorner_add_medium_low_gain":{},"ncorner_add_medium_mid_gain":{},"ncorner_add_medium_lowmid_gain":{},"ncorner_add_union_gain":{},"ncorner_add_medium_low_selected":{},"ncorner_add_medium_mid_selected":{},"ncorner_add_medium_lowmid_selected":{},"ncorner_add_total_us":{},"ncorner_add_medium_low_us":{},"ncorner_add_medium_mid_us":{},"ncorner_add_medium_lowmid_us":{},"ncorner_add_soft_cut_series":"{}","ncorner_add_elapsed_before_add_us":{},"ncorner_add_elapsed_after_add_us":{},"ncorner_add_mismatch":{},"ncorner_add_fallback":{},"ncorner_add_parent_failure":{},"ncorner_add_unreachable":{},"ncorner_add_completed_failure":{},"ncorner_add_safe_failure":{}}}"#,
                     ncorner.enabled,
-                    ncorner.n_band.as_str(),
+                    ncorner.target_medium_lowmid,
+                    ncorner.medium_lowmid_selected,
+                    !ncorner.medium_lowmid_selected,
                     ncorner.corner_count,
                     ncorner.corner_band.as_str(),
+                    ncorner.baseline_score,
+                    ncorner.medium_lowmid_score,
+                    ncorner.union_score,
+                    ncorner.union_gain,
+                    ncorner.medium_lowmid_us,
+                    ncorner.start_skipped,
+                    ncorner.soft_cut_count,
+                    ncorner.hard_cut_count,
+                    ncorner.fallback_by_time,
+                    ncorner.n_band.as_str(),
                     ncorner.target_medium_low,
                     ncorner.target_medium_mid,
-                    ncorner.target_medium_lowmid,
-                    ncorner.baseline_score,
                     ncorner.medium_low_score,
                     ncorner.medium_mid_score,
                     ncorner.medium_lowmid_score,
@@ -11570,13 +11531,9 @@ impl Solver {
                     ncorner.medium_low_us,
                     ncorner.medium_mid_us,
                     ncorner.medium_lowmid_us,
-                    ncorner.soft_cut_count,
-                    ncorner.hard_cut_count,
                     ncorner.soft_cut_series.as_str(),
-                    ncorner.start_skipped,
                     ncorner.elapsed_before_add_us,
                     ncorner.elapsed_after_add_us,
-                    ncorner.fallback_by_time,
                     ncorner.mismatch,
                     ncorner.fallback,
                     ncorner.parent_failure,
