@@ -1,5 +1,171 @@
 # Log
 
+## 2026-06-XX TODO: small_reselectを通常候補化して150seed確認する
+
+### 変更内容
+
+* 通常候補policyを `nwall_low_safe` から `small_reselect + nwall_low_safe` へ変更。
+* `N <= 12` では wall low/high に関係なく `small_reselect_45` を使用。
+* `N >= 13` では従来の `nwall_low_safe` を維持し、`medium_low` のみN×wall候補集合、`medium_high / large_low / large_high` は現行N帯別rot3 Balanced45を使用。
+* B topK=5、C探索30,000反復、topK true DP、macro_reselect無効、Solver内部seed、stdout形式は維持。
+* `simulator.py` は変更なし。
+
+### 10000seed候補C評価の結果
+
+* baseline daily: `30,018`
+* small_reselect daily: `29,956`
+* baseline差: `-62`
+* 改善 / 同値 / 悪化seed: `30 / 106 / 14`
+* train: `19,739`
+* validation: `10,217`
+* 最大改善 / 最大悪化: `10 / 23`
+
+### 採用したpolicy
+
+```text
+if N <= 12:
+    small_reselect_45
+else:
+    nwall_low_safe
+```
+
+詳細:
+
+```text
+N <= 12:
+    small_reselect_45
+N = 13..16 and wall_low:
+    nwall medium_low候補集合
+N = 13..16 and wall_high:
+    現行N帯別rot3 Balanced45
+N = 17..20:
+    現行N帯別rot3 Balanced45
+```
+
+### version
+
+* `solver_version`: `v20_small_reselect_nwall_low_safe_v1`
+* `macro_candidate_set_version`: `small_reselect_nwall_low_safe_v1`
+* `optimization_version`: `rot3_balanced45_top5_small_reselect_v1`
+
+### 確認結果
+
+* release build: 成功
+* quick seed0000: 成功
+* quick seed0075: 成功
+* quick seed0130: 成功
+* daily: `29,986`
+* baseline `30,018`との差: `-32`
+* 10000候補C評価の `small_reselect 29,956`との差: `+30`
+* 50ケース換算: `9,995.33`
+* train `0..99`: `19,762`
+* validation `100..149`: `10,224`
+* 改善 / 同値 / 悪化seed: `22 / 113 / 15`
+* 最大改善 / 最大悪化: `10 / 23`
+
+### N帯別結果
+
+| N帯              | baseline |       今回 | gain |
+| --------------- | -------: | -------: | ---: |
+| Small `10..12`  |  `5,711` |  `5,679` | `32` |
+| Medium `13..16` | `13,831` | `13,831` |  `0` |
+| Large `17..20`  | `10,476` | `10,476` |  `0` |
+
+* `candidate_policy_used_small_reselect` seed数: `41/150`
+
+### Small内訳
+
+| group      | baseline |      今回 |  gain | 改善 / 同値 / 悪化 |
+| ---------- | -------: | ------: | ----: | -----------: |
+| small_low  |  `2,190` | `2,203` | `-13` | `6 / 2 / 10` |
+| small_high |  `3,521` | `3,476` |  `45` | `16 / 2 / 5` |
+
+### M / T帯別
+
+#### M帯
+
+| M帯     | baseline |       今回 | gain |
+| ------ | -------: | -------: | ---: |
+| low    |  `6,399` |  `6,385` | `14` |
+| medium |  `8,038` |  `8,046` | `-8` |
+| high   | `15,581` | `15,555` | `26` |
+
+#### T帯
+
+| T帯     | baseline |       今回 | gain |
+| ------ | -------: | -------: | ---: |
+| low    |  `6,572` |  `6,556` | `16` |
+| medium |  `9,443` |  `9,433` | `10` |
+| high   | `14,003` | `13,997` |  `6` |
+
+### safety
+
+* completed: `150/150`
+* `V == M`: `150/150`
+* `A <= T`: `150/150`
+* `expanded <= T`: `150/150`
+* min slack: `11`
+* true_order_dp mismatch / fallback / parent failure / unreachable: `0 / 0 / 0 / 0`
+* topK true DP mismatch / fallback / parent failure / unreachable: `2 / 2 / 0 / 0`
+* topK true DP completed failure / safe failure: `2 / 2`
+
+### 時間
+
+| 項目                     | nwall low safe |            今回 |            差 |
+| ---------------------- | -------------: | ------------: | -----------: |
+| simulator平均            |      `1.9134s` |     `1.5474s` |   `-0.3660s` |
+| simulator最大            |      `4.7980s` |     `4.0232s` |   `-0.7748s` |
+| 内部total平均              |    `965,403us` |   `816,373us` | `-149,030us` |
+| 内部total最大              |  `3,876,880us` | `3,057,116us` | `-819,764us` |
+| B固定マクロ評価平均             |    `464,901us` |   `394,893us` |  `-70,008us` |
+| fixed macro Dijkstra平均 |    `620,887us` |   `522,603us` |  `-98,284us` |
+| transition matrix平均    |    `131,501us` |   `108,033us` |  `-23,468us` |
+| C build平均              |     `37,208us` |    `30,246us` |   `-6,961us` |
+| C search平均             |    `227,811us` |   `190,418us` |  `-37,393us` |
+| true DP平均              |      `3,247us` |     `2,596us` |     `-651us` |
+
+### 考察
+
+* small_reselect通常採用版は、baseline `30,018` から `32` 改善した。
+* 10000seed候補C評価時の `29,956` までは再現せず、差は `+30` だった。
+* 差分は9seedのみで、通常採用経路としては許容範囲。
+* 改善はSmallに限定され、Medium / Largeは完全同値。
+* Small内では、small_highが45改善した一方、small_lowは13悪化した。
+* したがって、次に詰めるなら `small_high` だけ small_reselectを使い、small_lowはbaseline維持にする案が有力。
+* 時間はnwall low safe版より大幅に軽くなり、提出時間リスクは低い。
+* safetyも最終出力は全件成立している。
+
+### 判断
+
+* small_reselect通常採用版は提出候補。
+* score改善・時間短縮・safetyのバランスが良い。
+* まず提出してよい。
+* 余裕があれば、次に `small_high only` 版を試す。
+
+### 提出結果
+
+* submit score: `10,626`
+* submit time: `1,581 ms`
+* rank: `186`
+* relative score: `42,181,166,807`
+
+### 前回提出との差
+
+* submit score: `10,628 -> 10,626`
+* 改善: `2`
+* submit time: `1,652ms -> 1,581ms`
+* 短縮: `71ms`
+* rank: `178 -> 186`
+* relative score: `42,244,676,556 -> 42,181,166,807`
+
+### 提出後判断
+
+* `small_reselect + nwall low safe` 版は提出でもscoreを改善した。
+* 改善幅は小さいが、submit timeが`1,581ms`まで短縮され、時間安全性も高い。
+* 順位とrelative scoreは周囲の更新により下がったが、submit scoreベストは更新。
+* この版を正式baselineとする。
+* 次は、local分析で見えた `small_high only` を試す候補。
+
 ## 2026-06-XX TODO: 10000seed rot3 SA結果から候補集合を設計する
 
 ### 実行条件

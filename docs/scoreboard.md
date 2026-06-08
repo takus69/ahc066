@@ -2,17 +2,17 @@
 
 ## 現在のベスト
 
-- local daily sum: `30,018`
-- local 50eq: `10,006.00`
-- local train `0..99`: `19,786`
-- local validation `100..149`: `10,232`
-- min slack: `35`
+- local daily sum: `29,986`
+- local 50eq: `9,995.33`
+- local train `0..99`: `19,762`
+- local validation `100..149`: `10,224`
+- min slack: `11`
 - completed: `150/150`
-- submit score: `10,628`
-- submit time: `1,652 ms`
-- current rank: `179`
-- current relative score: `42,306,150,445`
-- 方針: N帯別rot3 Balanced45 + B上位5 + low-wallのみN×wall候補集合 + C 30,000反復 + topK true DP
+- submit score: `10,626`
+- submit time: `1,581 ms`
+- current rank: `186`
+- current relative score: `42,181,166,807`
+- 方針: small_reselect + nwall low safe。N<=12はsmall_reselect、N>=13は従来nwall low safe。
 
 ## スコア履歴
 
@@ -39,6 +39,7 @@
 | 2026-06-XX | C上位6 true DP候補を通常最終比較へ追加 | 32,133 | 10,711.00 | 214.22 | 20 | 150/150 | 11,403 | 1,850 ms | 293 | 39,680,155,300 | submit best | top6 true DPを通常採用。提出scoreを3改善、提出時間を33ms短縮。300位ラインより約1.95億上 |
 | 2026-06-XX | N帯別rot3 Balanced45 + B上位5 | 30,096 | 10,032.00 | 200.64 | 35 | 150/150 | 10,670 | 1,802 ms | 193 | 42,106,703,209 | submit best | rot3候補で大幅改善。前回提出からscore 733改善、順位293→193、relative score +2,426,547,909 |
 | 2026-06-XX | nwall low safe通常採用 | 30,018 | 10,006.00 |  | 35 | 150/150 | 10,628 | 1,652 ms | 179 | 42,306,150,445 | submit best | small_low / medium_lowのみN×wall候補を使い、large_low/high-wallは現行維持。前回提出からscore 42改善、time 150ms短縮、順位193→179 |
+| 2026-06-XX | small_reselect + nwall low safe | 29,986 | 9,995.33 |  | 11 | 150/150 | 10,626 | 1,581 ms | 186 | 42,181,166,807 | submit best | N<=12で10000seed由来small_reselect候補を使用。前回提出からscore 2改善、time 71ms短縮 |
 
 ## 直近提出の改善
 
