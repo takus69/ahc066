@@ -994,6 +994,46 @@ fn nwall_all_candidate_entries() -> &'static [(&'static str, &'static [char], bo
         .as_slice()
 }
 
+fn split_all_candidate_entries() -> &'static [(&'static str, &'static [char], bool)] {
+    static ENTRIES: OnceLock<Vec<(&'static str, &'static [char], bool)>> = OnceLock::new();
+    ENTRIES
+        .get_or_init(|| {
+            let mut seen = HashSet::new();
+            let mut entries = Vec::new();
+            for names in [
+                SPLIT_NWALL_HYBRID_SMALL_LOW,
+                SPLIT_NWALL_HYBRID_SMALL_HIGH,
+                SPLIT_NWALL_HYBRID_MEDIUM_LOW,
+                SPLIT_NWALL_HYBRID_MEDIUM_HIGH,
+                SPLIT_NWALL_HYBRID_LARGE_LOW,
+                SPLIT_NWALL_HYBRID_LARGE_HIGH,
+                SPLIT_NCORNER_SMALL_LOW,
+                SPLIT_NCORNER_SMALL_HIGH,
+                SPLIT_NCORNER_MEDIUM_LOW,
+                SPLIT_NCORNER_MEDIUM_HIGH,
+                SPLIT_NCORNER_LARGE_LOW,
+                SPLIT_NCORNER_LARGE_HIGH,
+                SPLIT_NCOMPLEXITY_SMALL_LOW,
+                SPLIT_NCOMPLEXITY_SMALL_HIGH,
+                SPLIT_NCOMPLEXITY_MEDIUM_LOW,
+                SPLIT_NCOMPLEXITY_MEDIUM_HIGH,
+                SPLIT_NCOMPLEXITY_LARGE_LOW,
+                SPLIT_NCOMPLEXITY_LARGE_HIGH,
+            ] {
+                for &name in names {
+                    if !seen.insert(name) {
+                        continue;
+                    }
+                    let ops: &'static [char] =
+                        Box::leak(name.chars().collect::<Vec<_>>().into_boxed_slice());
+                    entries.push((name, ops, is_rot3_macro_name(name)));
+                }
+            }
+            entries
+        })
+        .as_slice()
+}
+
 fn nwall_low_candidate_entries_for_band(
     band: NBand,
 ) -> &'static [(&'static str, &'static [char], bool)] {
@@ -1097,6 +1137,12 @@ fn find_macro_ops_by_name(n: usize, target_name: &str) -> Option<&'static [char]
         })
         .or_else(|| {
             nwall_all_candidate_entries()
+                .iter()
+                .find(|&&(name, _, _)| name == target_name)
+                .map(|&(_, ops, _)| ops)
+        })
+        .or_else(|| {
+            split_all_candidate_entries()
                 .iter()
                 .find(|&&(name, _, _)| name == target_name)
                 .map(|&(_, ops, _)| ops)
@@ -4549,6 +4595,12 @@ impl Solver {
                     .find(|&&(candidate_name, _, _)| candidate_name == name)
                     .map(|&(_, macro_ops, _)| macro_ops)
             })
+            .or_else(|| {
+                split_all_candidate_entries()
+                    .iter()
+                    .find(|&&(candidate_name, _, _)| candidate_name == name)
+                    .map(|&(_, macro_ops, _)| macro_ops)
+            })
     }
 
     fn make_fixed_order_neighbor(
@@ -6973,12 +7025,10 @@ impl Solver {
         let mut best_macro_len = 0usize;
 
         for &target_name in candidate_names {
-            let Some(&(name, macro_ops, _)) = fixed_macro_candidates_for_n(self.input.n)
-                .iter()
-                .find(|&&(name, _, _)| name == target_name)
-            else {
+            let Some(macro_ops) = self.find_fixed_macro_ops(target_name) else {
                 continue;
             };
+            let name = target_name;
 
             let order = self.build_macro_greedy_order(macro_ops, graph);
             let candidate = self.build_fixed_macro_candidate(&order, macro_ops, graph);
@@ -8069,7 +8119,7 @@ impl Solver {
                 return (None, stats);
             }
         };
-        let macro_ops = match find_macro_ops_by_name(self.input.n, source.macro_name) {
+        let macro_ops = match self.find_fixed_macro_ops(source.macro_name) {
             Some(ops) => ops,
             None => {
                 stats.fallback = true;

@@ -1,5 +1,65 @@
 # Log
 
+### 修正後の確認結果
+
+* release build: 成功
+* daily: `30,016`
+* 50ケース換算: `10,005.33`
+* baseline `30,096`との差: `-80`
+* 前回バグ版 `30,380`との差: `-364`
+* split analysis期待値 `29,999〜30,001`との差: `+15〜17`
+* train `0..99`: `19,788`
+* validation `100..149`: `10,228`
+* train gain: `53`
+* validation gain: `27`
+* 改善 / 同値 / 悪化seed: `34 / 98 / 18`
+* 最大改善 / 最大悪化: `-10 / +10`
+
+### low-wall group別差
+
+| group | baseline | 今回 | gain | 改善 / 同値 / 悪化 |
+|---|---:|---:|---:|---:|
+| small_low | `2,222` | `2,190` | `32` | `8 / 7 / 3` |
+| medium_low | `6,465` | `6,419` | `46` | `21 / 6 / 12` |
+| large_low | `3,565` | `3,563` | `2` | `5 / 7 / 3` |
+
+### high-wall group
+
+* small_high: `3,521 -> 3,521`
+* medium_high: `7,412 -> 7,412`
+* large_high: `6,911 -> 6,911`
+* high-wall側は現行候補維持で完全同値。
+
+### safety
+
+* completed: `150/150`
+* `V == M`: `150/150`
+* `A <= T`: `150/150`
+* `expanded <= T`: `150/150`
+* min slack: `35`
+* true_order_dp mismatch / fallback / parent failure / unreachable: `0 / 0 / 0 / 0`
+* topK true DP mismatch / fallback / parent failure / unreachable: `1 / 1 / 0 / 0`
+* topK true DP completed failure / safe failure: `1 / 1`
+
+### 時間
+
+* simulator平均 / 最大: `2.0189s / 5.4152s`
+* 内部total平均 / 最大: `1,036,843us / 4,005,018us`
+* B固定マクロ評価平均: `498,949us`
+* fixed macro Dijkstra平均: `668,243us`
+* transition matrix平均: `143,465us`
+* C build平均: `39,454us`
+* C search平均: `249,205us`
+* true DP平均: `3,116us`
+
+### 判断
+
+* 原因修正により、前回の大幅悪化は解消した。
+* 通常実装はsplit analysis期待値にかなり近づき、baselineから80改善した。
+* score面では採用候補だが、実行時間が現行提出版より大きく悪化しており、提出時間2秒制限に対してリスクが高い。
+* そのまま提出は慎重判断。
+* 次は、gainが小さく重い可能性のある`large_low`を現行維持に戻す、または提出前高速化を検討する。
+
 ## 2026-06-XX TODO: B→C候補数をtop5へ変更する
 
 ### 変更内容
