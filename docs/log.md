@@ -1,5 +1,110 @@
 # Log
 
+## 2026-06-XX TODO: nwall_medium_low_addを通常候補化して確認する
+
+### 変更内容
+
+* Medium wall_low向けに10000seed由来 `nwall_refined.medium_low_45` 系候補を通常候補化。
+* 対象条件は `N=13..16 and wall_low`。
+* Smallは直近提出版の `small_high only` を維持。
+* Medium wall_high / Largeは現行N帯別rot3 Balanced45を維持。
+* B topK=5、C探索30,000反復、topK true DP、macro_reselect無効、Solver内部seed、stdout形式は維持。
+* `simulator.py` は変更なし。
+
+### 150seed結果
+
+* baseline: `29,973`
+* 今回: `29,943`
+* gain: `30`
+* 改善 / 同値 / 悪化: `11 / 139 / 0`
+* 最大改善 / 最大悪化: `6 / 0`
+
+### 1000seed結果
+
+* baseline: `203,617`
+* 今回: `203,270`
+* gain: `347`
+* 改善 / 同値 / 悪化: `91 / 909 / 0`
+* 最大改善 / 最大悪化: `12 / 0`
+
+### group別
+
+| group | baseline | 今回 | gain |
+|---|---:|---:|---:|
+| Small | `34,933` | `34,933` | `0` |
+| Medium | `78,041` | `77,694` | `347` |
+| Large | `90,643` | `90,643` | `0` |
+| wall_low | `89,373` | `89,026` | `347` |
+| wall_high | `114,244` | `114,244` | `0` |
+
+### M / T帯別
+
+| 帯 | gain |
+|---|---:|
+| M low | `101` |
+| M medium | `156` |
+| M high | `90` |
+| T low | `115` |
+| T medium | `150` |
+| T high | `82` |
+
+### safety
+
+* completed: `1000/1000`
+* `V == M`: `1000/1000`
+* `A <= T`: `1000/1000`
+* `expanded <= T`: `1000/1000`
+* min slack: `1`
+* true_order_dp fallback / unreachable: `4 / 4`
+* topK true DP mismatch / fallback / completed failure / safe failure: `3 / 3 / 3 / 3`
+* 最終出力は全件成立。
+
+### 時間
+
+* simulator平均 / 最大: `2.024s / 5.751s`
+* 直近small_high only 1000seed平均との差: `+0.068s`
+* time_total_us平均: `1,148,940us`
+* B固定マクロ評価平均: `503,958us`
+* fixed macro Dijkstra平均: `773,851us`
+* transition matrix平均: `160,934us`
+* C search平均: `235,286us`
+
+### 注意
+
+* 通常モードでは `safe_add_enabled=false`、`safe_add_selected=0` と出ているため、safe add選択ログとしては読みにくい。
+* ただしscore改善はMedium wall_lowに限定して明確に出ており、挙動は期待通り。
+* 必要なら後でdebug JSONを整理する。
+
+### 判断
+
+* 1000seedで悪化seed0のまま347改善。
+* 150seedでも30改善。
+* 時間増加は平均68ms程度で、提出可能範囲。
+* 提出候補とする。
+
+### 提出結果
+
+* submit score: `10,611`
+* submit time: `1,588 ms`
+* rank: `184`
+* relative score: `42,188,427,291`
+
+### 前回提出との差
+
+* submit score: `10,625 -> 10,611`
+* 改善: `14`
+* submit time: `1,809ms -> 1,588ms`
+* 短縮: `221ms`
+* rank: `184 -> 184`
+* relative score: `42,253,495,614 -> 42,188,427,291`
+
+### 提出後判断
+
+* `nwall_medium_low_add` 通常採用版は提出でも大きく改善した。
+* local 1000seedで悪化seed0・gain347だった傾向と整合。
+* submit timeも`1,588ms`で、前回より大きく短縮した。
+* この版を正式baselineとする。
+
 ## 2026-06-XX TODO: safe add候補の1000seed評価
 
 ### 変更内容

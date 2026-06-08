@@ -2,17 +2,15 @@
 
 ## 現在のベスト
 
-- local daily sum: `29,973`
-- local 50eq: `9,991.00`
-- local train `0..99`: （result_v24_2の値を記入）
-- local validation `100..149`: （result_v24_2の値を記入）
-- min slack: `11`
-- completed: `150/150`
-- submit score: `10,625`
-- submit time: `1,809 ms`
+- local 1000 score: `203,270`
+- local 150 daily: `29,943`
+- completed: `1000/1000`
+- min slack: `1`
+- submit score: `10,611`
+- submit time: `1,588 ms`
 - current rank: `184`
-- current relative score: `42,253,495,614`
-- 方針: small_high only + nwall low safe。N<=12かつwall_highのみsmall_reselect、small_lowは従来候補へ戻す。
+- current relative score: `42,188,427,291`
+- 方針: small_high only + nwall medium_low safe add。Small highはsmall_reselect、Medium wall_lowは10000seed由来nwall refined候補をbaseline込みで追加評価。
 
 ## スコア履歴
 
@@ -40,6 +38,8 @@
 | 2026-06-XX | N帯別rot3 Balanced45 + B上位5 | 30,096 | 10,032.00 | 200.64 | 35 | 150/150 | 10,670 | 1,802 ms | 193 | 42,106,703,209 | submit best | rot3候補で大幅改善。前回提出からscore 733改善、順位293→193、relative score +2,426,547,909 |
 | 2026-06-XX | nwall low safe通常採用 | 30,018 | 10,006.00 |  | 35 | 150/150 | 10,628 | 1,652 ms | 179 | 42,306,150,445 | submit best | small_low / medium_lowのみN×wall候補を使い、large_low/high-wallは現行維持。前回提出からscore 42改善、time 150ms短縮、順位193→179 |
 | 2026-06-XX | small_reselect + nwall low safe | 29,986 | 9,995.33 |  | 11 | 150/150 | 10,626 | 1,581 ms | 186 | 42,181,166,807 | submit best | N<=12で10000seed由来small_reselect候補を使用。前回提出からscore 2改善、time 71ms短縮 |
+| 2026-06-XX | small_high only + nwall low safe | 29,973 | 9,991.00 | 199.82 | 11 | 150/150 | 10,625 | 1,809 ms | 184 | 42,253,495,614 | submit best | N<=12かつwall_highのみsmall_reselect候補を使用し、small_lowは従来候補へ戻した。前回提出からscore 1改善、順位184 |
+| 2026-06-XX | nwall medium_low add通常採用 | 29,943 | 9,981.00 | 199.62 | 11 | 150/150 | 10,611 | 1,588 ms | 184 | 42,188,427,291 | submit best | Medium wall_low向けに10000seed由来nwall refined候補をbaseline込みで追加評価。前回提出からscore 14改善、time 221ms短縮 |
 
 ## 直近提出の改善
 
