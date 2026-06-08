@@ -40,6 +40,7 @@
 | 2026-06-XX | small_reselect + nwall low safe | 29,986 | 9,995.33 |  | 11 | 150/150 | 10,626 | 1,581 ms | 186 | 42,181,166,807 | submit best | N<=12で10000seed由来small_reselect候補を使用。前回提出からscore 2改善、time 71ms短縮 |
 | 2026-06-XX | small_high only + nwall low safe | 29,973 | 9,991.00 | 199.82 | 11 | 150/150 | 10,625 | 1,809 ms | 184 | 42,253,495,614 | submit best | N<=12かつwall_highのみsmall_reselect候補を使用し、small_lowは従来候補へ戻した。前回提出からscore 1改善、順位184 |
 | 2026-06-XX | nwall medium_low add通常採用 | 29,943 | 9,981.00 | 199.62 | 11 | 150/150 | 10,611 | 1,588 ms | 184 | 42,188,427,291 | submit best | Medium wall_low向けに10000seed由来nwall refined候補をbaseline込みで追加評価。前回提出からscore 14改善、time 221ms短縮 |
+| 2026-06-XX | nwall + ncorner medium safe add | 29,923 | 9,974.33 | 199.49 | 11 | 150/150 | 10,603 | 1,826 ms | 179 | 42,089,043,620 | submit best | Medium wall_lowにnwall refined候補、Medium corner low/midにncorner候補をbaseline込みで追加評価。前回提出からscore 8改善、順位184→179。時間制限付きncorner追加で小改善 |
 
 ## 直近提出の改善
 
