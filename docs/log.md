@@ -1,5 +1,12 @@
 # Log
 
+### Large safe add / 時間制限攻め版
+
+* Large safe add final 1.50/1.80 はlocal 1000seedでは小改善したが、提出でTLE。
+* さらに攻めた時間制限版もTLEリスクが高いと判断。
+* 最終提出は、提出実績のある `nwall + ncorner medium/small safe add` 版へ戻した。
+* 最終best: submit score `10,593`, time `1,846ms`, rank `175`, relative score `42,291,331,696`。
+
 ## 2026-06-XX TODO: Large safe add final challenge
 
 ### 変更内容
