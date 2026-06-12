@@ -5,3 +5,5 @@ tools
 target
 *.xlsx
 *log
+.ipynb_checkpoints
+__pycache__/
